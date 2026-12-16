@@ -9,7 +9,13 @@ export class Tabs {
   private active = "";
   private branch = "";
 
-  constructor(private host: HTMLElement, private open: (path: string) => void, private closed: (path: string) => void) {}
+  constructor(
+    private host: HTMLElement,
+    private open: (path: string) => void,
+    private closed: (path: string) => void,
+    /** Falso se il progetto deve restare aperto, per esempio per file non salvati. */
+    private canClose: (path: string) => Promise<boolean>,
+  ) {}
 
   activate(p: Recent): void {
     if (!this.list.some((t) => t.path === p.path)) this.list.push(p);
@@ -29,10 +35,12 @@ export class Tabs {
     this.draw();
   }
 
-  private close(path: string): void {
+  private async close(path: string): Promise<void> {
     const at = this.list.findIndex((t) => t.path === path);
-    const next = this.list[at + 1] ?? this.list[at - 1];
-    if (!next) return;
+    if (!(this.list[at + 1] ?? this.list[at - 1]) || !(await this.canClose(path))) return;
+    const now = this.list.findIndex((t) => t.path === path);
+    const next = this.list[now + 1] ?? this.list[now - 1];
+    if (now < 0 || !next) return;
     this.drop(path);
     this.closed(path);
     if (path === this.active) this.open(next.path);
@@ -51,11 +59,11 @@ export class Tabs {
         const x = document.createElement("button");
         x.textContent = "×";
         x.title = "Chiudi il progetto";
-        x.onclick = (e) => { e.stopPropagation(); this.close(t.path); };
+        x.onclick = (e) => { e.stopPropagation(); void this.close(t.path); };
         tab.append(x);
       }
       tab.onclick = () => { if (!on) this.open(t.path); };
-      tab.onauxclick = (e) => { if (e.button === 1) this.close(t.path); };
+      tab.onauxclick = (e) => { if (e.button === 1) void this.close(t.path); };
       return tab;
     }));
   }

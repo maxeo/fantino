@@ -42,12 +42,17 @@ header { padding: 0 0 0 6px; height: 38px; gap: 4px; }
 #file span:not(:last-child) { color: var(--muted); }
 #status { flex: none; }
 main { flex: 1; display: flex; min-height: 0; }
-aside { width: 390px; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+/* La colonna tiene la larghezza scelta; stringendo la finestra cede prima l'area dei file. */
+main { --column: 390px; }
+aside { flex: 0 1 var(--column); min-width: 200px; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+#splitter { flex: none; width: 5px; margin: 0 -3px 0 -2px; z-index: 1; cursor: col-resize; }
+#splitter:hover, #splitter.drag { background: var(--line); }
 .views { display: flex; flex-wrap: wrap; gap: 2px; padding: 5px 6px; }
 #btn-all { margin-left: auto; display: grid; place-items: center; }
 #btn-all[hidden] { display: none; }
 #tree { flex: 1; overflow: auto; padding-bottom: 8px; }
-#editor { flex: 1; min-width: 0; overflow: hidden; background: var(--editor); }
+#files { flex: 1 1 0; min-width: 300px; display: flex; flex-direction: column; background: var(--editor); }
+#editor { flex: 1; min-height: 0; overflow: hidden; background: var(--editor); }
 .cm-editor { height: 100%; }
 
 .row { display: flex; align-items: center; height: 22px; white-space: nowrap; padding-right: 8px; }
@@ -100,3 +105,61 @@ dialog::backdrop { background: #0006; }
 .hit span { color: var(--muted); font-size: 12px; }
 .hit mark { background: #6b5a24; color: inherit; }
 #preview { height: 42%; overflow: hidden; background: var(--editor); }
+
+/* Schede dei file */
+#filetabs { flex: none; display: flex; height: 32px; background: var(--bg); border-bottom: 1px solid var(--border); }
+#filetabs .strip { flex: 1; display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#filetabs .strip::-webkit-scrollbar { display: none; }
+.ftab { flex: 0 1 auto; display: flex; align-items: center; gap: 5px; min-width: 96px; max-width: 280px; padding: 0 3px 0 9px; color: var(--muted); white-space: nowrap; }
+.ftab:hover { background: #2b2b2d; }
+.ftab.on { background: var(--sel); color: var(--text); box-shadow: inset 0 -2px var(--line); }
+.ftab .ic { margin: 0; }
+.ftab .name, .ftab .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ftab .name { flex: 0 1 auto; } .ftab .dir { flex: 0 10 auto; color: var(--faint); font-size: 12px; }
+.ftab.gone .name { text-decoration: line-through; }
+.ftab .warn { flex: none; color: var(--red); font: 700 13px var(--mono); }
+.ftab .lock { flex: none; width: 10px; height: 12px; background: no-repeat center url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='12' fill='none' stroke='%23a7abb0' stroke-width='1.2'%3E%3Crect x='1' y='5.5' width='8' height='6' rx='1' fill='%23a7abb0'/%3E%3Cpath d='M2.8 5.5V3.6a2.2 2.2 0 0 1 4.4 0v1.9'/%3E%3C/svg%3E"); }
+.ftab .x { flex: none; padding: 0 4px; line-height: 16px; color: var(--muted); visibility: hidden; }
+.ftab:hover .x, .ftab.on .x { visibility: visible; }
+#filetabs .more { flex: none; width: 28px; border-radius: 0; display: grid; place-items: center; }
+#filetabs .more::before { content: ""; width: 6px; height: 6px; margin-top: -4px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+#tablist, #menu { position: fixed; inset: auto; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; box-shadow: 0 6px 20px #0009; }
+#tablist { width: 360px; max-height: 60vh; overflow: auto; }
+#tablist button { display: flex; gap: 6px; align-items: center; width: 100%; padding: 4px 8px; text-align: left; }
+#tablist .name { flex: none; } #tablist .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 12px; }
+
+/* Barra in cima al file quando il testo non è salvato */
+#notice { flex: none; display: flex; align-items: center; gap: 10px; padding: 5px 12px; font-size: 12.5px; }
+#notice span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#notice.error { background: #5a2a29; color: #f2d4d2; }
+#notice.warning { background: #4a4122; color: #efe3bb; }
+#notice button { flex: none; background: #ffffff1c; padding: 2px 10px; }
+#notice button:hover { background: #ffffff33; }
+
+/* Cerca e sostituisci nel file */
+.cm-find { display: flex; flex-direction: column; gap: 4px; padding: 5px 8px; font: 13px Inter, "Segoe UI", system-ui, sans-serif; }
+.cm-find .row { display: flex; gap: 6px; align-items: center; }
+.cm-find input:not([type="checkbox"]) { width: 280px; padding: 2px 6px; font-family: var(--mono); font-size: 12.5px; }
+.cm-find input.bad { border-color: var(--red); background: #3d2a2b; }
+.cm-find label { display: flex; align-items: center; gap: 3px; color: var(--muted); font: 12px var(--mono); }
+.cm-find button { padding: 2px 8px; }
+.cm-find .close { margin-left: auto; color: var(--muted); }
+
+/* Menu del clic destro */
+#menu { min-width: 220px; }
+#menu button { display: flex; justify-content: space-between; gap: 28px; width: 100%; padding: 4px 10px; border-radius: 4px; text-align: left; }
+#menu button:hover:not(:disabled) { background: var(--accent); }
+#menu button.sep { position: relative; margin-top: 7px; }
+#menu button.sep::before { content: ""; position: absolute; left: 6px; right: 6px; top: -4px; border-top: 1px solid var(--border); }
+#menu .keys { color: var(--muted); }
+
+/* Conferme */
+dialog.confirm { width: min(560px, 90vw); height: auto; max-height: 75vh; padding: 16px 18px; gap: 10px; }
+.confirm .title { font-weight: 600; overflow-wrap: anywhere; }
+.confirm .text { color: var(--muted); }
+.confirm .list { overflow: auto; padding: 6px 0; border-block: 1px solid var(--border); font-size: 12.5px; }
+.confirm .list .section { padding: 6px 0 2px; }
+.confirm .list .item { display: block; padding: 2px 0 2px 10px; overflow-wrap: anywhere; }
+.confirm .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.confirm .buttons button { background: var(--border); padding: 4px 14px; }
+.confirm .buttons .primary { background: var(--accent); color: #fff; }

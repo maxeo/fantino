@@ -2,8 +2,12 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { el } from "./api";
 
-export async function setupWindow(): Promise<void> {
+/** `canClose`: falso per lasciare aperta la finestra. */
+export async function setupWindow(canClose: () => Promise<boolean>): Promise<void> {
   const win = getCurrentWindow();
+  await win.onCloseRequested(async (e) => {
+    if (!(await canClose())) e.preventDefault();
+  });
   el("win-min").onclick = () => void win.minimize();
   el("win-max").onclick = () => void win.toggleMaximize();
   el("win-close").onclick = () => void win.close();

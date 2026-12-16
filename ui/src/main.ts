@@ -1,9 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { type Change, type Repo, type Status, committedText, el, gitStatus, readFile, recents, span } from "./api";
+import { type Repo, type Status, el, gitStatus, recents, span } from "./api";
 import { ChangesList, type Other, totals } from "./changes/list";
-import { Viewer } from "./editor/viewer";
+import { confirm } from "./dialogs/confirm";
+import { setupColumn } from "./explorer/column";
 import { Tree, type TreeState } from "./explorer/tree";
+import { Files } from "./files/session";
+import type { Tab } from "./files/tab";
+import "./menu/clipboard";
 import { ProjectMenu } from "./projects/menu";
 import { Tabs } from "./projects/tabs";
 import { SearchDialog } from "./search/dialog";
@@ -13,58 +17,44 @@ import { setupWindow } from "./window";
 const OTHERS_AGE = 30_000;
 const NO_STATUS: Status = { branch: "", changes: [] };
 
-interface Target { root: string; path: string; change?: Change }
-
-/** Come si era lasciato un progetto aperto in un'altra scheda. */
-interface Left { view: string; all: boolean; shown?: Target; tree: TreeState }
+/** Come si era lasciato un progetto aperto in un'altra scheda; le schede dei file le ricorda `Files`. */
+interface Left { view: string; all: boolean; tree: TreeState }
 const left = new Map<string, Left>();
 
-const viewer = new Viewer(el("editor"));
+const status = (text: string) => { el("status").textContent = text; };
+const files = new Files({ shown: (t) => void shown(t), status });
 let repo!: Repo;
-let status = NO_STATUS;
+let git = NO_STATUS;
 let others: Other[] = [];
 let othersAt = 0;
 let view = "solution";
 let all = false;
-/** Cosa c'è nell'editor, per rileggerlo quando cambia su disco. */
-let shown: Target | undefined;
 /** Avviso arrivato a finestra nascosta: si aggiorna quando torna visibile. */
 let pending: boolean | undefined;
 
-async function load({ root, path, change }: Target): Promise<{ text: string; original?: string }> {
-  if (!change) return { text: await readFile(root, path) };
-  return {
-    text: change.kind === "deleted" ? "" : await readFile(root, path),
-    original: change.kind === "added" ? "" : await committedText(root, change.oldPath ?? path),
-  };
-}
-
-async function open(target: Target, line?: number, endLine?: number): Promise<void> {
-  const started = performance.now();
-  try {
-    const { text, original } = await load(target);
-    viewer.show(target.path, text, line, endLine, original);
-    shown = target;
-    const name = target.root === repo.project.root ? repo.project.name : target.root.split(/[\\/]/).filter(Boolean).pop()!;
-    el("file").replaceChildren(...[name, ...target.path.split("/")].map((p) => span("", p)));
-    await reveal();
-    el("status").textContent = target.change ? "Differenze rispetto all'ultimo commit" : `Aperto in ${Math.round(performance.now() - started)} ms`;
-    if (!target.change) viewer.focus();
-  } catch (e) {
-    el("status").textContent = `${target.path}: ${e}`;
+/** Percorso del file mostrato nella barra di stato. */
+async function shown(t: Tab | undefined): Promise<void> {
+  if (!t) {
+    el("file").textContent = "";
+    return;
   }
+  const name = t.root === repo.project.root ? repo.project.name : t.root.split(/[\\/]/).filter(Boolean).pop()!;
+  el("file").replaceChildren(...[name, ...t.path.split("/")].map((p) => span("", p)));
+  await reveal();
 }
 
 /** Mostra nell'albero il file aperto; in Modifiche lo farà tornando all'albero. */
 async function reveal(): Promise<void> {
-  if (shown && view !== "changes" && shown.root === repo.project.root) await tree.reveal(shown.path, view, all);
+  const t = files.active;
+  if (t && view !== "changes" && t.root === repo.project.root) await tree.reveal(t.path, view, all);
 }
 
-const openFile = (path: string, line?: number, endLine?: number) => void open({ root: repo.project.root, path }, line, endLine);
+const openFile = (path: string, line?: number, endLine?: number) => void files.open(path, line, endLine);
 const tree = new Tree(el("tree"), openFile);
-const list = new ChangesList(el("tree"), (root, change) => void open({ root, path: change.path, change }), (p) => void openProject(p.path));
+const otherName = (root: string) => (root === repo.project.root ? undefined : others.find((o) => o.project.root === root)?.project.name);
+const list = new ChangesList(el("tree"), (root, change) => void files.openDiff(root, change, otherName(root)), (p) => void openProject(p.path));
 const search = new SearchDialog(() => repo.project.root, openFile);
-const tabs = new Tabs(el("tabs"), (path) => void openProject(path), (path) => left.delete(path));
+const tabs = new Tabs(el("tabs"), (path) => void openProject(path), (path) => left.delete(path), (path) => files.closeProject(path));
 new ProjectMenu(() => repo.project.path, (path) => void openProject(path));
 
 const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-view]")];
@@ -77,7 +67,7 @@ async function draw(): Promise<void> {
     return;
   }
   tree.cancel();
-  list.show(repo.project.root, status.changes, others);
+  list.show(repo.project.root, git.changes, others);
   if (Date.now() - othersAt > OTHERS_AGE) void reloadOthers();
 }
 
@@ -92,26 +82,18 @@ async function reloadOthers(): Promise<void> {
     if (s) found.push({ project: p, status: s });
   }
   others = found;
-  if (view === "changes") list.show(repo.project.root, status.changes, others);
+  if (view === "changes") list.show(repo.project.root, git.changes, others);
 }
 
 async function reloadStatus(): Promise<void> {
   const root = repo.project.root;
   const now = await gitStatus(root).catch(() => NO_STATUS);
-  if (repo.project.root !== root || JSON.stringify(now) === JSON.stringify(status)) return;
-  status = now;
-  tabs.setBranch(status.branch);
-  el("n-changes").replaceChildren(...totals(status.changes));
-  tree.mark(status.changes);
+  if (repo.project.root !== root || JSON.stringify(now) === JSON.stringify(git)) return;
+  git = now;
+  tabs.setBranch(git.branch);
+  el("n-changes").replaceChildren(...totals(git.changes));
+  tree.mark(git.changes);
   if (view === "changes") await draw();
-}
-
-async function reloadShown(): Promise<void> {
-  const target = shown;
-  if (!target) return;
-  if (target.change && target.root === repo.project.root) target.change = status.changes.find((c) => c.path === target.path) ?? target.change;
-  const fresh = await load(target).catch(() => undefined);
-  if (fresh && shown === target) viewer.refresh(fresh.text, fresh.original);
 }
 
 async function onChanged(structure: boolean): Promise<void> {
@@ -130,17 +112,15 @@ async function onChanged(structure: boolean): Promise<void> {
     }
   }
   await reloadStatus();
-  await reloadShown();
+  await files.diskChanged(structure, git.changes);
 }
 
 function enter(next: Repo): void {
   repo = next;
-  status = NO_STATUS;
+  git = NO_STATUS;
   others = [];
   othersAt = 0;
-  shown = undefined;
   pending = undefined;
-  viewer.clear();
   search.reset();
   tabs.activate(repo.project);
   el("file").textContent = "";
@@ -155,19 +135,22 @@ function enter(next: Repo): void {
 
 async function openProject(path: string): Promise<void> {
   const started = performance.now();
+  // Cambiando progetto il testo delle schede si salva.
+  await files.saveCurrent();
+  let next: Repo;
   try {
-    const next = await invoke<Repo>("open_project", { path });
-    if (repo) left.set(repo.project.path, { view, all, shown, tree: tree.snapshot() });
-    enter(next);
-    await draw();
-    const file = left.get(repo.project.path)?.shown;
-    if (file) await open(file);
-    el("status").textContent = `${repo.files.length} file, pronto in ${Math.round(performance.now() - started)} ms`;
-    await reloadStatus();
+    next = await invoke<Repo>("open_project", { path });
   } catch (e) {
     tabs.drop(path);
-    el("status").textContent = String(e);
+    status(String(e));
+    return;
   }
+  if (repo) left.set(repo.project.path, { view, all, tree: tree.snapshot() });
+  enter(next);
+  await draw();
+  await files.enter(repo.project);
+  status(`${repo.files.length} file, pronto in ${Math.round(performance.now() - started)} ms`);
+  await reloadStatus();
 }
 
 for (const b of buttons) b.onclick = () => { view = b.dataset.view!; void draw().then(reveal); };
@@ -176,16 +159,33 @@ el("file").onclick = () => {
   void draw().then(reveal);
 };
 el("btn-all").onclick = () => { all = !all; void draw(); };
-el("btn-search").onclick = () => search.show(viewer.selectedText());
+el("btn-search").onclick = () => search.show(files.selectedText());
 window.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "KeyF") { e.preventDefault(); search.show(viewer.selectedText()); }
+  const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+  const modal = !!document.querySelector("dialog[open]");
+  if (ctrl && e.shiftKey && e.code === "KeyF") search.show(files.selectedText());
+  else if (ctrl && !e.shiftKey && e.code === "KeyS") void files.saveAll().then(status);
+  else if (ctrl && !e.shiftKey && e.key === "F4") { if (!modal) void files.closeActive(); }
+  else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) { if (!modal) files.find(e.code === "KeyR"); }
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
 }, true);
+// La finestra non più attiva salva il testo delle schede.
+window.addEventListener("blur", () => void files.saveCurrent());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || pending === undefined) return;
   const structure = pending;
   pending = undefined;
   void onChanged(structure);
 });
-await setupWindow();
+setupColumn();
+await setupWindow(async () => {
+  try {
+    return await files.closeWindow();
+  } catch (e) {
+    return confirm({ title: "Non è stato possibile salvare i file", text: String(e), ok: "Chiudi senza salvare" });
+  }
+});
 await listen<boolean>("repo-changed", (e) => void onChanged(e.payload));
 await openProject(await invoke<string>("start_path"));

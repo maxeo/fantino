@@ -230,6 +230,7 @@ export class Tree {
       arrow.className = "closed";
       // Su un file con altri collegati la freccia apre il gruppo, il nome apre il file.
       arrow.onclick = (e) => { e.stopPropagation(); toggle(); };
+      arrow.ondblclick = (e) => e.stopPropagation();
       if (this.expanded.has(node.key)) await expand();
     }
     row.onclick = () => {
@@ -237,10 +238,11 @@ export class Tree {
         if (node.children) toggle();
         return;
       }
+      // Un clic seleziona soltanto, il doppio clic apre.
       this.host.querySelector(".row.sel")?.classList.remove("sel");
       row.classList.add("sel");
       this.selected = node.path;
-      this.open(node.path);
     };
+    if (node.path) row.ondblclick = () => this.open(node.path!);
   }
 }

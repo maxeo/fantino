@@ -4,24 +4,29 @@ mod memory;
 mod watch;
 
 use fantino_core::{
+    document::{self, Doc, ReadError, Saved},
     files::{self, Entry},
     git::{self, Status},
     recent::{self, Recent},
     search::{self, Hit, Query},
     solution::{self, Solution},
+    text::Format,
 };
 use serde::Serialize;
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Mutex, atomic::{AtomicU64, Ordering}},
 };
-use tauri::{AppHandle, Manager, State, ipc::Channel};
+use tauri::{AppHandle, State, ipc::Channel};
 
 /// Solo il progetto corrente è indicizzato e sorvegliato; degli altri si conosce il percorso.
 struct App {
     recent_file: PathBuf,
     recent: Mutex<Vec<Recent>>,
     current: Mutex<Recent>,
+    /// Progetti aperti in questa sessione: i loro file si possono salvare anche se usciti dai recenti.
+    opened: Mutex<HashSet<PathBuf>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
     /// Numero dell'ultima ricerca: quelle precedenti si fermano da sole.
     search_id: AtomicU64,
@@ -34,7 +39,9 @@ impl App {
 
     /// Accetta solo cartelle di progetti già aperti o recenti.
     fn known(&self, root: &Path) -> Result<PathBuf, String> {
-        let known = self.root() == root || self.recent.lock().unwrap().iter().any(|r| r.root == root);
+        let known = self.root() == root
+            || self.opened.lock().unwrap().contains(root)
+            || self.recent.lock().unwrap().iter().any(|r| r.root == root);
         if known { Ok(root.to_path_buf()) } else { Err("progetto sconosciuto".into()) }
     }
 }
@@ -76,6 +83,7 @@ fn open_project(handle: AppHandle, app: State<App>, path: PathBuf) -> Result<Rep
     let project = Recent::new(path.clone());
     *app.watcher.lock().unwrap() = None;
     *app.current.lock().unwrap() = project.clone();
+    app.opened.lock().unwrap().insert(project.root.clone());
     app.search_id.fetch_add(1, Ordering::SeqCst);
     let _ = recent::touch(&app.recent_file, &mut app.recent.lock().unwrap(), path);
     *app.watcher.lock().unwrap() = watch::start(handle, &project.root).ok();
@@ -118,6 +126,50 @@ fn read_file(app: State<App>, root: PathBuf, path: &str) -> Result<String, Strin
 }
 
 #[tauri::command(async)]
+fn read_doc(app: State<App>, root: PathBuf, path: &str, large: bool) -> Result<Doc, ReadError> {
+    let root = app.known(&root).map_err(|message| ReadError::Io { message })?;
+    document::read(&root, path, large)
+}
+
+/// Versione su disco dei file delle schede; `None` se il file non c'è più.
+#[tauri::command(async)]
+fn file_version(app: State<App>, root: PathBuf, path: &str) -> Result<Option<String>, String> {
+    document::version(&app.known(&root)?, path).map_err(|e| document::message(&e))
+}
+
+#[tauri::command(async)]
+fn files_exist(app: State<App>, root: PathBuf, paths: Vec<String>) -> Result<Vec<bool>, String> {
+    let root = app.known(&root)?;
+    Ok(paths.iter().map(|p| files::resolve(&root, p).is_ok_and(|p| p.exists())).collect())
+}
+
+#[tauri::command(async)]
+fn save_file(app: State<App>, root: PathBuf, path: &str, text: &str, base: Option<String>, format: Format) -> Result<Saved, String> {
+    document::save(&app.known(&root)?, path, text, base.as_deref(), &format)
+}
+
+/// Apre il gestore dei file sulla cartella che contiene l'elemento.
+#[tauri::command(async)]
+fn show_in_folder(app: State<App>, root: PathBuf, path: &str) -> Result<(), String> {
+    let target = files::resolve(&app.known(&root)?, path).map_err(|e| e.to_string())?;
+    let mut c;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c = std::process::Command::new("explorer");
+        c.raw_arg(format!("/select,\"{}\"", target.display().to_string().replace('/', "\\")));
+    }
+    #[cfg(not(windows))]
+    {
+        c = std::process::Command::new("xdg-open");
+        c.arg(target.parent().unwrap_or(&target));
+    }
+    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+#[tauri::command(async)]
 fn search(app: State<App>, query: Query, hits: Channel<Vec<Hit>>) -> Result<usize, String> {
     let id = app.search_id.fetch_add(1, Ordering::SeqCst) + 1;
     let cancelled = || app.search_id.load(Ordering::SeqCst) != id;
@@ -144,19 +196,22 @@ fn main() {
         recent_file,
         recent: Mutex::new(recent),
         current: Mutex::new(Recent::new(start)),
+        opened: Mutex::default(),
         watcher: Mutex::default(),
         search_id: AtomicU64::default(),
     };
     tauri::Builder::default()
         .manage(app)
         .setup(|app| {
-            if let Some(w) = app.get_webview_window("main") {
-                memory::release_when_minimized(&w);
-            }
+            // La finestra si crea qui per dare all'interfaccia l'accesso agli appunti senza richieste del sistema.
+            let config = app.config().app.windows.first().cloned().ok_or("finestra mancante")?;
+            let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.enable_clipboard_access().build()?;
+            memory::release_when_minimized(&w);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            start_path, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search
+            start_path, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search,
+            read_doc, file_version, files_exist, save_file, show_in_folder
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

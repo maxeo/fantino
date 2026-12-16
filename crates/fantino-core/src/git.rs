@@ -123,8 +123,7 @@ pub fn git_dir(root: &Path) -> Option<std::path::PathBuf> {
 /// Testo di un file nell'ultimo commit.
 pub fn committed_text(root: &Path, rel: &str) -> Result<String, String> {
     let bytes = git(root, &["show", "--no-textconv", &format!("HEAD:./{rel}")])?;
-    let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    if body.contains(&0) { Err("file binario".into()) } else { Ok(String::from_utf8_lossy(body).into_owned()) }
+    crate::files::decoded(&bytes).ok_or_else(|| "file binario".into())
 }
 
 #[cfg(test)]

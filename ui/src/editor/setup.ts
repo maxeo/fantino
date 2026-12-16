@@ -1,0 +1,99 @@
+// Parti comuni a tutti gli editor: linguaggi, colori e tema.
+import { EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, lineNumbers } from "@codemirror/view";
+import { HighlightStyle, StreamLanguage, foldGutter, syntaxHighlighting } from "@codemirror/language";
+import { css } from "@codemirror/legacy-modes/mode/css";
+import { javascript, json } from "@codemirror/legacy-modes/mode/javascript";
+import { html, xml } from "@codemirror/legacy-modes/mode/xml";
+import { powerShell } from "@codemirror/legacy-modes/mode/powershell";
+import { yaml } from "@codemirror/legacy-modes/mode/yaml";
+import { tags as t } from "@lezer/highlight";
+import { csharp } from "./csharp";
+import { razor } from "./razor";
+
+const XML = ["xml", "csproj", "props", "targets", "config", "resx", "xaml", "svg"];
+/** Un solo linguaggio per tipo di file, condiviso da tutte le schede. */
+const languages = new Map<string, Extension>();
+
+function create(ext: string): Extension {
+  if (ext === "razor" || ext === "cshtml") return razor;
+  if (ext === "cs") return csharp;
+  if (ext === "css") return StreamLanguage.define(css);
+  if (ext === "js" || ext === "ts") return StreamLanguage.define(javascript);
+  if (ext === "json") return StreamLanguage.define(json);
+  if (ext === "html") return StreamLanguage.define(html);
+  if (ext === "ps1") return StreamLanguage.define(powerShell);
+  if (ext === "yml" || ext === "yaml") return StreamLanguage.define(yaml);
+  if (XML.includes(ext)) return StreamLanguage.define(xml);
+  return [];
+}
+
+export function language(path: string): Extension {
+  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  let l = languages.get(ext);
+  if (!l) languages.set(ext, (l = create(ext)));
+  return l;
+}
+
+// Colori dell'editor di Darcula Solid; dove il tema non li ridefinisce valgono quelli di Darcula.
+const colors = HighlightStyle.define([
+  { tag: t.keyword, color: "#cc7832", fontWeight: "bold" },
+  { tag: [t.typeName, t.standard(t.typeName), t.atom, t.bool], color: "#cc7832", fontWeight: "bold" },
+  { tag: [t.string, t.special(t.string)], color: "#8ea765" },
+  { tag: t.comment, color: "#8a8a8a", fontStyle: "italic" },
+  { tag: t.number, color: "#6897bb" },
+  { tag: t.function(t.variableName), color: "#ffc66d" },
+  { tag: [t.propertyName, t.special(t.variableName)], color: "#a782bb" },
+  { tag: [t.tagName, t.angleBracket], color: "#e8bf6a" },
+  { tag: t.attributeName, color: "#bababa" },
+  { tag: t.meta, color: "#bbb529" },
+]);
+
+export const theme = EditorView.theme({
+  "&": { backgroundColor: "#1c1c1c", color: "#cfd2d5", fontSize: "13px" },
+  ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.45" },
+  ".cm-gutters": { backgroundColor: "#1c1c1c", color: "#5e6063", border: "none" },
+  ".cm-activeLine": { backgroundColor: "#32333580" },
+  ".cm-activeLineGutter": { backgroundColor: "#323335" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": { background: "#176081" },
+  ".cm-cursor": { borderLeftColor: "#f7f7f7" },
+  ".cm-changedLine, &.cm-merge-b .cm-changedLine": { backgroundColor: "#26352a" },
+  ".cm-deletedChunk": { backgroundColor: "#3d2a2b" },
+  "&.cm-merge-b .cm-changedText, .cm-changedText": { background: "#3a5c41" },
+  ".cm-deletedChunk .cm-deletedText": { background: "#6b3a3c" },
+  ".cm-collapsedLines": { background: "#252526", color: "#9192a3" },
+  ".cm-target": { backgroundColor: "#3a3826" },
+  ".cm-searchMatch": { backgroundColor: "#32593d", outline: "1px solid #3d7a4d" },
+  ".cm-searchMatch-selected": { backgroundColor: "#155221" },
+  ".cm-panels": { backgroundColor: "#252526", color: "#cfd2d5" },
+  ".cm-panels-top": { borderBottom: "1px solid #3d3e40" },
+  "&.cm-focused": { outline: "none" },
+}, { dark: true });
+
+const setTarget = StateEffect.define<number[]>();
+const target = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    for (const e of tr.effects) if (e.is(setTarget)) return Decoration.set(e.value.map((at) => Decoration.line({ class: "cm-target" }).range(at)));
+    return deco.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+/** Aspetto comune: numeri di riga, ripiegamento, riga del cursore, colori. */
+export function common(path: string): Extension {
+  return [
+    lineNumbers(), foldGutter(), highlightSpecialChars(), drawSelection({ cursorBlinkRate: 0 }), highlightActiveLine(), highlightActiveLineGutter(),
+    EditorState.phrases.of({ "$ unchanged lines": "$ righe invariate" }), language(path), syntaxHighlighting(colors), theme, target,
+  ];
+}
+
+/** Porta il cursore alla riga ed evidenzia le righe da `line` a `endLine`. */
+export function goTo(view: EditorView, line: number, endLine = line): void {
+  const doc = view.state.doc;
+  const clamp = (n: number) => Math.min(Math.max(n, 1), doc.lines);
+  const starts: number[] = [];
+  for (let n = clamp(line); n <= clamp(endLine); n++) starts.push(doc.line(n).from);
+  const at = starts[0];
+  view.dispatch({ selection: { anchor: at }, effects: [EditorView.scrollIntoView(at, { y: "center" }), setTarget.of(starts)] });
+}

@@ -7,17 +7,20 @@ import { join, resolve } from "node:path";
 const PORT = 9377;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Esegue `steps` sulla finestra e poi la chiude. `recent`: progetti recenti finti. */
-export async function pilota({ repo, out, recent = [], args = "" }, steps) {
-  const data = join(tmpdir(), "fantino-prove");
+/** Esegue `steps` sulla finestra e poi la chiude. `recent`: progetti recenti finti; `data`: cartella dei dati di prova.
+ * FANTINO_EXE indica l'eseguibile da provare, se non è quello di target/release. */
+export async function pilota({ repo, out, recent = [], args = "", data = join(tmpdir(), "fantino-prove") }, steps) {
   mkdirSync(data, { recursive: true });
   writeFileSync(join(data, "progetti.json"), JSON.stringify(recent));
   const started = performance.now();
-  const app = spawn(resolve("target/release/fantino.exe"), [repo], {
+  const app = spawn(resolve(process.env.FANTINO_EXE ?? "target/release/fantino.exe"), repo ? [repo] : [], {
     env: { ...process.env, FANTINO_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} ${args}`, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") },
   });
   let closing = false;
+  const exited = new Promise((r) => app.on("exit", r));
   app.on("exit", (code) => { if (!closing) { console.error("Fantino si è chiuso durante la prova, codice", code); process.exit(1); } });
+  /** La prova sta per chiudere la finestra: si attende l'uscita, al massimo `ms`. */
+  const closes = (ms = 10000) => { closing = true; return Promise.race([exited.then(() => true), sleep(ms).then(() => false)]); };
   const ram = () => {
     const ps = `$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId; $ids = @(${app.pid}); do { $n = $ids.Count; $ids = @($ids + ($all | Where-Object { $ids -contains $_.ParentProcessId }).ProcessId | Select-Object -Unique) } while ($ids.Count -gt $n);
     $c = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess }; $t = (Get-Process -Id $ids -ErrorAction SilentlyContinue | Measure-Object CPU -Sum).Sum;
@@ -54,7 +57,18 @@ export async function pilota({ repo, out, recent = [], args = "" }, steps) {
     const click = (sel, t = "") => js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.textContent.includes(${JSON.stringify(t)})); if (!e) throw new Error("non trovato: " + ${JSON.stringify(sel + " " + t)}); e.click(); })()`);
     await until(`!!document.getElementById("status")?.textContent`);
     console.log(`avvio: ${Math.round(performance.now() - started)} ms dal lancio;`, await text("#status"));
-    await steps({ js, until, shot, text, click, ram, cpu });
+    /** Tasto con modificatori, come premuto dall'utente: `key("s", { ctrl: true })`. */
+    const key = async (k, { ctrl = false, shift = false, alt = false } = {}) => {
+      const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0);
+      const code = k.length === 1 ? `Key${k.toUpperCase()}` : k;
+      const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { F4: 115, Enter: 13, Escape: 27, Backspace: 8, Home: 36, End: 35 }[k] ?? 0;
+      const ev = { modifiers, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+      await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...ev });
+      await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...ev });
+    };
+    /** Testo scritto nell'elemento attivo, come digitato. */
+    const type = (t) => cdp("Input.insertText", { text: t });
+    await steps({ js, until, shot, text, click, ram, cpu, cdp, key, type, closes, pid: app.pid });
   } finally {
     closing = true;
     app.kill();

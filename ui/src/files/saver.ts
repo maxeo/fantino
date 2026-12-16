@@ -1,0 +1,115 @@
+// Salvataggio automatico e controllo del disco. Il core rifiuta di scrivere su una versione mai letta.
+import type { Text } from "@codemirror/state";
+import { fileVersion, readDoc, saveFile } from "../api";
+import type { Editor } from "../editor/editor";
+import type { FileTab } from "./tab";
+
+/** Pausa nella digitazione dopo cui si salva. */
+const PAUSE = 2000;
+
+/** `auto`: salvataggio normale; `mine`: «Salva il mio testo»; `recreate`: «Ricrea il file». */
+export type Mode = "auto" | "mine" | "recreate";
+
+export class Saver {
+  constructor(private editor: Editor, private changed: (tab: FileTab) => void) {}
+
+  doc(tab: FileTab): Text {
+    return tab.live ? this.editor.doc : tab.stash!.doc;
+  }
+
+  /** Testo diverso da quello su disco. */
+  dirty(tab: FileTab): boolean {
+    return tab.loaded && !!tab.saved && !this.doc(tab).eq(tab.saved);
+  }
+
+  /** Salva dopo la pausa nella digitazione. */
+  schedule(tab: FileTab): void {
+    clearTimeout(tab.timer);
+    tab.timer = window.setTimeout(() => void this.save(tab), PAUSE);
+  }
+
+  private run<T>(tab: FileTab, op: () => Promise<T>): Promise<T> {
+    const next = tab.queue.then(op, op);
+    tab.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Vero se alla fine il testo della scheda è quello su disco. */
+  save(tab: FileTab, mode: Mode = "auto"): Promise<boolean> {
+    clearTimeout(tab.timer);
+    return this.run(tab, async () => {
+      if (!tab.loaded || tab.readonly) return !this.dirty(tab);
+      const p = tab.problem;
+      if (!this.dirty(tab) && mode === "auto") {
+        if (p?.kind === "failed") this.set(tab, undefined);
+        return true;
+      }
+      // Con il file cambiato o eliminato su disco si salva solo per scelta esplicita.
+      if (mode === "auto" && (p?.kind === "changed" || p?.kind === "deleted")) return false;
+      const doc = this.doc(tab);
+      const base = mode === "recreate" ? null : mode === "mine" && p?.kind === "changed" ? p.version : tab.version;
+      try {
+        const r = await saveFile(tab.root, tab.path, doc.toString(), base, tab.format);
+        if (r.kind === "saved") {
+          tab.version = r.version;
+          tab.saved = doc;
+          this.set(tab, undefined);
+        } else this.set(tab, r.kind === "changed" ? { kind: "changed", version: r.version } : { kind: "deleted" });
+      } catch (e) {
+        this.set(tab, { kind: "failed", reason: String(e) });
+      }
+      return !tab.problem && !this.dirty(tab);
+    });
+  }
+
+  /** Confronta la scheda montata con il disco. `gone`: il file non c'è più e la scheda non ha testo da salvare. */
+  check(tab: FileTab, gone: () => void): Promise<void> {
+    return this.run(tab, async () => {
+      if (!tab.loaded) return;
+      const now = await fileVersion(tab.root, tab.path).catch(() => undefined);
+      if (now === undefined) return;
+      const p = tab.problem;
+      if (now === null) {
+        if (!this.dirty(tab)) gone();
+        else if (p?.kind !== "deleted") this.set(tab, { kind: "deleted" });
+        return;
+      }
+      if (now === tab.version) {
+        // Il disco è tornato alla versione della scheda.
+        if (p?.kind === "changed" || p?.kind === "deleted") this.set(tab, undefined);
+        return;
+      }
+      if (p?.kind === "changed" && p.version === now) return;
+      if (this.dirty(tab) || !tab.live) {
+        if (this.dirty(tab)) this.set(tab, { kind: "changed", version: now });
+        return;
+      }
+      await this.reload(tab);
+    });
+  }
+
+  /** «Ricarica dal disco»: il testo della scheda diventa quello del file. */
+  reloadNow(tab: FileTab): Promise<void> {
+    return this.run(tab, () => this.reload(tab, true));
+  }
+
+  private async reload(tab: FileTab, force = false): Promise<void> {
+    const d = await readDoc(tab.root, tab.path, tab.readonly && !!tab.note).catch(() => undefined);
+    if (!d) return;
+    // Nel frattempo si può aver digitato o cambiato scheda: in quel caso non si tocca il testo.
+    if (!tab.live) return;
+    if (!force && this.dirty(tab)) {
+      this.set(tab, { kind: "changed", version: d.version });
+      return;
+    }
+    this.editor.replace(d.text);
+    this.editor.setReadonly(d.readonly);
+    Object.assign(tab, { version: d.version, saved: this.editor.doc, format: d.format, readonly: d.readonly, note: d.note ?? undefined });
+    this.set(tab, undefined);
+  }
+
+  private set(tab: FileTab, problem: FileTab["problem"]): void {
+    tab.problem = problem;
+    this.changed(tab);
+  }
+}

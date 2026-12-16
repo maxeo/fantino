@@ -55,12 +55,15 @@ pub fn resolve(root: &Path, rel: &str) -> io::Result<PathBuf> {
 }
 
 pub fn read_text(root: &Path, rel: &str) -> io::Result<String> {
-    let bytes = std::fs::read(resolve(root, rel)?)?;
-    let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    if body.contains(&0) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "file binario"));
+    decoded(&std::fs::read(resolve(root, rel)?)?).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "file binario"))
+}
+
+/// Testo nella codifica del file, `None` se binario.
+pub(crate) fn decoded(bytes: &[u8]) -> Option<String> {
+    match crate::text::decode(bytes) {
+        crate::text::Decoded::Text { text, .. } => Some(text),
+        crate::text::Decoded::Binary => None,
     }
-    Ok(String::from_utf8_lossy(body).into_owned())
 }
 
 #[cfg(test)]
