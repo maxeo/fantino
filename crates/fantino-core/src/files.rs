@@ -1,0 +1,93 @@
+//! Elenco e lettura dei file di una repo.
+use ignore::WalkBuilder;
+use serde::Serialize;
+use std::{io, path::{Component, Path, PathBuf}};
+
+/// Walker comune: rispetta .gitignore, salta bin, obj e .git, mostra i file nascosti.
+pub(crate) fn walker(root: &Path) -> WalkBuilder {
+    let mut b = WalkBuilder::new(root);
+    b.hidden(false).filter_entry(|e| {
+        !(e.file_type().is_some_and(|t| t.is_dir())
+            && matches!(e.file_name().to_str(), Some(".git" | "bin" | "obj" | "node_modules")))
+    });
+    b
+}
+
+/// Percorso relativo alla root, con separatore `/`.
+pub(crate) fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/")
+}
+
+pub fn list(root: &Path) -> Vec<String> {
+    let mut out: Vec<String> = walker(root)
+        .build()
+        .flatten()
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        .map(|e| relative(root, e.path()))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Entry {
+    pub name: String,
+    pub dir: bool,
+}
+
+/// Contenuto reale di una cartella, compresi i file nascosti o ignorati da Git.
+pub fn list_dir(root: &Path, rel: &str) -> io::Result<Vec<Entry>> {
+    let mut out: Vec<Entry> = std::fs::read_dir(resolve(root, rel)?)?
+        .flatten()
+        .map(|e| Entry { name: e.file_name().to_string_lossy().into_owned(), dir: e.path().is_dir() })
+        .collect();
+    out.sort_by_cached_key(|e| (!e.dir, e.name.to_lowercase()));
+    Ok(out)
+}
+
+/// Risolve un percorso relativo rifiutando tutto ciò che uscirebbe dalla root.
+pub fn resolve(root: &Path, rel: &str) -> io::Result<PathBuf> {
+    let p = Path::new(rel);
+    if p.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "percorso fuori dalla repo"));
+    }
+    Ok(root.join(p))
+}
+
+pub fn read_text(root: &Path, rel: &str) -> io::Result<String> {
+    let bytes = std::fs::read(resolve(root, rel)?)?;
+    let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    if body.contains(&0) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file binario"));
+    }
+    Ok(String::from_utf8_lossy(body).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elenca_anche_le_cartelle_ignorate() {
+        let dir = std::env::temp_dir().join(format!("fantino-dir-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("bin/x.txt"), "x").unwrap();
+        std::fs::write(dir.join("a.cs"), "x").unwrap();
+        assert_eq!(list(&dir), ["a.cs"]);
+        let voci = list_dir(&dir, "").unwrap();
+        assert_eq!(voci, [Entry { name: "bin".into(), dir: true }, Entry { name: "a.cs".into(), dir: false }]);
+        assert!(list_dir(&dir, "..").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rifiuta_percorsi_fuori_dalla_root() {
+        let r = Path::new("D:/repo");
+        assert!(resolve(r, "../altro.txt").is_err());
+        assert!(resolve(r, "src/../../altro.txt").is_err());
+        // Su Linux e Mac "C:" è un nome di cartella qualsiasi, quindi resta dentro la root.
+        assert_eq!(resolve(r, "C:/Windows/win.ini").is_err(), cfg!(windows));
+        assert!(resolve(r, "/Windows/win.ini").is_err());
+        assert!(resolve(r, "src/A.cs").is_ok());
+    }
+}

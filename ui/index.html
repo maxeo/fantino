@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="it">
+<head><meta charset="utf-8"><title>Fantino</title><link rel="stylesheet" href="./src/style.css"></head>
+<body>
+  <header data-tauri-drag-region>
+    <div id="tabs"></div>
+    <button id="btn-project" title="Apri o cambia progetto">+</button>
+    <span class="drag" data-tauri-drag-region></span>
+    <button id="btn-search" title="Ctrl+Shift+F">Cerca nei file</button>
+    <div id="window"><button id="win-min" title="Riduci a icona"></button><button id="win-max" title="Ingrandisci"></button><button id="win-close" title="Chiudi"></button></div>
+  </header>
+  <main>
+    <aside>
+      <div class="views"><button data-view="solution">Soluzione</button><button data-view="folders">Cartelle</button><button data-view="changes" title="File modificati rispetto all'ultimo commit">Modifiche<span id="n-changes"></span></button><button id="btn-all" title="Mostra tutti i file" aria-label="Mostra tutti i file">👁</button></div>
+      <div id="tree" role="tree"></div>
+    </aside>
+    <section id="editor"></section>
+  </main>
+  <footer><div id="file" title="Mostra nell'albero"></div><span id="status"></span></footer>
+  <div id="projects" popover></div>
+  <dialog id="search">
+    <div class="bar">
+      <textarea id="q" rows="1" placeholder="Cerca nei file (Maiusc+Invio per andare a capo)" spellcheck="false"></textarea>
+      <input id="mask" placeholder="*.cs, *.razor" spellcheck="false" autocomplete="off">
+      <label title="Maiuscole/minuscole"><input type="checkbox" id="case">Cc</label>
+      <label title="Parola intera"><input type="checkbox" id="word">W</label>
+      <label title="Espressione regolare"><input type="checkbox" id="regex">.*</label>
+    </div>
+    <div id="info"></div>
+    <div id="hits"></div>
+    <div id="preview"></div>
+  </dialog>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

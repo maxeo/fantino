@@ -1,0 +1,7 @@
+target/
+node_modules/
+dist/
+# Schermate di prova: contengono codice di altri progetti.
+docs/schermate/
+# Rigenerati da Tauri a ogni build.
+crates/fantino-app/gen/

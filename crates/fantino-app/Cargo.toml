@@ -1,0 +1,25 @@
+[package]
+name = "fantino"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = "2.8"
+
+[dependencies]
+dirs = "7.0.0"
+fantino-core = { path = "../fantino-core" }
+notify = "9.0.0"
+rfd = "0.18.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.13", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+default = ["custom-protocol"]
+
+# Stesse versioni usate da Tauri: servono solo per liberare memoria a finestra ridotta.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"

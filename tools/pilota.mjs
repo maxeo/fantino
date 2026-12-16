@@ -1,0 +1,62 @@
+// Avvia Fantino e lo pilota dall'esterno, con dati separati da quelli dell'utente (solo Windows).
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const PORT = 9377;
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Esegue `steps` sulla finestra e poi la chiude. `recent`: progetti recenti finti. */
+export async function pilota({ repo, out, recent = [], args = "" }, steps) {
+  const data = join(tmpdir(), "fantino-prove");
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, "progetti.json"), JSON.stringify(recent));
+  const started = performance.now();
+  const app = spawn(resolve("target/release/fantino.exe"), [repo], {
+    env: { ...process.env, FANTINO_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} ${args}`, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") },
+  });
+  let closing = false;
+  app.on("exit", (code) => { if (!closing) { console.error("Fantino si è chiuso durante la prova, codice", code); process.exit(1); } });
+  const ram = () => {
+    const ps = `$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId; $ids = @(${app.pid}); do { $n = $ids.Count; $ids = @($ids + ($all | Where-Object { $ids -contains $_.ParentProcessId }).ProcessId | Select-Object -Unique) } while ($ids.Count -gt $n);
+    $c = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess }; $t = (Get-Process -Id $ids -ErrorAction SilentlyContinue | Measure-Object CPU -Sum).Sum;
+    '{0} processi, {1:N0} MB privati, {2:N0} MB totali, CPU usata {3:N2} s' -f $c.Count, (($c | Measure-Object WorkingSetPrivate -Sum).Sum/1MB), (($c | Measure-Object WorkingSet -Sum).Sum/1MB), $t`;
+    return execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).trim();
+  };
+  /** CPU in millisecondi per processo, con il ruolo di ogni processo WebView2. */
+  const cpu = () => {
+    const ps = `$all = Get-CimInstance Win32_Process; $ids = @(${app.pid}); do { $n = $ids.Count; $ids = @($ids + ($all | Where-Object { $ids -contains $_.ParentProcessId }).ProcessId | Select-Object -Unique) } while ($ids.Count -gt $n);
+    @($all | Where-Object { $ids -contains $_.ProcessId } | ForEach-Object { $r = if ($_.CommandLine -match '--utility-sub-type=(\\S+)') { $Matches[1] } elseif ($_.CommandLine -match '--type=(\\S+)') { $Matches[1] } else { $_.Name }; @{ role = $r; ms = ($_.KernelModeTime + $_.UserModeTime) / 10000 } }) | ConvertTo-Json -Compress`;
+    return Object.fromEntries(JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" })).map((p) => [p.role, p.ms]));
+  };
+  try {
+    let page;
+    for (let i = 0; i < 300 && !page; i++) {
+      page = await fetch(`http://127.0.0.1:${PORT}/json`).then((r) => r.json()).then((l) => l.find((p) => p.type === "page")).catch(() => {});
+      if (!page) await sleep(50);
+    }
+    if (!page) throw new Error("WebView non raggiungibile");
+    const ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((r) => (ws.onopen = r));
+    let id = 0;
+    const waiting = new Map();
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); waiting.delete(d.id); };
+    const cdp = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+    const js = async (expression) => {
+      const r = (await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result;
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+      return r.result.value;
+    };
+    const until = async (expr) => { for (let i = 0; i < 400; i++) { if (await js(expr)) return; await sleep(25); } throw new Error("attesa scaduta: " + expr); };
+    const shot = async (name) => writeFileSync(join(out, name + ".png"), Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
+    const text = (sel) => js(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? ""`);
+    const click = (sel, t = "") => js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.textContent.includes(${JSON.stringify(t)})); if (!e) throw new Error("non trovato: " + ${JSON.stringify(sel + " " + t)}); e.click(); })()`);
+    await until(`!!document.getElementById("status")?.textContent`);
+    console.log(`avvio: ${Math.round(performance.now() - started)} ms dal lancio;`, await text("#status"));
+    await steps({ js, until, shot, text, click, ram, cpu });
+  } finally {
+    closing = true;
+    app.kill();
+  }
+}

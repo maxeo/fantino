@@ -1,0 +1,163 @@
+#![windows_subsystem = "windows"]
+
+mod memory;
+mod watch;
+
+use fantino_core::{
+    files::{self, Entry},
+    git::{self, Status},
+    recent::{self, Recent},
+    search::{self, Hit, Query},
+    solution::{self, Solution},
+};
+use serde::Serialize;
+use std::{
+    path::{Path, PathBuf},
+    sync::{Mutex, atomic::{AtomicU64, Ordering}},
+};
+use tauri::{AppHandle, Manager, State, ipc::Channel};
+
+/// Solo il progetto corrente è indicizzato e sorvegliato; degli altri si conosce il percorso.
+struct App {
+    recent_file: PathBuf,
+    recent: Mutex<Vec<Recent>>,
+    current: Mutex<Recent>,
+    watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    /// Numero dell'ultima ricerca: quelle precedenti si fermano da sole.
+    search_id: AtomicU64,
+}
+
+impl App {
+    fn root(&self) -> PathBuf {
+        self.current.lock().unwrap().root.clone()
+    }
+
+    /// Accetta solo cartelle di progetti già aperti o recenti.
+    fn known(&self, root: &Path) -> Result<PathBuf, String> {
+        let known = self.root() == root || self.recent.lock().unwrap().iter().any(|r| r.root == root);
+        if known { Ok(root.to_path_buf()) } else { Err("progetto sconosciuto".into()) }
+    }
+}
+
+#[derive(Serialize)]
+struct RepoInfo {
+    project: Recent,
+    files: Vec<String>,
+    solution: Option<Solution>,
+}
+
+fn describe(project: Recent) -> RepoInfo {
+    RepoInfo { files: files::list(&project.root), solution: solution::load(&project.path), project }
+}
+
+/// Stato del progetto già aperto.
+#[tauri::command(async)]
+fn current(app: State<App>) -> RepoInfo {
+    describe(app.current.lock().unwrap().clone())
+}
+
+/// Progetto da aprire all'avvio.
+#[tauri::command]
+fn start_path(app: State<App>) -> PathBuf {
+    app.current.lock().unwrap().path.clone()
+}
+
+/// Passa a un altro progetto, rilasciando la sorveglianza di quello precedente.
+#[tauri::command(async)]
+fn open_project(handle: AppHandle, app: State<App>, path: PathBuf) -> Result<RepoInfo, String> {
+    if !path.exists() {
+        return Err(format!("{} non esiste più", path.display()));
+    }
+    // Aprendo una cartella si usa la sua soluzione, se c'è.
+    let path = match std::fs::read_dir(&path) {
+        Ok(d) => d.flatten().map(|e| e.path()).find(|p| solution::is_solution(p)).unwrap_or(path),
+        Err(_) => path,
+    };
+    let project = Recent::new(path.clone());
+    *app.watcher.lock().unwrap() = None;
+    *app.current.lock().unwrap() = project.clone();
+    app.search_id.fetch_add(1, Ordering::SeqCst);
+    let _ = recent::touch(&app.recent_file, &mut app.recent.lock().unwrap(), path);
+    *app.watcher.lock().unwrap() = watch::start(handle, &project.root).ok();
+    Ok(describe(project))
+}
+
+#[tauri::command(async)]
+fn recents(app: State<App>) -> Vec<Recent> {
+    app.recent.lock().unwrap().iter().filter(|r| r.path.exists()).cloned().collect()
+}
+
+#[tauri::command(async)]
+fn pick_folder() -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title("Apri una cartella").pick_folder()
+}
+
+#[tauri::command(async)]
+fn pick_solution() -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title("Apri una soluzione").add_filter("Soluzioni .NET", &["sln", "slnx"]).pick_file()
+}
+
+#[tauri::command(async)]
+fn list_dir(app: State<App>, path: &str) -> Result<Vec<Entry>, String> {
+    files::list_dir(&app.root(), path).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn git_status(app: State<App>, root: PathBuf) -> Result<Status, String> {
+    git::status(&app.known(&root)?)
+}
+
+#[tauri::command(async)]
+fn committed_text(app: State<App>, root: PathBuf, path: &str) -> Result<String, String> {
+    git::committed_text(&app.known(&root)?, path)
+}
+
+#[tauri::command(async)]
+fn read_file(app: State<App>, root: PathBuf, path: &str) -> Result<String, String> {
+    files::read_text(&app.known(&root)?, path).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn search(app: State<App>, query: Query, hits: Channel<Vec<Hit>>) -> Result<usize, String> {
+    let id = app.search_id.fetch_add(1, Ordering::SeqCst) + 1;
+    let cancelled = || app.search_id.load(Ordering::SeqCst) != id;
+    search::run(&app.root(), &query, cancelled, |h| {
+        let _ = hits.send(h);
+    })
+}
+
+fn main() {
+    // FANTINO_DATA serve alle prove automatiche, per non toccare l'elenco dell'utente.
+    let recent_file = std::env::var_os("FANTINO_DATA")
+        .map(PathBuf::from)
+        .or_else(|| Some(dirs::data_local_dir()?.join("net.maxeo.fantino")))
+        .unwrap_or_default()
+        .join("progetti.json");
+    let recent = recent::load(&recent_file, dirs::config_dir().map(|d| d.join("JetBrains")).as_deref());
+    let start = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .or_else(|| recent.iter().find(|r| r.path.exists()).map(|r| r.path.clone()))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default();
+    let app = App {
+        recent_file,
+        recent: Mutex::new(recent),
+        current: Mutex::new(Recent::new(start)),
+        watcher: Mutex::default(),
+        search_id: AtomicU64::default(),
+    };
+    tauri::Builder::default()
+        .manage(app)
+        .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                memory::release_when_minimized(&w);
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            start_path, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search
+        ])
+        .run(tauri::generate_context!())
+        .expect("avvio di Fantino non riuscito");
+}
