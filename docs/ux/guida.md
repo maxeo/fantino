@@ -1,0 +1,343 @@
+# Guida a Fantino
+
+Fantino è un IDE leggero per progetti .NET. Serve per leggere il codice, cercare, controllare le modifiche e fare
+piccole correzioni senza aprire Rider. Disposizione, colori e scorciatoie sono quelli di Rider.
+
+In questa guida Maiusc e Shift sono lo stesso tasto.
+
+## Avviare Fantino e aprire un progetto
+
+### Dalla finestra
+
+- Al primo avvio i progetti recenti sono quelli aperti di recente in Rider, se Rider è installato.
+- All'avvio Fantino riapre i progetti della volta precedente, ciascuno con le sue schede dei file.
+- Se non c'è nessun progetto da aprire, al centro compaiono i pulsanti «Apri soluzione...» e «Apri cartella...».
+- Per aprire un altro progetto premi «+» accanto alle schede dei progetti, oppure il pulsante a tre linee in alto a
+  sinistra («Menu»).
+- «Apri soluzione...» mostra solo i file `.sln` e `.slnx`.
+- «Apri cartella...» apre la soluzione contenuta nella cartella, se c'è. Con più soluzioni apre la prima in ordine
+  alfabetico. Senza soluzione apre la cartella così com'è.
+
+### Da riga di comando
+
+Non c'è ancora un programma di installazione: al posto di `fantino` scrivi il percorso completo dell'eseguibile, oppure
+aggiungi la sua cartella al PATH.
+
+- `fantino C:\progetti\Negozio\Negozio.sln` apre quella soluzione.
+- `fantino ~/progetti/Negozio` apre la cartella, o la soluzione che contiene.
+- `fantino .` apre la cartella in cui ti trovi. La scheda mostra il nome vero della cartella.
+- `fantino` senza percorso apre il progetto usato più di recente.
+- Se il percorso non esiste, Fantino si apre lo stesso e la barra di stato dice «Il percorso ... non esiste».
+- Se indichi un file che non è una soluzione, la barra di stato dice «... non è una soluzione né una cartella».
+
+### Una sola finestra
+
+- Fantino ha sempre una sola finestra.
+- Se è già aperto, un nuovo `fantino <percorso>` apre il progetto in una nuova scheda della stessa finestra e la porta
+  in primo piano.
+- Se il progetto ha già una scheda, Fantino attiva quella.
+
+### I progetti recenti
+
+- Premi «+», oppure «Menu» e poi «Progetti recenti».
+- In cima c'è una casella di ricerca, già pronta. Scrivi una o più parole: restano i progetti che le contengono tutte,
+  nel nome o nel percorso.
+- Usa freccia su e freccia giù per scegliere, Invio per aprire, Esc per chiudere.
+- Sotto «Progetto aperto» c'è il progetto attivo; sotto «Recenti» gli altri, dal più recente.
+- L'elenco ha al massimo 15 progetti e non mostra quelli che non esistono più.
+
+## Muoversi tra i progetti
+
+- Ogni progetto aperto ha una scheda nella riga in alto. Fai clic su una scheda per cambiare progetto.
+- La scheda attiva mostra il branch Git accanto al nome.
+- Tornando su un progetto ritrovi vista, cartelle aperte, schede dei file e posizione nel testo.
+- Cambiando progetto il testo delle schede si salva.
+- Per chiudere un progetto usa la × della scheda, il clic con il tasto centrale o «Menu» e poi «Chiudi progetto».
+- L'ultimo progetto rimasto non si chiude.
+- Con il clic destro su una scheda del progetto trovi «Copia percorso», «Mostra nella cartella» e «Chiudi le altre».
+- Per uscire usa «Menu» e poi «Esci», oppure il pulsante Chiudi della finestra.
+
+## L'albero dei file
+
+### Soluzione, Cartelle e Modifiche
+
+- In alto a sinistra scegli la vista: «Soluzione», «Cartelle» o «Modifiche».
+- «Soluzione» mostra i progetti .NET come in Rider, con i file collegati raggruppati: per esempio `Ordini.razor.cs`
+  sotto `Ordini.razor` e `appsettings.Development.json` sotto `appsettings.json`.
+- Nella vista Soluzione il file `.csproj` di un progetto non compare tra i suoi file, salvo con «Mostra tutti i file».
+- «Cartelle» mostra i file come sono su disco, senza raggruppamenti.
+- Un progetto aperto come cartella senza soluzione ha solo la vista Cartelle.
+- Un clic su un file lo seleziona. Il doppio clic o Invio lo aprono.
+- Un clic su una cartella la apre o la chiude. Su un file con file collegati la freccia apre il gruppo.
+
+### Tastiera nell'albero
+
+- Alt+1 porta lo stato attivo nell'albero. Premuto di nuovo dall'albero, chiude la colonna e torna al file.
+- Freccia su e freccia giù cambiano riga.
+- Freccia destra apre la cartella, freccia sinistra la chiude o sale alla cartella che la contiene.
+- Esc torna al file senza chiudere la colonna.
+
+### Mostra tutti i file
+
+- Il pulsante con l'occhio, «Mostra tutti i file», mostra anche i file normalmente nascosti: file nascosti, ignorati da
+  Git, dentro `bin`, `obj`, `node_modules` e `.git`. Nella vista Soluzione mostra anche i file fuori dai progetti .NET.
+- Questi file hanno un colore attenuato. Le loro cartelle portano la nota «fuori indice».
+- Si aprono e si modificano come gli altri.
+
+### Filtro e altri pulsanti
+
+- «Filtra» apre la casella «Filtra per nome». Scrivendo restano solo i file il cui nome contiene il testo.
+- Se nessun file corrisponde compare «Nessun file contiene "..."».
+- Esc, la × o un nuovo clic su «Filtra» chiudono il filtro. L'albero torna com'era.
+- «Vai al file aperto» mostra nell'albero il file della scheda attiva.
+- «Espandi tutto» apre tutte le cartelle, tranne quelle fuori indice. «Comprimi tutto» le chiude.
+- Puoi anche fare clic sul percorso del file nella barra di stato, in basso a sinistra, per vederlo nell'albero.
+
+### Colori e righe cambiate
+
+- Blu: file modificato o rinominato.
+- Verde: file nuovo, anche se non è ancora in `git add`.
+- Rosso: file in conflitto. Un file nuovo non è mai rosso.
+- A destra di ogni file cambiato compaiono le righe aggiunte e tolte, per esempio «+17 -0». Per un file binario compare
+  «binario».
+- Una cartella o un progetto chiuso mostra la somma delle righe cambiate al suo interno. Aperto, non mostra numeri.
+- Colori e numeri si riferiscono al file salvato su disco e si aggiornano da soli, anche dopo un commit o un cambio di
+  branch fatti fuori da Fantino.
+
+### La colonna di sinistra
+
+- Trascina il bordo della colonna per allargarla o stringerla. Un doppio clic sul bordo la riporta alla larghezza
+  iniziale.
+- Sul bordo sinistro della finestra ci sono le icone «Progetto» e «Modifiche». Un clic sull'icona evidenziata chiude
+  la colonna, un altro clic la riapre.
+- Con la colonna chiusa il totale delle modifiche compare in basso a destra. Un clic lo apre nella vista Modifiche.
+
+## Aprire e modificare i file
+
+### Le schede dei file
+
+- Ogni file aperto ha una scheda. Aprire un file già aperto attiva la sua scheda.
+- Due file con lo stesso nome mostrano in grigio la cartella che li distingue.
+- Chiudi una scheda con la ×, con il tasto centrale o con Ctrl+F4.
+- Con il clic destro su una scheda trovi «Copia percorso», «Mostra nella cartella», «Chiudi» e «Chiudi le altre».
+- Se le schede non entrano nella riga, scorri con la rotella oppure usa «⌄» a destra per vedere tutti i file aperti.
+- Un lucchetto accanto al nome indica un file in sola lettura. Passa il mouse sul lucchetto per vedere il motivo.
+- Un file più grande di 10 MB chiede conferma prima di aprirsi e si apre in sola lettura.
+- Un file binario non si apre: la barra di stato dice «...: file binario».
+
+### Il salvataggio automatico
+
+- Non devi salvare: il testo si salva da solo dopo 2 secondi senza digitare.
+- Si salva anche quando cambi scheda o progetto, quando passi a un'altra finestra e quando chiudi.
+- Ctrl+S salva subito tutto. La barra di stato dice «Salvato» o «Salvati N file».
+- Il file mantiene codifica, fine riga e a capo finale.
+- Ctrl+Z annulla, Ctrl+Shift+Z ripete. La cronologia resta finché la scheda è aperta, anche dopo il salvataggio.
+
+### Più cursori e selezione a rettangolo
+
+- Alt e trascinamento: selezioni un rettangolo, con un cursore per ogni riga.
+- Alt+Maiusc+frecce: fai la stessa selezione da tastiera.
+- Alt+Maiusc+clic: aggiungi un cursore.
+- Digitazione, frecce, Canc, Backspace, Taglia, Copia e Incolla agiscono su tutti i cursori.
+- Se incolli tante righe quanti sono i cursori, ogni cursore riceve la sua riga.
+- Esc o un clic normale lasciano un solo cursore. Ctrl+Z annulla la modifica su tutti i cursori insieme.
+- La selezione a rettangolo funziona anche nel confronto, per copiare.
+
+### Cerca e sostituisci nel file
+
+- Ctrl+F apre la ricerca in cima al file. Ctrl+R apre anche la riga «Sostituisci con».
+- Se hai selezionato del testo su una riga, la ricerca parte da quello.
+- Le opzioni sono Cc (maiuscole/minuscole), W (parola intera) e .* (espressione regolare).
+- Invio va al successivo, Maiusc+Invio al precedente.
+- «Seleziona tutti» mette un cursore su ogni corrispondenza.
+- «Sostituisci» cambia la corrispondenza attuale, «Sostituisci tutto» tutte. Un solo Ctrl+Z annulla «Sostituisci tutto».
+- La casella diventa rossa se non c'è nessuna corrispondenza o se l'espressione regolare non è valida. Passa il mouse
+  sulla casella per leggere il motivo.
+- Esc chiude il pannello.
+
+## Quando qualcosa cambia fuori da Fantino
+
+Fantino non sovrascrive mai da solo un file scritto da un altro programma o da un agente.
+
+### Il file cambia su disco
+
+- Se la scheda non ha testo da salvare, il contenuto si aggiorna da solo. Il cursore resta sulla stessa riga.
+- Se la scheda ha testo non ancora salvato, il salvataggio si ferma. In cima compare «Il file è cambiato su disco».
+- Scegli «Ricarica dal disco» per prendere la versione su disco e perdere il tuo testo.
+- Scegli «Salva il mio testo» per scrivere il tuo testo al posto della versione su disco.
+- Finché non scegli, il file non si salva, nemmeno con Ctrl+S. La scheda mostra un «!» rosso.
+
+### Il file non si salva
+
+- Succede per esempio con il disco pieno, senza permessi o con il file bloccato da un altro programma.
+- In cima compare una barra rossa «Salvataggio non riuscito: ...» con il pulsante «Riprova».
+- Il testo resta nella scheda e Fantino continua a riprovare. Quando riesce, la barra e il «!» spariscono.
+
+### Il file viene eliminato
+
+- Se la scheda non ha testo da salvare, si chiude. La barra di stato dice «... è stato eliminato».
+- Se la scheda ha testo non salvato, resta aperta con il nome barrato e il «!». In cima compare «Il file è stato
+  eliminato dal disco».
+- Premi «Ricrea il file» per salvarlo di nuovo con il testo della scheda. Fantino non lo ricrea mai da solo.
+
+### Chiudere con testo non salvato
+
+- Se chiudi una scheda, un progetto o la finestra e qualcosa non si può salvare, compare una conferma con l'elenco dei
+  file e il motivo.
+- «Chiudi senza salvare» chiude e perde quel testo. «Annulla» lascia tutto aperto.
+
+### Sparisce tutto il progetto
+
+- Se la cartella del progetto è stata spostata o cancellata, al clic sulla sua scheda la scheda sparisce. La barra di
+  stato dice «... non esiste più».
+- Se però avevi testo non salvato in quel progetto, la scheda resta. Al clic vedi l'albero vuoto e solo le schede con
+  il testo non salvato.
+- Seleziona il testo e copialo dove ti serve. Si perde solo se chiudi la scheda e confermi con «Chiudi senza salvare».
+- Se la cartella torna al suo posto, fai di nuovo clic sulla scheda: il progetto si riapre e il testo c'è ancora.
+
+## Cercare nei file
+
+- Premi Ctrl+Shift+F o il pulsante «Cerca nei file» in alto.
+- Se hai selezionato del testo, anche su più righe, la ricerca parte subito con quel testo.
+- La ricerca parte da sola mentre scrivi, da 2 caratteri in su.
+- Maiusc+Invio va a capo nella casella, per cercare blocchi su più righe.
+- Nella seconda casella scrivi i tipi di file, per esempio `*.cs, *.razor`. Vuota vuol dire tutti i file.
+- Scegli dove cercare: «Soluzione» (tutto il progetto), «Progetto» (il progetto .NET dell'elemento selezionato
+  nell'albero o del file aperto) o «Cartella» (la cartella mostrata accanto ai pulsanti).
+- «Includi file fuori indice» cerca anche nei file normalmente esclusi, come `bin` e `obj`.
+- La riga sopra i risultati dice quanti sono, per esempio «128 risultati in 45 ms». Ne mostra al massimo 500.
+- Freccia su e freccia giù scorrono i risultati. Con un testo su più righe usa Alt+frecce.
+- Il risultato selezionato compare nell'anteprima in basso.
+- Invio o doppio clic aprono il file alla riga trovata.
+- La ricerca guarda i file salvati su disco. Esc la chiude.
+
+## Cercare un file per nome
+
+- Premi Ctrl+Shift+N. In alto compare la casella «Cerca un file per nome».
+- Scrivi una parte del nome, senza badare a maiuscole e minuscole.
+- Puoi scrivere anche le iniziali delle parole: «go» o «GO» trovano `GestioneOrdini.cs`.
+- Puoi scrivere più lettere per parola: «gesord» trova lo stesso file.
+- Prima compaiono i nomi che iniziano con il testo, poi quelli che lo contengono, poi quelli trovati per iniziali.
+- Freccia su e freccia giù scelgono, Invio o doppio clic aprono.
+- Esc o un clic fuori chiudono senza aprire nulla.
+- Se non trova nulla compare «Nessun file trovato».
+- Non trova i file fuori indice, come quelli in `bin` e `obj`.
+
+## Anteprima Markdown
+
+- Un file `.md` si apre con testo e anteprima affiancati.
+- In alto a destra scegli «Solo testo», «Testo e anteprima» o «Solo anteprima».
+- L'anteprima segue il testo mentre scrivi.
+- Un clic su un collegamento a un file del progetto lo apre in una scheda. Un collegamento a un sito si apre nel
+  browser del sistema.
+- Le immagini del progetto si vedono. Le immagini da Internet non si scaricano: al loro posto vedi il testo alternativo
+  e l'indirizzo.
+- Nell'anteprima puoi selezionare e copiare, ma non modificare.
+
+## Vedere le modifiche e il confronto
+
+- Apri la vista «Modifiche». Il pulsante mostra sempre il numero di file cambiati e le righe aggiunte e tolte, per
+  esempio «5 +16 -431».
+- L'elenco mostra i file cambiati rispetto all'ultimo commit: blu i modificati e i rinominati, verde i nuovi, grigio
+  barrato gli eliminati, rosso quelli in conflitto.
+- Un clic su un file apre il confronto nella scheda «(modifiche)».
+- Il confronto è in un unico testo: righe tolte su fondo rosso, righe aggiunte su fondo verde. Le parti uguali sono
+  ripiegate in «N righe invariate» e si possono riaprire.
+- Il confronto è in sola lettura. Aprendone un altro si riusa la stessa scheda.
+- Sotto «Altri progetti» trovi i progetti recenti con modifiche. Un clic apre l'elenco dei loro file, «Apri» passa a
+  quel progetto.
+- Se il progetto non ha modifiche, la vista dice «Nessuna modifica nel progetto corrente».
+
+## Blame: chi ha scritto una riga
+
+- Fai clic con il tasto destro sui numeri di riga e scegli «Mostra blame».
+- A sinistra compaiono data e autore dell'ultimo commit di ogni riga. Lo sfondo è più intenso per i commit più recenti.
+- Passa il mouse su un'annotazione per vedere codice del commit, autore, data, ora e messaggio.
+- Fai clic su un'annotazione per vedere i file cambiati in quel commit. Un clic su un file mostra il confronto con la
+  versione precedente.
+- Le righe non ancora committate non hanno annotazione.
+- «Nascondi blame» toglie la colonna.
+- La voce è disattivata per un file non in Git («(file non in Git)») e per un progetto senza Git («(progetto non sotto
+  Git)»).
+
+## Scorciatoie
+
+| Tasti | Cosa fanno |
+|---|---|
+| Ctrl+Shift+F | Cerca nei file |
+| Ctrl+Shift+N | Cerca un file per nome |
+| Ctrl+F | Cerca nel file |
+| Ctrl+R | Cerca e sostituisci nel file |
+| Ctrl+S | Salva subito tutti i file |
+| Ctrl+Z | Annulla |
+| Ctrl+Shift+Z | Ripeti |
+| Ctrl+F4 | Chiudi la scheda del file |
+| Alt+1 | Apri l'albero o torna al file |
+| Alt+trascinamento | Selezione a rettangolo |
+| Alt+Maiusc+frecce | Selezione a rettangolo da tastiera |
+| Alt+Maiusc+clic | Aggiungi un cursore |
+| Esc | Lascia un solo cursore, chiude pannelli e ricerche |
+| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Taglia, Copia, Incolla, Seleziona tutto |
+| Invio, Maiusc+Invio | Corrispondenza successiva e precedente nel file |
+| Alt+frecce | Risultati della ricerca nei file con testo su più righe |
+| Clic con il tasto centrale | Chiudi la scheda del file o del progetto |
+
+Ctrl+D, Ctrl+G e Ctrl+Shift+K non fanno nulla: in Rider hanno funzioni che Fantino non ha ancora.
+
+## Cosa Fantino non fa ancora
+
+- Creare, rinominare, spostare o eliminare file e cartelle.
+- Commit, pull, push, branch e cronologia di Git.
+- Confronto affiancato.
+- Sostituire testo in più file insieme.
+- Compilare, avviare e fare debug.
+- Gestire i pacchetti NuGet.
+- Andare alla definizione o agli utilizzi, completamento del codice, errori mentre scrivi, formattazione automatica.
+- Trascinare o affiancare le schede.
+- Cambiare scorciatoie o tema.
+- Aprire da riga di comando un file a una riga precisa.
+- Funzionare su Mac.
+
+## Problemi frequenti
+
+### Su Linux con XFCE Ctrl+F4 cambia area di lavoro
+
+XFCE usa Ctrl+F4 per le aree di lavoro. Chiudi la scheda con la ×, con il tasto centrale o con il clic destro e poi
+«Chiudi».
+
+### Su Linux con XFCE Alt+trascinamento sposta la finestra
+
+XFCE usa Alt+trascinamento per spostare le finestre. Per la selezione a rettangolo usa Alt+Maiusc+frecce.
+Alt+Maiusc+clic per aggiungere un cursore funziona.
+
+### Su Linux «Mostra nella cartella» non evidenzia il file
+
+Su Linux si apre la cartella che contiene il file, ma il file non viene selezionato. Su Windows sì.
+
+### Il file non si modifica
+
+Guarda se la scheda ha il lucchetto. Il file può essere in sola lettura su disco, più grande di 10 MB o con caratteri non
+validi per la sua codifica. Anche il confronto «(modifiche)» è in sola lettura.
+
+### La ricerca nei file non trova il testo appena scritto
+
+La ricerca guarda i file salvati. Premi Ctrl+S e cerca di nuovo.
+
+### Un'espressione regolare funziona con Ctrl+F ma non con Ctrl+Shift+F
+
+La ricerca nei file non accetta la ricerca in avanti o all'indietro, come `(?=...)`, né i riferimenti all'indietro, come
+`\1`. La riga sopra i risultati dice il motivo.
+
+### La ricerca per nome non trova un file
+
+Non cerca nei file fuori indice, come `bin`, `obj` e i file ignorati da Git. Usa l'albero con «Mostra tutti i file».
+
+### Un file aperto non è evidenziato nell'albero
+
+Nella vista Soluzione i file fuori dai progetti .NET e il file `.csproj` si vedono solo con «Mostra tutti i file».
+Accendilo oppure passa alla vista Cartelle.
+
+### La scheda ha un «!» rosso
+
+Il testo della scheda non è salvato. Passa il mouse sulla scheda per leggere il motivo e usa i pulsanti della barra in
+cima al file.

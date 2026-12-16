@@ -1,6 +1,6 @@
 # Fantino - piano dell'IDE leggero per progetti .NET
 
-Stato: **fase 0 conclusa**, in attesa del via per la fase 1. 16/12/2026.
+Stato: **fase 1 conclusa**, in attesa del via per la fase 2. 16/12/2026. I requisiti della fase 1 sono nell'[SRS](spec/srs.md).
 
 ## 1. Obiettivo
 
@@ -92,8 +92,8 @@ Il codice è scritto in buona parte da agenti, quindi contano soprattutto la let
 | Fase | Contenuto | È conclusa quando |
 |---|---|---|
 | **0. Prototipo** | Albero, un file aperto, ricerca; prova di `netcoredbg` | Sono misurati RAM, avvio e ricerca, la colorazione Razor è accettabile e si decide se proseguire |
-| **1. Leggere e cercare** | Doppia vista, schede, colorazione, ricerca, cambio repo, apertura da CLI | Si può consultare un progetto reale senza Rider |
-| **2. Modificare e Git** | Modifica, salvataggio, diff, commit, fetch, pull, push, branch, cronologia, blame | Un ciclo modifica-commit-push si fa tutto da qui |
+| **1. Leggere, cercare e scrivere** | Doppia vista, schede, colorazione, ricerca, cambio repo, apertura da CLI, modifica e salvataggio automatico, anteprima Markdown, blame | Si può consultare e ritoccare un progetto reale senza Rider |
+| **2. File e Git** | Creare, rinominare, spostare ed eliminare file, diff affiancato, commit, fetch, pull, push, branch, cronologia | Un ciclo modifica-commit-push si fa tutto da qui |
 | **3. Avviare e agenti** | Build, avvio, debugger attaccato, MCP, percorso a tappe, installer | Un'app reale parte col debugger su un PC appena installato |
 | **4. NuGet** | Gestione pacchetti, poi aggiornamento su più repo | Un pacchetto interno si aggiorna in più repo con esito per ognuna |
 | **5. Navigazione** | Indice, definizione, utilizzi, classe madre e derivate | I salti sono corretti su un campione di casi reali |
@@ -107,7 +107,7 @@ Valori proposti, da confermare con le misure della fase 0 su un progetto reale (
 
 | Misura | Obiettivo |
 |---|---|
-| RAM totale, WebView2 inclusa, senza app in debug | sotto 400 MB |
+| Memoria privata, WebView2 inclusa, senza app in debug | sotto 200 MB, puntando a 150 (all'inizio erano 400) |
 | Avvio fino alla finestra utilizzabile | sotto 2 secondi |
 | Primi risultati di Ctrl+Shift+F | sotto 0,5 secondi |
 
@@ -153,4 +153,4 @@ Refactoring, completamento, analisi in tempo reale, designer WinForms, database,
 
 ## 9. Passi successivi
 
-Fase 1: requisiti numerati (SRS), mockup unico dell'interfaccia e codice, una fase alla volta.
+Fase 2: requisiti numerati nell'SRS, poi codice a blocchi, ognuno revisionato e provato su Windows e Ubuntu.
