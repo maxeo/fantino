@@ -1,6 +1,6 @@
 # Fantino - piano dell'IDE leggero per progetti .NET
 
-Stato: **fase 1 conclusa**, in attesa del via per la fase 2. 16/12/2026. I requisiti della fase 1 sono nell'[SRS](spec/srs.md).
+Stato: **fase 1 conclusa, fase 2 in corso**. 16/12/2026. I requisiti sono negli SRS della [fase 1](spec/srs.md) e della [fase 2](spec/srs-fase2.md).
 
 ## 1. Obiettivo
 

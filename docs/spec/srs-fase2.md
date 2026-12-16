@@ -7,9 +7,6 @@ commit, ricevere e inviare i commit, cambiare branch e leggere la cronologia, se
 I requisiti della fase 1 restano validi ([srs.md](srs.md)). Quelli che cambiano sono elencati in «Requisiti della fase 1
 che cambiano»; il loro testo si aggiorna in srs.md quando il blocco che li tocca viene fatto.
 
-Segni usati:
-- **(da confermare)**: proposta già applicata nel testo, in attesa di conferma (vedi «Da confermare»).
-
 Parole usate, oltre a quelle della fase 1:
 - **Repository**: il repository Git che contiene il progetto attivo.
 - **Branch remoto collegato**: il branch di un remoto da cui il branch corrente riceve i commit con il pull e a cui li
@@ -53,7 +50,7 @@ Fuori da questa funzione: configurare credenziali, chiavi o gestori delle creden
 ## Commit
 
 REQ-206: nella vista Modifiche ogni file del progetto attivo ha una casella a sinistra dell'icona. Sopra l'elenco, nella riga del progetto, una casella «Seleziona tutti» è piena se tutti i file sono selezionati, vuota se nessuno, con un trattino se alcuni. I file della sezione «Altri progetti» non hanno caselle.
-REQ-207: un file che compare nell'elenco è già selezionato, compresi i file nuovi mai aggiunti con `git add` (da confermare). Un file tolto dalla selezione resta non selezionato finché rimane nell'elenco, anche cambiando progetto; se esce dall'elenco e poi ricompare, torna selezionato. Riaprendo Fantino tutti i file sono selezionati.
+REQ-207: un file che compare nell'elenco è già selezionato, compresi i file nuovi mai aggiunti con `git add`. Un file tolto dalla selezione resta non selezionato finché rimane nell'elenco, anche cambiando progetto; se esce dall'elenco e poi ricompare, torna selezionato. Riaprendo Fantino tutti i file sono selezionati.
 REQ-208: un clic sulla casella cambia la selezione senza aprire il confronto; Spazio cambia la casella della riga attiva. Un clic su «Seleziona tutti» seleziona tutti i file se non lo erano tutti, altrimenti li toglie tutti. Con il filtro aperto (REQ-63) «Seleziona tutti» agisce solo sui file visibili.
 REQ-209: in fondo alla vista Modifiche, sempre visibile anche quando l'elenco scorre, c'è l'area del commit: una riga con a sinistra «Commit su <branch>» e a destra «<N> di <M> file», con l'aggiunta «, <K> nascosti dal filtro» se ci sono file selezionati non visibili; una casella su più righe con la scritta «Messaggio del commit», che si allarga fino a 10 righe e poi scorre; il pulsante «Commit».
 REQ-210: «Commit» è disattivato se nessun file è selezionato (suggerimento «Seleziona almeno un file»), se il messaggio è vuoto o fatto solo di spazi («Scrivi il messaggio del commit»), durante un'operazione Git (REQ-192) e nel caso di REQ-198. Ctrl+Invio nella casella del messaggio vale come «Commit».
@@ -64,7 +61,7 @@ REQ-214: se un file selezionato è cambiato su disco dopo l'ultimo aggiornamento
 REQ-215: un file con una versione preparata da un altro programma mostra nella sua riga un segno con il suggerimento «Un altro programma ha preparato per il commit una versione diversa da quella su disco». Il confronto (REQ-164) resta tra l'ultimo commit e il file su disco. Se tra i file selezionati ce n'è almeno uno così, prima del commit compare la conferma «Alcuni file hanno una versione preparata da un altro programma» con l'elenco dei file, il testo «Il commit conterrà i file come sono su disco; la versione preparata da un altro programma andrà persa.» e i pulsanti «Committa la versione su disco» e «Annulla».
 REQ-216: durante il commit la barra di stato dice «Commit in corso...» e l'area del commit è disattivata; gli hook configurati nel repository vengono eseguiti come dalla riga di comando. A commit riuscito l'elenco si aggiorna, la casella del messaggio si svuota e la barra di stato dice «Commit <codice breve>: <N> file».
 REQ-217: se un hook rifiuta il commit, il commit non viene fatto e il riquadro di avviso dice «Commit non riuscito: un controllo del repository lo ha rifiutato», con il testo scritto dall'hook in «Dettagli». Messaggio e selezione restano; i file cambiati dall'hook compaiono aggiornati nell'elenco e nelle schede.
-REQ-218: se Git non ha il nome o l'email per firmare il commit, compare la finestra «Nome ed email per i commit» con il testo «Git non sa con quale nome firmare i commit. Nome ed email valgono per tutti i repository di questo computer.» (da confermare), le caselle «Nome» ed «Email», già riempite con il valore che Git ha se ne manca uno solo, e i pulsanti «Salva e fai il commit» e «Annulla». Una casella vuota mostra sotto «Scrivi il nome» o «Scrivi l'email»; un'email senza @ mostra «Email non valida»; in questi casi il pulsante è disattivato. «Annulla» non fa il commit e lascia il messaggio.
+REQ-218: se Git non ha il nome o l'email per firmare il commit, compare la finestra «Nome ed email per i commit» con il testo «Git non sa con quale nome firmare i commit. Nome ed email valgono per tutti i repository di questo computer.», le caselle «Nome» ed «Email», già riempite con il valore che Git ha se ne manca uno solo, e i pulsanti «Salva e fai il commit» e «Annulla». Una casella vuota mostra sotto «Scrivi il nome» o «Scrivi l'email»; un'email senza @ mostra «Email non valida»; in questi casi il pulsante è disattivato. «Annulla» non fa il commit e lascia il messaggio.
 REQ-219: se il commit non riesce per qualsiasi motivo, il riquadro di avviso dice «Commit non riuscito: <motivo>» e repository e file restano come prima: nessun file viene aggiunto, tolto o preparato in Git, messaggio e selezione restano.
 REQ-220: se il branch cambia mentre si prepara il commit, per esempio per mano di un altro programma, la riga «Commit su <branch>» si aggiorna e la barra di stato dice «Il branch è cambiato: ora sei su <branch>». Con HEAD staccato la riga dice «Commit senza branch» in giallo, con il suggerimento «Non sei su un branch: il commit non apparterrà a nessun branch»; il commit si può fare.
 REQ-221: un file in conflitto (in rosso) non si può selezionare: la sua casella è disattivata con il suggerimento «File in conflitto».
@@ -100,7 +97,7 @@ REQ-302: nella barra dei menu di REQ-180, dopo «Visualizza», c'è il menu «Gi
 REQ-235: «Fetch» riceve da tutti i remoti i commit e i branch nuovi; i branch eliminati sul remoto spariscono dall'elenco dei branch remoti. File e branch corrente non cambiano. La barra di stato dice «Fetch completato: <N> commit da ricevere» oppure «Fetch completato: nessuna novità».
 REQ-236: «Pull» (Ctrl+T) riceve i commit del branch remoto collegato e li porta nel branch corrente. Riguarda solo il branch corrente del progetto attivo.
 REQ-237: «Pull» è disattivato, e Ctrl+T mostra lo stesso testo nella barra di stato, se il branch non ha un branch remoto collegato («Il branch <nome> non ha un branch remoto: fai prima un push»), con HEAD staccato («Non sei su un branch») o se il repository non ha remoti («Il repository non ha remoti»).
-REQ-238: se il branch corrente non ha commit da inviare, il pull lo porta avanti fino al branch remoto. Se ha sia commit da inviare sia commit da ricevere, Fantino crea un commit di merge con il messaggio predefinito di Git, senza chiederlo e senza rebase, anche se la configurazione di Git indica il rebase (da confermare). La barra di stato dice «Pull completato: <N> commit ricevuti, <M> file cambiati» oppure «Già aggiornato».
+REQ-238: se il branch corrente non ha commit da inviare, il pull lo porta avanti fino al branch remoto. Se ha sia commit da inviare sia commit da ricevere, Fantino crea un commit di merge con il messaggio predefinito di Git, senza chiederlo e senza rebase, anche se la configurazione di Git indica il rebase. La barra di stato dice «Pull completato: <N> commit ricevuti, <M> file cambiati» oppure «Già aggiornato».
 REQ-239: le modifiche non committate restano: il pull procede se i commit ricevuti non toccano i file modificati, nuovi o eliminati in locale. Se li toccano, nessun file cambia e il riquadro di avviso dice «Pull non fatto: i commit ricevuti cambiano file che hai modificato. Fai il commit o scarta le modifiche di questi file e riprova.», con l'elenco dei file. I commit ricevuti restano scaricati e contano tra quelli da ricevere.
 REQ-240: se i commit ricevuti sono in conflitto con quelli del branch corrente, Fantino annulla il merge e riporta repository e file esattamente com'erano prima del pull, senza file in rosso; il riquadro di avviso dice «Pull non fatto: i commit ricevuti sono in conflitto con i tuoi. Fantino non risolve i conflitti: usa un altro programma.», con l'elenco dei file in conflitto.
 REQ-241: «Push...» (Ctrl+Shift+K) apre la finestra «Push» con la destinazione, per esempio «main → origin/main», l'elenco dei commit da inviare, ognuno con codice breve, prima riga del messaggio, autore e data, fino a 200 e poi la riga «e altri <N> commit», e i pulsanti «Push», con lo stato attivo, e «Annulla».
@@ -169,17 +166,17 @@ REQ-288: le schede dei file rinominati o spostati, anche dentro una cartella, re
 REQ-289: creazione, rinomina e spostamento non sostituiscono mai un file o una cartella esistente, nemmeno se compare su disco un istante prima, per esempio per mano di un agente: l'operazione non viene fatta e la finestra mostra «Esiste già <nome>».
 REQ-290: se un'operazione non riesce, per esempio perché un file è usato da un altro programma o mancano i permessi, nelle finestre di creazione, rinomina e spostamento l'errore compare sotto la casella («Impossibile rinominare: il file è usato da un altro programma») e la finestra resta aperta; per l'eliminazione compare il riquadro di avviso «Impossibile spostare <nome> nel Cestino: <motivo>». Se una parte di una cartella è stata spostata e una parte no, il riquadro elenca gli elementi rimasti al loro posto.
 REQ-291: dopo l'operazione l'albero mostra subito il risultato senza chiudere le cartelle aperte, seleziona l'elemento creato, rinominato o spostato e lo porta in vista (REQ-48); dopo un'eliminazione seleziona l'elemento che lo seguiva o, se non c'è, quello prima o la cartella che lo conteneva.
-REQ-292: in un progetto .NET il cui file di progetto elenca i propri file (formato precedente allo stile SDK), Fantino aggiorna il file di progetto come farebbe Rider (da confermare): un file creato viene aggiunto, i file `.cs` da compilare, i `.resx` come risorse, gli altri come file del progetto senza compilazione, con `.Designer.cs` e `.resx` legati al loro file principale; rinominando o spostando, i percorsi vengono aggiornati; eliminando, le voci vengono tolte. Il file di progetto conserva codifica, fine riga e impaginazione (REQ-95); cambiano solo le righe di quelle voci, e il file compare modificato nella vista Modifiche.
+REQ-292: in un progetto .NET il cui file di progetto elenca i propri file (formato precedente allo stile SDK), Fantino aggiorna il file di progetto come farebbe Rider: un file creato viene aggiunto, i file `.cs` da compilare, i `.resx` come risorse, gli altri come file del progetto senza compilazione, con `.Designer.cs` e `.resx` legati al loro file principale; rinominando o spostando, i percorsi vengono aggiornati; eliminando, le voci vengono tolte. Il file di progetto conserva codifica, fine riga e impaginazione (REQ-95); cambiano solo le righe di quelle voci, e il file compare modificato nella vista Modifiche.
 REQ-293: se il file di progetto di REQ-292 non si può aggiornare (testo non salvato nella sua scheda, sola lettura, contenuto non leggibile), l'operazione sui file avviene lo stesso e il riquadro di avviso dice «Il file di progetto <nome> non è stato aggiornato: <motivo>. <file> non farà parte della compilazione finché non lo aggiungi al progetto.».
 REQ-294: in un progetto .NET in stile SDK, che comprende da solo i file della sua cartella, il file di progetto non viene cambiato. Se però cita per nome un file rinominato, spostato o eliminato, la barra di stato dice «Il file di progetto <nome> cita ancora <vecchio percorso>»; un clic sul messaggio apre il file di progetto a quella riga.
 REQ-295: nella vista Cartelle si possono rinominare, spostare ed eliminare anche un file di progetto, una cartella di progetto o un file di soluzione; la finestra avvisa «La soluzione non viene aggiornata: il progetto .NET potrebbe sparire dalla vista Soluzione.».
 REQ-296: le operazioni valgono allo stesso modo per gli elementi fuori indice mostrati con «Mostra tutti i file».
 
-Fuori da questa funzione: trascinamento dei file, copia e incolla di file e cartelle, duplicazione, operazioni su più elementi selezionati insieme, modelli di file come classe C# o componente Razor (vedi «Da confermare»), aggiornamento di namespace, classi e riferimenti, rinomina di progetti .NET e soluzioni con aggiornamento dei riferimenti, annullamento delle operazioni sui file con Ctrl+Z.
+Fuori da questa funzione: trascinamento dei file, copia e incolla di file e cartelle, duplicazione, operazioni su più elementi selezionati insieme, modelli di file come classe C# o componente Razor (vedi «Scelte confermate»), aggiornamento di namespace, classi e riferimenti, rinomina di progetti .NET e soluzioni con aggiornamento dei riferimenti, annullamento delle operazioni sui file con Ctrl+Z.
 
 ## Prestazioni
 
-Le misure si fanno sul progetto di riferimento della fase 1 e, per la cronologia, su un repository con almeno 100.000 commit (da confermare).
+Le misure si fanno sul progetto di riferimento della fase 1 e, per la cronologia, su un repository pubblico con almeno 100.000 commit.
 
 REQ-297: durante un'operazione Git che dura più di 30 secondi, per esempio un hook lento o un push su una rete lenta, digitazione, scorrimento dell'albero e del testo e cambio di progetto rispondono come senza l'operazione in corso.
 REQ-298: sul repository da 100.000 commit le prime righe della cronologia compaiono entro 1 secondo dall'apertura del pannello; lo scorrimento con la rotella è continuo; trascinando la barra di scorrimento fino in fondo, gli ultimi commit compaiono entro 2 secondi; i primi risultati della ricerca compaiono entro 1 secondo dalla fine della digitazione; le prime righe della cronologia di un file compaiono entro 2 secondi.
@@ -204,31 +201,18 @@ REQ-301: con 2.000 branch il menu del branch si apre entro 0,5 secondi e la rice
 | REQ-176 | Il menu dell'albero ha le voci di REQ-273 e «Mostra cronologia»; il menu dei file del progetto attivo nella vista Modifiche ha «Scarta modifiche...» (REQ-223) e «Mostra cronologia» (REQ-268). |
 | REQ-177 | Il menu della scheda del file ha «Mostra cronologia» (REQ-268). |
 
-## Da confermare
+## Scelte confermate
 
-Le proposte sono già nel testo; basta un sì per tenerle.
+Confermate il 16/12/2026.
 
-1. **File nuovi selezionati per il commit** (REQ-207). Proposta: sì, come tutti gli altri file, perché per chi usa
-   Fantino un file nuovo è una modifica come le altre. In alternativa, come in Rider, i file mai aggiunti con `git add`
-   partono non selezionati.
-2. **Pull con commit da entrambe le parti** (REQ-238). Proposta: commit di merge automatico con il messaggio di Git,
-   ignorando l'eventuale impostazione di Git per il rebase, e annullamento completo in caso di conflitto (REQ-240). In
-   alternativa il pull si ferma e dice «Il branch e quello remoto hanno commit diversi», lasciando la scelta a un altro
-   programma.
-3. **Progetti .NET che elencano i propri file** (REQ-292, REQ-293). Proposta: Fantino aggiorna il file di progetto
-   quando crea, rinomina, sposta o elimina un file, come Rider. In alternativa non lo tocca e mostra sempre l'avviso
-   di REQ-293.
-4. **Nome ed email di Git** (REQ-218). Proposta: valgono per tutti i repository del computer, come la configurazione
-   globale di Git. In alternativa valgono solo per il repository del progetto.
-5. **Nuovo file C# con classe e namespace**. Non è nel testo. Se lo si vuole, basta aggiungere questo requisito alla
-   sezione «File e cartelle dall'albero»: «Nel menu del clic destro dell'albero e in quello di Alt+Ins, dopo «Nuovo
-   file...», c'è «Nuova classe C#...», che apre la finestra «Nuova classe C#» con la casella «Nome». Il file `<Nome>.cs`
-   contiene il namespace formato dal namespace radice del progetto .NET (o dal suo nome) seguito dalle cartelle, nella
-   forma con il punto e virgola, e una classe pubblica `<Nome>` vuota; il fine riga è quello di REQ-276. Il nome deve
-   essere un identificatore C# valido, altrimenti sotto la casella compare «Nome di classe non valido».». Proposta:
-   rimandarlo, perché è il primo passo verso i modelli di file, che la fase non prevede.
-6. **Repository per le misure della cronologia** (REQ-298, REQ-299). Proposta: un repository pubblico con almeno
-   100.000 commit, sempre lo stesso, scelto da chi sviluppa e indicato nei risultati delle misure.
+1. I file nuovi sono già selezionati per il commit (REQ-207).
+2. Con commit da entrambe le parti il pull crea un commit di merge senza chiedere; in caso di conflitto annulla tutto
+   (REQ-238, REQ-240).
+3. Nei progetti .NET che elencano i propri file Fantino aggiorna il file di progetto (REQ-292, REQ-293).
+4. Nome ed email di Git valgono per tutti i repository del computer (REQ-218).
+5. «Nuova classe C#...», con namespace e classe già scritti, è rimandata a dopo la fase 2.
+6. Le misure della cronologia si fanno su un repository pubblico, sempre lo stesso, indicato nei risultati (REQ-298,
+   REQ-299).
 
 ## Divisione in blocchi
 
@@ -263,3 +247,4 @@ runner, navigazione nei sorgenti dei pacchetti NuGet.
 | Data | Requisiti | Cosa cambia | Perché |
 |---|---|---|---|
 | 2026-12-16 | REQ-190 - REQ-302 | Prima stesura dei requisiti della fase 2: file dall'albero, commit, scarto delle modifiche, confronto affiancato, fetch, pull, push, branch, cronologia; elenco dei requisiti della fase 1 che cambiano | Avvio della fase 2 del piano |
+| 2026-12-16 | REQ-207, REQ-218, REQ-238, REQ-292 | Tolto il segno «da confermare»; aggiunta la sezione «Scelte confermate» | Conferma delle proposte |

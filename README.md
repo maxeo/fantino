@@ -25,7 +25,7 @@ Come si usa: [guida](docs/ux/guida.md).
 
 ## Cosa manca
 
-La prossima fase porta commit, pull, push, branch, cronologia e la gestione dei file dall'albero: i [requisiti](docs/spec/srs-fase2.md) sono in fase di conferma. Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
+La prossima fase porta commit, pull, push, branch, cronologia e la gestione dei file dall'albero, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
 
 ## Piattaforme
 
