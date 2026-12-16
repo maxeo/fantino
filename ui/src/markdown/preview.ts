@@ -155,6 +155,7 @@ export class Preview {
 
   private setMode(m: Mode): void {
     if (!this.tab) return;
+    if (m === "preview" && this.mode() !== "preview" && this.view) this.tab.scroll = this.view.scrollSnapshot();
     this.keep();
     this.finding = false;
     this.modes.set(this.tab, m);

@@ -1,5 +1,4 @@
 import { type Recent, copyPath, filesExist, showInFolder, span } from "../api";
-import { confirm } from "../dialogs/confirm";
 import { type MenuItem, addMenu } from "../menu/context";
 import { avatar } from "./menu";
 
@@ -8,8 +7,8 @@ const KEY = "schede";
 export interface TabsEvents {
   open: (path: string) => Promise<void>;
   closing: (action: () => Promise<void>) => Promise<void>;
-  /** Falso se il progetto deve restare aperto, per esempio per file non salvati. `ask`: nome da confermare. */
-  close: (path: string, next?: string, ask?: string) => Promise<boolean>;
+  /** Falso se i progetti devono restare aperti, per esempio per file non salvati. */
+  close: (projects: Recent[], next?: string) => Promise<boolean>;
   status: (text: string) => void;
 }
 
@@ -62,22 +61,21 @@ export class Tabs {
     return this.on.closing(() => this.close(path));
   }
 
-  /** REQ-26: si chiede sempre conferma, tranne se l'ha già chiesta «Chiudi le altre». */
-  private async close(path: string, ask = true): Promise<void> {
+  /** REQ-26: si chiede sempre conferma. */
+  private async close(path: string): Promise<void> {
     const at = this.list.findIndex((t) => t.path === path);
     const next = this.list[at + 1] ?? this.list[at - 1];
     if (at < 0 || !next) return;
-    if (await this.on.close(path, path === this.active ? next.path : undefined, ask ? this.list[at].name : undefined)) this.drop(path);
+    if (await this.on.close([this.list[at]], path === this.active ? next.path : undefined)) this.drop(path);
   }
 
-  /** REQ-178: una conferma sola, poi si passa al progetto scelto e si chiudono gli altri uno alla volta. */
+  /** REQ-178: una conferma sola prima di cambiare progetto o chiudere una scheda. */
   private async closeOthers(keep: string): Promise<void> {
-    const names = this.list.filter((t) => t.path !== keep).map((t) => t.name);
-    const many = names.length > 1;
-    if (many && !(await confirm({ title: `Chiudere gli altri ${names.length} progetti?`, groups: [{ items: names }], ok: "Chiudi" }))) return;
-    if (keep !== this.active) await this.on.open(keep);
-    if (keep !== this.active) return;
-    for (const t of this.list.filter((t) => t.path !== keep)) await this.close(t.path, !many);
+    const others = this.list.filter((t) => t.path !== keep);
+    if (!others.length || others.length === this.list.length) return;
+    if (await this.on.close(others, keep === this.active ? undefined : keep)) {
+      for (const t of others) this.drop(t.path);
+    }
   }
 
   private menu(target: Element): MenuItem[] | undefined {

@@ -80,7 +80,7 @@ const SAMPLES = [
   ["Gemfile", "source 'x'\ndef a; end\n", { def: O }], ["Jenkinsfile", "def a = 1\n", { def: O }],
   [".bashrc", SH, { if: O }], [".zshrc", SH, { if: O }], [".editorconfig", "root = true\n[*.cs]\n", { root: P }], [".gitconfig", "[user]\n  name = Prova\n", { name: P }],
 ];
-const NOTE = [["rust", 'fn main() { println!("ciao"); }'], ["go", "func f() {}"], ["kotlin", "fun f() {}"], ["c++", "class A {};"], ["ruby", "def f; end"],
+const NOTE = [["rust", 'fn main() { println!("ciao"); }'], ["fsproj", "<Project />"], ["go", "func f() {}"], ["kotlin", "fun f() {}"], ["c++", "class A {};"], ["ruby", "def f; end"],
   ["php", 'echo "php";'], ["sql", "SELECT 1;"], ["dockerfile", "FROM alpine"], ["diff", "+messa"], ["toml", 'a = "b"'], ["ini", "a = b"], ["bash", 'echo "ciao"'], ["tsx", "const a = <b>x</b>;"]];
 /** Pezzi già scaricati dai passi prima della tabella: confronto, Markdown, ricerca e blame. */
 const EARLIER = ["rust", "go", "ruby", "sql", "dockerfile", "diff", "toml", "properties", "shell", "julia", "haskell"];
@@ -103,7 +103,7 @@ git("commit", "-q", "-m", "iniziale");
 write("storia.txt", "seconda\n");
 write("compagno.hs", "-- commento\nmodule Nuovo where\nx = 2\n");
 git("commit", "-q", "-am", "cambiati due file");
-write("modifica.rs", "// commento\nfn nuova() -> u32 { 2 }\nfn resta() {}\n");
+write("modifica.rs", "// commento\nfn nuova() -> u32 { 2 }\nfn resta() {}\n" + Array.from({ length: 300 }, (_, i) => `// aggiunta ${i}\n`).join(""));
 // Pezzi caricati dalla pagina all'avvio, come scritti nella build che l'eseguibile incorpora.
 const startup = [...readFileSync("dist/index.html", "utf8").matchAll(/(?:src|href)="\.\/assets\/([^"]+\.js)"/g)].map((m) => m[1]);
 
@@ -209,6 +209,16 @@ await pilota({ repo, out: shots, data: join(base, "dati") }, async (p) => {
   check("REQ-187 confronto di un .rs: righe tolte colorate", await js(spanColor("#editor .cm-deletedChunk span", "fn")), await js(`qs("#editor .cm-deletedChunk").innerHTML.slice(0, 300)`));
   check("REQ-187 il pezzo di Rust si carica con il primo file Rust", await js(`t.loaded("rust")`));
   await shot("linguaggi-modifiche-rs");
+  await js(`qs("#editor .cm-scroller").scrollTop = 1800`);
+  await sleep(200);
+  const first = `[...document.querySelectorAll("#editor .cm-line")].find((l) => l.getBoundingClientRect().bottom > qs("#editor .cm-scroller").getBoundingClientRect().top + 1)?.textContent`;
+  const top = await js(first);
+  await js(`qs(".ftab").click()`);
+  await until(`!qs("#editor .cm-deletedChunk")`);
+  await js(`[...document.querySelectorAll(".ftab")].find((t) => t.textContent.includes("(modifiche)")).click()`);
+  await until(`!!qs("#editor .cm-merge-b")`);
+  await sleep(250);
+  check("REQ-83 scorrimento del confronto", top?.startsWith("// aggiunta") && (await js(first)) === top, `${top} -> ${await js(first)} a ${await js(`qs("#editor .cm-scroller").scrollTop`)} px`);
 
   // REQ-115, REQ-122, REQ-187: blocchi Markdown nell'editor e nell'anteprima, con linguaggi non ancora caricati.
   check("REQ-187 Go e Ruby non ancora caricati", !(await js(`t.loaded("go") || t.loaded("ruby")`)));

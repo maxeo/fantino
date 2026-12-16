@@ -101,6 +101,8 @@ export class Editor {
     while (start < next.length && start < fresh.length && next.charCodeAt(start) === fresh.charCodeAt(start)) start++;
     let end = 0;
     while (end < next.length - start && end < fresh.length - start && next.charCodeAt(next.length - 1 - end) === fresh.charCodeAt(fresh.length - 1 - end)) end++;
+    // Termina il ripristino della scheda prima di leggere le coordinate (REQ-98).
+    this.view.lineBlockAtHeight(0);
     const top = this.view.scrollDOM.scrollTop;
     const left = this.view.scrollDOM.scrollLeft;
     const line = doc.lineAt(this.view.state.selection.main.head).number;
@@ -110,7 +112,9 @@ export class Editor {
       changes, selection: { anchor: after.line(Math.min(line, after.lines)).from },
       annotations: [external.of(true), Transaction.addToHistory.of(false)],
     });
-    this.scrollTo(top, left);
+    // CodeMirror riallinea il testo alla parte cambiata durante la misura.
+    this.view.lineBlockAtHeight(0);
+    this.view.scrollDOM.scrollTo(left, top);
   }
 
   clear(): void {
@@ -137,11 +141,7 @@ export class Editor {
 
   private restore(scroll?: Scroll): void {
     if (scroll) this.view.dispatch({ effects: scroll });
-    else this.scrollTo(0);
-  }
-
-  private scrollTo(top: number, left = 0): void {
-    this.view.requestMeasure({ read: () => 0, write: () => { this.view.scrollDOM.scrollTo(left, top); } });
+    else this.view.requestMeasure({ read: () => 0, write: () => { this.view.scrollDOM.scrollTo(0, 0); } });
   }
 }
 

@@ -252,6 +252,8 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   await key("Escape");
   await until(`!document.querySelector(".cm-find")`);
   check("REQ-109 Ctrl+F mostra la ricerca ed Esc ripristina la modalità", await js(`document.getElementById("editor").hidden && document.activeElement.id === "mdpreview"`));
+  await js(`document.querySelector("#mdmodes button[data-mode=split]").click(); document.querySelector("#editor .cm-scroller").scrollTop = 500`);
+  await sleep(200);
   await js(`document.querySelector("#mdmodes button[data-mode=preview]").click()`);
   await js(`t.link("Apri guida").click()`);
   await until(active("guida.md"));
@@ -270,6 +272,11 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   await js(`[...document.querySelectorAll(".ftab")].find((e) => e.textContent.includes("README.md")).click()`);
   await until(active("README.md"));
   check("REQ-120 tornando sulla scheda la modalità resta", await js(`document.querySelector("#mdmodes button.on").dataset.mode === "preview" && document.getElementById("editor").hidden`));
+  await sleep(200);
+  await js(`document.querySelector("#mdmodes button[data-mode=split]").click()`);
+  await sleep(200);
+  check("REQ-83 scorrimento del testo dopo Solo anteprima", await js(`Math.abs(document.querySelector("#editor .cm-scroller").scrollTop - 500) < 3`));
+  await js(`document.querySelector("#mdmodes button[data-mode=preview]").click()`);
   await js(`[...document.querySelectorAll(".ftab")].find((e) => e.textContent.includes("guida.md")).click()`);
   await until(active("guida.md"));
   check("REQ-120 ogni scheda ha la sua modalità", await js(`document.querySelector("#mdmodes button.on").dataset.mode === "text"`));

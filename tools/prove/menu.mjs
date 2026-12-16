@@ -87,6 +87,8 @@ await pilota({ repo: projects[0], out: base, recent: projects, data: join(base, 
   await type("sco");
   await arrow("ArrowLeft", 37);
   check("REQ-181 ricerca dalla barra", (await js(recents)) === "Scorte" && await js(`!!qs("#projects:popover-open")`), await js(recents));
+  await js(`qs("#projects .find").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); byText("#menu button", "Seleziona tutto").click()`);
+  check("REQ-12 il menu della ricerca lascia attivi i recenti", await js(`bar() && !menuOpen() && document.activeElement.matches("#projects:popover-open .find") && document.activeElement.selectionEnd === 3`));
   await move("File");
   check("REQ-180 dai recenti si torna a un altro menu", await js(`bar() && menuOpen() && !qs("#projects:popover-open")`));
   await arrow("ArrowLeft", 37);
@@ -101,6 +103,12 @@ await pilota({ repo: projects[0], out: base, recent: projects, data: join(base, 
   await sleep(200);
   check("REQ-181 aprendo la ricerca nei file l'elenco si chiude", await js(`qs("#search").open && !qs("#projects:popover-open")`));
   await js(`qs("#search").close()`);
+  await js(`qs("#editor .cm-content").focus(); qs("#btn-menu").click()`);
+  await key("f", { ctrl: true, shift: true });
+  await until(`qs("#search").open`);
+  check("REQ-180 la scorciatoia chiude il menu File", await js(`!bar() && !menuOpen()`));
+  await js(`qs("#search").close()`);
+  await key("Escape");
 
   // Modifica
   await js(`qs("#editor .cm-content").focus()`);
@@ -119,8 +127,10 @@ await pilota({ repo: projects[0], out: base, recent: projects, data: join(base, 
   await sleep(200);
   const line = `(() => { const box = qs("#editor .cm-scroller").getBoundingClientRect(); return [...document.querySelectorAll("#editor .cm-line")].find((l) => l.getBoundingClientRect().bottom > box.top + 1).textContent; })()`;
   const top = await js(line);
+  await js(`qs("#btn-menu").click()`);
   await key("w", { ctrl: true });
   await until(`ftabs() === "a.txt,c.txt" && !document.body.inert`);
+  check("REQ-180 Ctrl+W chiude anche il menu File", await js(`!bar() && !menuOpen()`));
   check("REQ-84 Ctrl+W chiude la scheda attiva", (await js(`active()`)) === "c.txt", await js(`active()`));
   await key("w", { ctrl: true });
   await until(`ftabs() === "a.txt" && !document.body.inert`);
@@ -136,6 +146,13 @@ await pilota({ repo: projects[0], out: base, recent: projects, data: join(base, 
   check("REQ-185 niente da riaprire", (await js(`qs("#status").textContent`)) === "Nessuna scheda da riaprire");
   await key("w", { ctrl: true });
   await until(`ftabs() === "a.txt,c.txt" && !document.body.inert`);
+  await js(`openRow("b.txt")`);
+  await until(`active() === "b.txt"`);
+  await js(`qs("#btn-menu").click()`);
+  check("REQ-185 la scheda riaperta dall'albero esce dalla cronologia", await js(`byText("#menu button", "Riapri").disabled`));
+  await key("Escape");
+  await key("w", { ctrl: true });
+  await until(`ftabs() === "a.txt,c.txt" && !document.body.inert`);
   rmSync(join(projects[0], "b.txt"));
   await sleep(500);
   await key("t", { ctrl: true, shift: true });
@@ -144,6 +161,13 @@ await pilota({ repo: projects[0], out: base, recent: projects, data: join(base, 
 
   // REQ-26, REQ-178: conferma alla chiusura di un progetto
   for (const n of ["Magazzino", "Scorte"]) {
+    if (n === "Scorte") {
+      await js(`qs(".tab").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); byText("#menu button", "Chiudi le altre").click()`);
+      await until(`!!qs("dialog.confirm[open]")`);
+      await key("Escape");
+      await until(`!document.body.inert`);
+      check("REQ-178 Annulla mantiene il progetto attivo", await js(`qs(".tab.on .name").textContent === "Magazzino"`));
+    }
     await js(`qs("#btn-project").click()`);
     await until(`!!project("${n}")`);
     await js(`project("${n}").click()`);
@@ -156,6 +180,20 @@ await pilota({ repo: projects[0], out: base, recent: projects, data: join(base, 
   await key("Escape");
   await until(`!document.body.inert`);
   check("REQ-26 Annulla lascia il progetto", (await js(`names(".tab .name").length`)) === 3);
+  await until(`!!row("s.txt")`);
+  await js(`openRow("s.txt")`);
+  await until(`active() === "s.txt"`);
+  await type("mio");
+  writeFileSync(join(projects[2], "s.txt"), "esterno");
+  await until(`qs("#notice").textContent.includes("cambiato")`);
+  await js(`qs(".tab").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); byText("#menu button", "Chiudi le altre").click()`);
+  await until(`!!${title}`);
+  check("REQ-178 la conferma collettiva avvisa subito dei file non salvati", await js(`qs("dialog.confirm").textContent.includes("s.txt") && qs("dialog.confirm .primary").textContent === "Chiudi senza salvare"`));
+  await key("Escape");
+  await until(`!document.body.inert`);
+  check("REQ-27 Annulla conserva schede e testo", await js(`names(".tab .name").length === 3 && qs("#editor").textContent.includes("mio")`));
+  await js(`byText("#notice button", "Ricarica dal disco").click()`);
+  await until(`qs("#notice").textContent === ""`);
   await js(`[...document.querySelectorAll(".tab")].find((t) => t.textContent.includes("Officina")).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); byText("#menu button", "Chiudi le altre").click()`);
   await until(`!!${title}`);
   check("REQ-178 una conferma sola per più progetti", (await js(title)) === "Chiudere gli altri 2 progetti?" && (await js(`names("dialog.confirm .item").join()`)) === "Magazzino,Scorte");

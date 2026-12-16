@@ -132,9 +132,11 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
   await sleep(200);
   await js(`document.querySelector(".ftab").click()`);
   await sleep(150);
+  writeFileSync(at("lungo.txt"), disk("lungo.txt").replaceAll("riga", "test"));
   await js(`document.querySelectorAll(".ftab")[1].click()`);
   await sleep(250);
-  check("REQ-83 scorrimento e selezione nell'albero", await js(`Math.abs(document.querySelector("#editor .cm-scroller").scrollTop - 3200) < 3 && document.querySelector("#editor .cm-scroller").scrollLeft === 240 && t.row("lungo.txt").classList.contains("sel")`));
+  check("REQ-98 aggiornamento di una scheda nascosta", await js(`t.text().includes("testtest")`));
+  check("REQ-83 scorrimento e selezione nell'albero", await js(`Math.abs(document.querySelector("#editor .cm-scroller").scrollTop - 3200) < 3 && document.querySelector("#editor .cm-scroller").scrollLeft === 240 && t.row("lungo.txt").classList.contains("sel")`), await js(`[document.querySelector("#editor .cm-scroller").scrollTop, document.querySelector("#editor .cm-scroller").scrollLeft, t.row("lungo.txt").className].join()`));
   await key("F4", { ctrl: true });
   await until(`t.active() === "Ordini.cs"`);
 

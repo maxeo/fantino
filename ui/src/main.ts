@@ -11,6 +11,7 @@ import { Tree, type TreeState } from "./explorer/tree";
 import { Files } from "./files/session";
 import type { Tab } from "./files/tab";
 import { setupAppMenu } from "./menu/appmenu";
+import { hidePanel } from "./menu/context";
 import "./menu/clipboard";
 import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
 import { hideEmpty, lockControls, showEmpty } from "./projects/empty";
@@ -111,14 +112,14 @@ setupBlame({ status });
 const tabs = new Tabs(el("tabs"), {
   open: openProject,
   closing: (action) => closing(async () => { await switching; await action(); }),
-  close: async (path, next, ask) => {
-    if (!(await files.canCloseProject(path, ask))) return false;
+  close: async (projects, next) => {
+    if (!(await files.canCloseProject(projects))) return false;
     const started = performance.now();
     const ready = next ? await readProject(next) : undefined;
     if (next && !ready) return false;
-    files.forgetProject(path);
+    for (const { path } of projects) files.forgetProject(path);
     if (ready) switching = showProject(ready, started).catch((e) => status(String(e)));
-    left.delete(path);
+    for (const { path } of projects) left.delete(path);
     return true;
   },
   status,
@@ -459,6 +460,7 @@ window.addEventListener("keydown", (e) => {
   else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) { if (!modal) find(e.code === "KeyR"); }
   else if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && e.code === "Digit1") { if (!modal && !busy) void altOne(); }
   else return;
+  hidePanel();
   e.preventDefault();
   e.stopPropagation();
 }, true);

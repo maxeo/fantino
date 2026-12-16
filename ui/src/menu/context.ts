@@ -45,25 +45,27 @@ export function openPanel(p: HTMLElement, area?: Element, onClose?: () => void):
   [panel, owner, before, closed] = [p, area, back, onClose];
   p.addEventListener("beforetoggle", () => {
     const done = closed;
+    before = null;
     panel = owner = closed = undefined;
     done?.();
     const now = document.activeElement;
-    if (before instanceof HTMLElement && (now === document.body || p.contains(now))) before.focus({ preventScroll: true });
+    if (back instanceof HTMLElement && (now === document.body || p.contains(now))) back.focus({ preventScroll: true });
   }, { once: true });
 }
 
-function show(items: MenuItem[], x: number, y: number): void {
+function show(items: MenuItem[], x: number, y: number, nested = false): void {
   if (!menu) {
     menu = document.createElement("div");
     menu.id = "menu";
     // Non "auto": su Linux il menu si apre premendo il tasto destro e si richiuderebbe al rilascio.
     menu.popover = "manual";
+    menu.ontoggle = () => { if (!menu!.matches(":popover-open")) menu!.replaceChildren(); };
     document.body.append(menu);
   }
   const m = menu;
   const host = document.querySelector("dialog[open]:modal") ?? document.body;
   if (m.parentElement !== host) {
-    hidePanel();
+    if (panel === m) hidePanel();
     host.append(m);
   }
   m.replaceChildren(...items.map((i) => {
@@ -78,45 +80,53 @@ function show(items: MenuItem[], x: number, y: number): void {
     b.append(label, keys);
     // Il clic non toglie lo stato attivo al testo su cui si lavora.
     b.onmousedown = (e) => e.preventDefault();
-    b.onclick = () => { hidePanel(); i.run(); };
+    b.onclick = () => { m.hidePopover(); i.run(); };
     return b;
   }));
-  openPanel(m);
+  if (nested) m.showPopover();
+  else openPanel(m);
   const r = m.getBoundingClientRect();
   m.style.left = `${Math.max(0, Math.min(x, innerWidth - r.width - 4))}px`;
   m.style.top = `${Math.max(0, y + r.height > innerHeight ? y - r.height : y)}px`;
 }
 
 export function hidePanel(): void {
+  if (menu !== panel && menu?.matches(":popover-open")) menu.hidePopover();
   panel?.hidePopover();
 }
 
 // Il menu si chiude con un clic fuori, con Esc e quando la finestra non è più attiva.
 document.addEventListener("pointerdown", (e) => {
   const t = e.target as Node;
+  if (menu?.contains(t)) return;
   if (!panel?.contains(t) && !owner?.contains(t)) hidePanel();
+  else if (menu !== panel && menu?.matches(":popover-open")) menu.hidePopover();
 }, true);
 window.addEventListener("blur", hidePanel);
 // Anche quando una scorciatoia porta lo stato attivo fuori dall'elenco.
 document.addEventListener("focusin", (e) => {
-  if (panel?.contains(e.relatedTarget as Node | null) && !panel.contains(e.target as Node)) hidePanel();
+  if (panel && !panel.contains(e.target as Node) && !menu?.contains(e.target as Node) && e.target !== before) hidePanel();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !panel) return;
   e.preventDefault();
   e.stopPropagation();
-  hidePanel();
+  if (menu !== panel && menu?.matches(":popover-open")) menu.hidePopover();
+  else hidePanel();
 }, true);
 
 document.addEventListener("contextmenu", (e) => {
   e.preventDefault();
-  hidePanel();
   const target = e.target instanceof Element ? e.target : null;
+  // Il menu degli appunti si apre sopra la ricerca, che deve restare utilizzabile.
+  const nested = !!panel?.contains(target) && target instanceof HTMLInputElement;
+  if (!nested) hidePanel();
+  else if (menu?.matches(":popover-open")) menu.hidePopover();
   if (!target) return;
   for (const p of providers) {
     const items = p(target, e);
     if (items) {
-      show(items, e.clientX, e.clientY);
+      show(items, e.clientX, e.clientY, nested);
       return;
     }
   }

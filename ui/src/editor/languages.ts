@@ -109,13 +109,13 @@ export function fileKind(path: string): string | undefined {
   if (name.startsWith("dockerfile.")) return "dockerfile";
   const ext = name.slice(name.lastIndexOf(".") + 1);
   // Di qualunque linguaggio: .fsproj, .vbproj, .vcxproj...
-  return EXT.get(ext) ?? (name.includes(".") && ext.endsWith("proj") ? "xml" : undefined);
+  return name.includes(".") ? EXT.get(ext) ?? (ext.endsWith("proj") ? "xml" : undefined) : undefined;
 }
 
 /** Linguaggio di un blocco di codice dal testo dopo i tre apici; mai il Markdown dentro il Markdown. */
 export function codeKind(info: string): string | undefined {
   const name = info.trim().split(/[\s{,]/)[0].toLowerCase();
-  const kind = Object.hasOwn(ALIASES, name) ? ALIASES[name] : Object.hasOwn(TABLE, name) ? name : EXT.get(name);
+  const kind = Object.hasOwn(ALIASES, name) ? ALIASES[name] : Object.hasOwn(TABLE, name) ? name : fileKind("." + name);
   return kind === "markdown" ? undefined : kind;
 }
 

@@ -62,6 +62,7 @@ export class Files {
   async enter(project: Recent, missing = false): Promise<void> {
     ++this.visit;
     ++this.request;
+    this.wanted = undefined;
     this.capture();
     void this.saveCurrent();
     let s = this.sessions.get(project.path);
@@ -106,6 +107,7 @@ export class Files {
       t = find() ?? n;
       if (t === n) {
         s.tabs.splice(back?.at ?? s.tabs.length, 0, n);
+        s.closed = s.closed.filter((c) => c.path !== path);
         n.scroll = back?.scroll;
         // Il file può essersi accorciato: allora il cursore riparte dall'inizio.
         if (n.stash && back?.selection?.ranges.every((r) => r.to <= n.stash!.doc.length)) n.stash.selection = back.selection;
@@ -198,8 +200,7 @@ export class Files {
   async reopen(): Promise<void> {
     const s = this.s;
     if (!s || this.missing) return;
-    let c = s.closed.pop();
-    while (c && fileTabs(s).some((t) => t.path === c!.path)) c = s.closed.pop();
+    const c = s.closed.pop();
     if (c) await this.open(c.path, undefined, undefined, c);
     else this.on.status("Nessuna scheda da riaprire");
   }
@@ -237,14 +238,20 @@ export class Files {
     return s && fileTabs(s).some((t) => this.saver.dirty(t)) ? s.project : undefined;
   }
 
-  /** Chiusura del progetto: vero se si può chiudere. `ask`: nome da confermare (REQ-26); basta una conferma sola. */
-  async canCloseProject(path: string, ask?: string): Promise<boolean> {
-    const s = this.sessions.get(path);
-    const left = s ? await this.unsaved(s) : [];
-    if (s && left.length) {
-      return confirm({ title: `Il progetto ${s.project.name} ha file non salvati`, groups: [{ items: left.map(line) }], ok: "Chiudi senza salvare" });
+  /** REQ-26, REQ-27, REQ-178: una conferma sola, con tutti i file che si perderebbero. */
+  async canCloseProject(projects: Recent[]): Promise<boolean> {
+    const groups = [];
+    for (const { path, name } of projects) {
+      const s = this.sessions.get(path);
+      const left = s ? await this.unsaved(s) : [];
+      if (left.length) groups.push({ name, items: left.map(line) });
     }
-    return !ask || confirm({ title: `Chiudere il progetto ${ask}?`, ok: "Chiudi" });
+    if (projects.length === 1) {
+      const name = projects[0].name;
+      if (groups.length) return confirm({ title: `Il progetto ${name} ha file non salvati`, groups: [{ items: groups[0].items }], ok: "Chiudi senza salvare" });
+      return confirm({ title: `Chiudere il progetto ${name}?`, ok: "Chiudi" });
+    }
+    return confirm({ title: `Chiudere gli altri ${projects.length} progetti?`, groups: [{ items: projects.map((p) => p.name) }, ...groups], ok: groups.length ? "Chiudi senza salvare" : "Chiudi" });
   }
 
   /** Si scarta la sessione solo quando anche il progetto successivo è pronto. */
@@ -365,13 +372,14 @@ export class Files {
   private capture(): void {
     const t = this.mounted;
     if (!t) return;
-    t.scroll = this.editor.scroll;
+    if (this.view) t.scroll = this.editor.scroll;
     if (t.kind === "file" && t.live) Object.assign(t, { stash: this.editor.stash(), live: false });
     this.mounted = undefined;
   }
 
   private remove(s: Session, t: Tab): void {
     const at = s.tabs.indexOf(t);
+    if (this.wanted === t) this.wanted = undefined;
     if (this.mounted === t) this.capture();
     s.tabs.splice(at, 1);
     if (t.kind === "file") clearTimeout(t.timer);
