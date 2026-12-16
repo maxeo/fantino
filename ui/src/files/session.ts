@@ -1,6 +1,6 @@
 // Schede dei file di ogni progetto: apertura, chiusura, salvataggio e ritorno al progetto.
-import { type Change, type Doc, type ReadError, type Recent, committedText, el, filesExist, fullPath, readDoc, readFile, showInFolder } from "../api";
-import { confirm } from "../dialogs/confirm";
+import { type Change, type Doc, type ReadError, type Recent, committedText, el, filesExist, copyPath, readDoc, readFile, showInFolder } from "../api";
+import { closing, confirm } from "../dialogs/confirm";
 import { Editor, toStash } from "../editor/editor";
 import { type MenuItem, addMenu } from "../menu/context";
 import { drawNotice } from "./notice";
@@ -16,7 +16,7 @@ interface Session { project: Recent; tabs: Tab[]; active?: Tab }
 
 export interface FilesEvents {
   /** Cambia il file mostrato. */
-  shown: (t: Tab | undefined) => void;
+  shown: (t: Tab | undefined, restoring?: boolean) => void;
   status: (text: string) => void;
 }
 
@@ -42,7 +42,7 @@ export class Files {
   constructor(private on: FilesEvents) {
     this.editor = new Editor(el("editor"), () => this.typed(), () => on.status("File in sola lettura"));
     this.saver = new Saver(this.editor, (t) => { if (this.s?.tabs.includes(t)) this.draw(); }, (t) => this.drop(t));
-    this.bar = new TabBar(el("filetabs"), { activate: (t) => void this.activate(t).then(() => { if (this.mounted === t) this.editor.focus(); }), close: (t) => void this.close(t) });
+    this.bar = new TabBar(el("filetabs"), { activate: (t) => void this.activate(t).then(() => { if (this.mounted === t) this.editor.focus(); }), close: (t) => void closing(() => this.close(t)) });
     addMenu((target) => this.menu(target));
   }
 
@@ -69,7 +69,7 @@ export class Files {
     const a = s.active;
     s.active = undefined;
     this.draw();
-    if (a) await this.activate(a);
+    if (a) await this.activate(a, undefined, undefined, true);
     else this.on.shown(undefined);
     for (const t of fileTabs(s)) if (t !== a && this.saver.dirty(t)) void this.saver.check(t);
     void this.checkGone();
@@ -112,7 +112,7 @@ export class Files {
     if (s.active === t) this.on.status("Differenze rispetto all'ultimo commit");
   }
 
-  async activate(t: Tab, line?: number, endLine?: number): Promise<void> {
+  async activate(t: Tab, line?: number, endLine?: number, restoring = false): Promise<void> {
     const s = this.s;
     if (!s || !s.tabs.includes(t)) return;
     ++this.request;
@@ -146,23 +146,23 @@ export class Files {
     } else if (!(await this.showDiff(t)) || this.wanted !== t) return;
     this.draw();
     this.persist();
-    this.on.shown(t);
+    this.on.shown(t, restoring);
   }
 
   /** Chiude la scheda; il testo non salvato si salva, e se non si può si chiede conferma. */
-  async close(t: Tab): Promise<boolean> {
+  private async close(t: Tab): Promise<void> {
     const s = this.s;
-    if (!s || !s.tabs.includes(t)) return true;
+    if (!s || !s.tabs.includes(t)) return;
     if (t.kind === "file") {
       await this.saver.save(t);
-      if (this.saver.dirty(t) && !(await confirm({ title: `${fileName(t.path)} non è stato salvato: ${reason(t.problem)}`, ok: "Chiudi senza salvare" }))) return false;
+      if (this.saver.dirty(t) && !(await confirm({ title: `${fileName(t.path)} non è stato salvato: ${reason(t.problem)}`, ok: "Chiudi senza salvare" }))) return;
     }
     if (s.tabs.includes(t)) this.remove(s, t);
-    return true;
   }
 
   async closeActive(): Promise<void> {
-    if (this.s?.active) await this.close(this.s.active);
+    const t = this.active;
+    if (t) await closing(() => this.close(t));
   }
 
   private async closeOthers(keep: Tab): Promise<void> {
@@ -188,11 +188,19 @@ export class Files {
   }
 
   /** Chiusura del progetto: vero se si può chiudere. */
-  async closeProject(path: string): Promise<boolean> {
+  async canCloseProject(path: string): Promise<boolean> {
     const s = this.sessions.get(path);
     if (s) {
       const left = await this.unsaved(s);
       if (left.length && !(await confirm({ title: `Il progetto ${s.project.name} ha file non salvati`, groups: [{ items: left.map(line) }], ok: "Chiudi senza salvare" }))) return false;
+    }
+    return true;
+  }
+
+  /** Si scarta la sessione solo quando anche il progetto successivo è pronto. */
+  forgetProject(path: string): void {
+    const s = this.sessions.get(path);
+    if (s) {
       for (const t of fileTabs(s)) clearTimeout(t.timer);
       this.sessions.delete(path);
       if (this.s === s) {
@@ -205,7 +213,6 @@ export class Files {
     const st = this.stored();
     delete st[path];
     localStorage.setItem(KEY, JSON.stringify(st));
-    return true;
   }
 
   /** Chiusura della finestra: vero se si può chiudere. */
@@ -218,13 +225,15 @@ export class Files {
   }
 
   /** Un file è cambiato su disco: si controllano la scheda mostrata e, se cambia l'elenco, l'esistenza delle altre. */
-  async diskChanged(structure: boolean, changes: Change[]): Promise<void> {
+  async diskChanged(structure: boolean, changes?: Change[]): Promise<void> {
+    const diff = this.s?.tabs.find((t): t is DiffTab => t.kind === "diff");
+    if (changes && diff && diff.root === this.s?.project.root) {
+      // Dopo un commit un file aggiunto o rinominato ha una nuova base.
+      diff.change = changes.find((c) => c.path === diff.path) ?? { ...diff.change, kind: "modified", oldPath: null };
+    }
     const a = this.mounted;
     if (a?.kind === "file") await this.saver.check(a);
-    else if (a?.kind === "diff") {
-      if (a.root === this.s?.project.root) a.change = changes.find((c) => c.path === a.path) ?? a.change;
-      await this.showDiff(a, true);
-    }
+    else if (a?.kind === "diff") await this.showDiff(a, true);
     if (this.s) {
       for (const t of fileTabs(this.s)) {
         if (t !== a && this.saver.dirty(t)) void this.saver.check(t);
@@ -392,10 +401,10 @@ export class Files {
     if (!t || !this.s) return undefined;
     const gone = t.kind === "file" ? t.problem?.kind === "deleted" : t.change.kind === "deleted";
     return [
-      { label: "Copia percorso", run: () => void navigator.clipboard.writeText(fullPath(t.root, t.path)) },
+      { label: "Copia percorso", run: () => void copyPath(t.root, t.path).catch((e) => this.on.status(String(e))) },
       { label: "Mostra nella cartella", disabled: gone, run: () => void showInFolder(t.root, t.path).catch((e) => this.on.status(String(e))) },
-      { label: "Chiudi", keys: "Ctrl+F4", separator: true, run: () => void this.close(t) },
-      { label: "Chiudi le altre", disabled: this.s.tabs.length < 2, run: () => void this.closeOthers(t) },
+      { label: "Chiudi", keys: "Ctrl+F4", separator: true, run: () => void closing(() => this.close(t)) },
+      { label: "Chiudi le altre", disabled: this.s.tabs.length < 2, run: () => void closing(() => this.closeOthers(t)) },
     ];
   }
 }

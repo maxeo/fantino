@@ -29,6 +29,7 @@ export function toggleMenu(button: Element, items: () => MenuItem[]): void {
   const r = button.getBoundingClientRect();
   show(items(), r.left, r.bottom + 2);
   owner = button;
+  if (button.matches(":focus-visible")) menu?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
 }
 
 function show(items: MenuItem[], x: number, y: number): void {
@@ -79,6 +80,7 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   e.stopPropagation();
   hide();
+  if (owner instanceof HTMLElement) owner.focus();
 }, true);
 
 document.addEventListener("contextmenu", (e) => {

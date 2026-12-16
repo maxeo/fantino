@@ -1,4 +1,4 @@
-import { type Change, type Recent, type Status, fullPath, showInFolder, span } from "../api";
+import { type Change, type Recent, type Status, copyPath, showInFolder, span } from "../api";
 import { icon } from "../explorer/icons";
 import { Rows } from "../explorer/rows";
 import { type MenuItem, addMenu } from "../menu/context";
@@ -33,7 +33,10 @@ export function totals(changes: Change[]): HTMLElement[] {
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const id = (l: Line) => (l.kind === "file" ? `${l.root}|${l.change.path}` : l.kind === "project" ? `project:${l.other.project.path}` : "");
 
+export interface ChangesState { selected: string; expanded: string[]; top: number }
+
 export class ChangesList {
+  private restoreTop?: number;
   private selected = "";
   private expanded = new Set<string>();
   private filter = "";
@@ -58,12 +61,23 @@ export class ChangesList {
     addMenu((target) => this.menu(target));
   }
 
+  snapshot(): ChangesState {
+    return { selected: this.selected, expanded: [...this.expanded], top: this.restoreTop ?? this.rows.top };
+  }
+
+  restore(state?: ChangesState): void {
+    this.selected = state?.selected ?? "";
+    this.expanded = new Set(state?.expanded);
+    this.restoreTop = state?.top ?? 0;
+  }
+
   /** Modifiche del progetto corrente e, sotto, gli altri progetti che ne hanno. */
-  show(root: string, changes: Change[], others: Other[], problem?: string): void {
-    // Un altro progetto riparte dall'inizio dell'elenco.
-    const top = root === this.root ? this.rows.top : 0;
+  show(root: string, changes: Change[], others: Other[], problem?: string, pending = false): void {
+    const top = this.restoreTop ?? this.rows.top;
     Object.assign(this, { root, changes, others, problem });
     this.paint(top);
+    // L'elenco parziale può essere troppo corto per ripristinare lo scorrimento.
+    if (!pending || this.rows.top === top) this.restoreTop = undefined;
   }
 
   setFilter(text: string): void {
@@ -129,9 +143,11 @@ export class ChangesList {
 
   private choose(l: Line): void {
     if (l.kind === "text") return;
+    this.restoreTop = undefined;
     this.selected = id(l);
     this.rows.redraw();
-    if (l.kind === "file") this.on.open(l.root, l.change);
+    if (l.kind === "file" && l.change.added === null) this.on.status(l.change.path + ": file binario");
+    else if (l.kind === "file") this.on.open(l.root, l.change);
     else this.toggle(l.other);
   }
 
@@ -143,7 +159,7 @@ export class ChangesList {
   }
 
   private index(): number {
-    return this.find(this.selected);
+    return this.selected ? this.find(this.selected) : -1;
   }
 
   private find(key: string): number {
@@ -154,6 +170,7 @@ export class ChangesList {
   private select(i: number): void {
     const l = this.rows.item(i);
     if (!l || l.kind === "text") return;
+    this.restoreTop = undefined;
     this.selected = id(l);
     this.rows.reveal(i, false);
     this.rows.redraw();
@@ -207,7 +224,7 @@ export class ChangesList {
     if (l?.kind !== "file") return undefined;
     const { root, change } = l;
     return [
-      { label: "Copia percorso", run: () => void navigator.clipboard.writeText(fullPath(root, change.path)).catch((e) => this.on.status(String(e))) },
+      { label: "Copia percorso", run: () => void copyPath(root, change.path).catch((e) => this.on.status(String(e))) },
       { label: "Mostra nella cartella", disabled: change.kind === "deleted", run: () => void showInFolder(root, change.path).catch((e) => this.on.status(String(e))) },
     ];
   }

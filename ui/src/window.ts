@@ -1,19 +1,20 @@
 // Pulsanti della finestra dentro la riga di Fantino, al posto della barra del sistema.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { el } from "./api";
+import { lock } from "./dialogs/confirm";
 
 /** `canClose`: falso per lasciare aperta la finestra. */
 export async function setupWindow(canClose: () => Promise<boolean>): Promise<void> {
   const win = getCurrentWindow();
   let closing = false;
   await win.onCloseRequested(async (e) => {
-    if (closing) return e.preventDefault();
+    if (closing || document.body.inert || document.querySelector("dialog.confirm[open]")) return e.preventDefault();
     closing = true;
-    document.body.inert = true;
+    const unlock = lock();
     // Anche con un errore imprevisto la finestra resta aperta e utilizzabile.
     if (!(await canClose().catch(() => false))) {
       e.preventDefault();
-      document.body.inert = false;
+      unlock();
       closing = false;
     }
   });

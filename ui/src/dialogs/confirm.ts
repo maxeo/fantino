@@ -1,6 +1,27 @@
 // Finestra di conferma sopra il programma. Esc o «Annulla» non fanno nulla: è la scelta prudente.
 import { span } from "../api";
 
+/** Blocca la finestra; la funzione restituita la sblocca e rimette il cursore dov'era. */
+export function lock(): () => void {
+  const focused = document.activeElement;
+  document.body.inert = true;
+  return () => {
+    document.body.inert = false;
+    if (focused instanceof HTMLElement && document.activeElement === document.body) focused.focus({ preventScroll: true });
+  };
+}
+
+/** Durante il salvataggio non si modifica il testo né si avvia una seconda chiusura. */
+export async function closing(action: () => Promise<void>): Promise<void> {
+  if (document.body.inert || document.querySelector("dialog.confirm[open]")) return;
+  const unlock = lock();
+  try {
+    await action();
+  } finally {
+    unlock();
+  }
+}
+
 export interface Confirm {
   title: string;
   text?: string;

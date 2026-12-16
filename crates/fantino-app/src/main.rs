@@ -106,8 +106,8 @@ fn pick_solution() -> Option<PathBuf> {
 }
 
 #[tauri::command(async)]
-fn list_dir(app: State<App>, path: &str) -> Result<Vec<Entry>, String> {
-    files::list_dir(&app.root(), path).map_err(|e| e.to_string())
+fn list_dir(app: State<App>, root: PathBuf, path: &str) -> Result<Vec<Entry>, String> {
+    files::list_dir(&app.known(&root)?, path).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]

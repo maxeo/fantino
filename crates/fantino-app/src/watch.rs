@@ -25,7 +25,9 @@ fn relevant(root: &Path, git_dir: Option<&Path>, e: &Event) -> Option<bool> {
         }
         let Ok(rel) = p.strip_prefix(root) else { continue };
         if !rel.components().any(|c| SKIPPED.iter().any(|s| c.as_os_str() == *s)) {
-            found = Some(found.unwrap_or(false) || structure);
+            // Anche senza rinomina cambiano i file inclusi nell'indice o nella soluzione.
+            let index = p.file_name().is_some_and(|n| n == ".gitignore") || fantino_core::solution::is_solution(p);
+            found = Some(found.unwrap_or(false) || structure || index);
         }
     }
     found

@@ -1,6 +1,6 @@
 //! Modifiche non ancora committate, lette con il git installato.
 use serde::Serialize;
-use std::{path::Path, process::Command};
+use std::{collections::BTreeMap, path::Path, process::Command};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -106,21 +106,19 @@ pub fn status(root: &Path) -> Result<Status, GitError> {
         for path in fields(&others.join().unwrap()?) {
             let added = count_lines(&root.join(&path));
             // Tolto con `git rm --cached` ma ancora su disco: non va elencato due volte.
-            changes.retain(|c| c.path != path);
-            changes.push(Change { path, old_path: None, kind: Kind::Added, added, removed: added.map(|_| 0) });
+            changes.insert(path.clone(), Change { path, old_path: None, kind: Kind::Added, added, removed: added.map(|_| 0) });
         }
-        changes.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(Status { branch: String::from_utf8_lossy(&branch).trim().to_string(), changes })
+        Ok(Status { branch: String::from_utf8_lossy(&branch).trim().to_string(), changes: changes.into_values().collect() })
     })
 }
 
 /// Modifiche ai file già conosciuti da git.
-fn tracked(root: &Path) -> Result<Vec<Change>, GitError> {
+fn tracked(root: &Path) -> Result<BTreeMap<String, Change>, GitError> {
     const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
     let diff = |base| git(root, &["diff", "--relative", "--no-ext-diff", "-M", "-z", "--raw", "--numstat", base]);
     // Senza ancora un commit HEAD non esiste.
     let bytes = diff("HEAD").or_else(|_| diff(EMPTY_TREE))?;
-    let mut out: Vec<Change> = vec![];
+    let mut out = BTreeMap::new();
     let mut f = fields(&bytes);
     while let Some(row) = f.next() {
         // Prima le righe `:modo modo sha sha TIPO`, poi quelle con i conteggi.
@@ -138,16 +136,14 @@ fn tracked(root: &Path) -> Result<Vec<Change>, GitError> {
                 }
                 _ => Kind::Modified,
             };
-            if !out.iter().any(|c| c.path == path) {
-                out.push(Change { path, old_path, kind, added: None, removed: None });
-            }
+            out.entry(path.clone()).or_insert(Change { path, old_path, kind, added: None, removed: None });
             continue;
         }
         let mut p = row.splitn(3, '\t');
         let (a, r, path) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
         // Nei rinominati il percorso è vuoto e seguono vecchio e nuovo nome.
         let path = if path.is_empty() { f.next(); f.next().unwrap_or_default() } else { path.to_string() };
-        if let Some(c) = out.iter_mut().find(|c| c.path == path) {
+        if let Some(c) = out.get_mut(&path) {
             (c.added, c.removed) = (a.parse().ok(), r.parse().ok());
         }
     }
@@ -208,6 +204,10 @@ mod tests {
         // Da una sottocartella i percorsi sono relativi a quella cartella.
         assert_eq!(status(&d.join("src")).unwrap().changes[1].path, "mod.cs");
         assert!(!status(&d).unwrap().branch.is_empty());
+        run(&["rm", "--cached", "-q", "src/mod.cs"]);
+        let changes = status(&d).unwrap().changes;
+        assert_eq!(changes.iter().filter(|c| c.path == "src/mod.cs").count(), 1);
+        assert_eq!(changes[1].kind, Kind::Added);
         let _ = remove_dir_all(&d);
     }
 

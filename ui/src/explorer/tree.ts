@@ -1,5 +1,5 @@
 // Albero delle viste Soluzione e Cartelle: righe visibili, cartelle aperte, filtro, tastiera e menu del clic destro.
-import { type Change, type Repo, fullPath, showInFolder, span } from "../api";
+import { type Change, type Repo, copyPath, showInFolder, span } from "../api";
 import { counts } from "../changes/list";
 import { type MenuItem, addMenu } from "../menu/context";
 import { icon } from "./icons";
@@ -49,12 +49,15 @@ export class Tree {
 
   /** Cambia elenco dei file; `fresh` se è un altro progetto. */
   load(repo: Repo, fresh: boolean): void {
+    this.cancel();
+    this.kids.clear();
     this.nodes = new Nodes(repo);
     if (fresh) {
       this.expanded = new Set(["sln", "root"]);
       this.selected = "";
       this.changes.clear();
       this.restoreTop = 0;
+      this.rows.set([], 0);
     }
   }
 
@@ -70,11 +73,15 @@ export class Tree {
   }
 
   /** Ridisegno completo: le cartelle aperte si rileggono. `all`: mostra anche ciò che è fuori indice. */
-  async show(view: string, all: boolean): Promise<void> {
+  async show(view: string, all: boolean): Promise<boolean> {
+    if (!this.rows.attached || view !== this.view) {
+      this.restoreTop ??= this.rows.top;
+      this.rows.set([], 0);
+    }
     this.view = view;
     this.all = all;
     this.kids.clear();
-    await this.paint();
+    return this.paint();
   }
 
   /** Annulla un disegno in corso, quando il pannello passa ad altro. */
@@ -97,8 +104,9 @@ export class Tree {
       for (const k of keys) this.expanded.add(k);
       this.view = view;
       this.all = all;
-      await this.paint();
+      if (!(await this.paint())) return;
     }
+    if (!this.rows.attached) return;
     const i = this.index(this.selected);
     if (i >= 0) this.rows.reveal(i, true);
     this.paintSelection();
@@ -108,25 +116,36 @@ export class Tree {
   async expandAll(): Promise<void> {
     if (this.filter) {
       this.closedInFilter.clear();
-      return this.paint();
+      await this.paint();
+      return;
     }
+    const run = ++this.drawing;
     const seen = new Set<string>();
     for (let level = [this.root()!]; level.length; ) {
       const next: Node[] = [];
       await Promise.all(level.map(async (n) => {
         if (!n.children || n.off || seen.has(n.key)) return;
         seen.add(n.key);
-        this.expanded.add(n.key);
-        next.push(...(await this.children(n)));
+        for (const child of await this.children(n, run)) next.push(child);
       }));
+      if (run !== this.drawing) return;
       level = next;
     }
+    for (const key of seen) this.expanded.add(key);
     await this.paint();
   }
 
   /** «Comprimi tutto»: resta visibile il primo livello sotto la radice. */
   async collapseAll(): Promise<void> {
     if (this.filter) {
+      const run = ++this.drawing;
+      const root = this.root();
+      if (root?.children) {
+        this.closedInFilter.delete(root.key);
+        const children = await root.children();
+        if (run !== this.drawing) return;
+        for (const child of children) if (child.children) this.closedInFilter.add(child.key);
+      }
       for (let i = 0; i < this.rows.length; i++) {
         const l = this.rows.item(i)!;
         if (l.depth > 0 && l.node.children) this.closedInFilter.add(l.node.key);
@@ -137,6 +156,7 @@ export class Tree {
 
   /** Tastiera nell'albero; vero se il tasto è stato usato. */
   key(key: string): boolean {
+    if (!this.rows.attached) return false;
     const n = this.rows.length;
     const i = this.index(this.selected);
     const l = this.rows.item(i);
@@ -167,37 +187,41 @@ export class Tree {
   }
 
   private root(): Node | undefined {
-    return this.filter ? this.nodes.filtered(this.view, this.filter) : this.nodes.root(this.view, this.all);
+    return this.filter ? this.nodes.filtered(this.view, this.filter, this.all) : this.nodes.root(this.view, this.all);
   }
 
   private isOpen(n: Node): boolean {
     return this.filter ? !this.closedInFilter.has(n.key) : this.expanded.has(n.key);
   }
 
-  private async children(n: Node): Promise<Node[]> {
+  private async children(n: Node, run: number): Promise<Node[]> {
     let c = this.kids.get(n.key);
     if (!c) {
       c = await Promise.resolve(n.children!()).catch((e): Node[] => [{ key: `error:${n.key}`, name: String(e), icon: "file", off: true }]);
-      this.kids.set(n.key, c);
+      if (run === this.drawing) this.kids.set(n.key, c);
     }
     return c;
   }
 
   /** Ridisegna con le cartelle già lette, leggendo solo quelle appena aperte. */
-  private async paint(): Promise<void> {
+  private async paint(): Promise<boolean> {
     const run = ++this.drawing;
     const root = this.root();
     const lines: Line[] = [];
     const walk = async (node: Node, depth: number) => {
       const open = !!node.children && this.isOpen(node);
       lines.push({ node, depth, open });
-      if (open) for (const c of await this.children(node)) await walk(c, depth + 1);
+      if (open) for (const c of await this.children(node, run)) {
+        if (run !== this.drawing) return;
+        await walk(c, depth + 1);
+      }
     };
     if (root) await walk(root, 0);
-    if (run !== this.drawing) return;
+    if (run !== this.drawing) return false;
     const top = this.restoreTop ?? this.rows.top;
     this.restoreTop = undefined;
     this.rows.set(lines, top, root ? undefined : span("empty", `Nessun file contiene "${this.filter}"`));
+    return true;
   }
 
   private index(key: string): number {
@@ -290,7 +314,7 @@ export class Tree {
     if (rel === undefined) return undefined;
     const root = this.nodes.repo.project.root;
     return [
-      { label: "Copia percorso", run: () => void navigator.clipboard.writeText(fullPath(root, rel)).catch((e) => this.on.status(String(e))) },
+      { label: "Copia percorso", run: () => void copyPath(root, rel).catch((e) => this.on.status(String(e))) },
       { label: "Mostra nella cartella", run: () => void showInFolder(root, rel).catch((e) => this.on.status(String(e))) },
     ];
   }

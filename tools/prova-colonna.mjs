@@ -184,10 +184,10 @@ async function steps({ js, until, cdp, type, closes }) {
   check("REQ-77 freccia destra apre la cartella chiusa", (await rows()).includes("Ordini.cs"));
   await press("ArrowRight");
   check("REQ-77 freccia destra va al primo elemento", (await js(`c.sel()`)) === "Nuovo.cs", await js(`c.sel()`));
-  for (const k of ["ArrowDown", "ArrowDown"]) await press(k);
+  await press("ArrowDown");
   check("REQ-77 freccia giù sposta la riga attiva", (await js(`c.sel()`)) === "Ordini.cs", await js(`c.sel()`));
   await press("ArrowUp");
-  check("REQ-77 freccia su sposta la riga attiva", (await js(`c.sel()`)) === "Officina.Dati.csproj", await js(`c.sel()`));
+  check("REQ-77 freccia su sposta la riga attiva", (await js(`c.sel()`)) === "Nuovo.cs", await js(`c.sel()`));
   await press("ArrowLeft");
   check("REQ-77 freccia sinistra va alla cartella che contiene la riga", (await js(`c.sel()`)) === "Officina.Dati");
   await press("ArrowUp");

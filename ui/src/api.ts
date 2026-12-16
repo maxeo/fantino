@@ -28,6 +28,15 @@ export const saveFile = (root: string, path: string, text: string, base: string 
   invoke<Saved>("save_file", { root, path, text, base, format });
 export const showInFolder = (root: string, path: string) => invoke<void>("show_in_folder", { root, path });
 
+/** Anche quando la WebView non offre gli appunti si segnala il problema. */
+export async function copyPath(root: string, path: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(fullPath(root, path));
+  } catch {
+    throw "Impossibile copiare il percorso negli appunti";
+  }
+}
+
 /** Percorso completo con il separatore del sistema. */
 export function fullPath(root: string, path: string): string {
   const sep = root.includes("\\") ? "\\" : "/";

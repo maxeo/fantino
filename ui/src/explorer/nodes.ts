@@ -32,10 +32,16 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const count = (n: number) => (n === 1 ? "1 progetto" : `${n} progetti`);
 
 export class Nodes {
+  /** File collegato -> file principale, per le cartelle già richieste. */
+  private parents = new Map<string, Map<string, string>>();
   /** Contenuto indicizzato di ogni cartella. */
   private dirs = new Map<string, { dirs: Set<string>; files: string[] }>();
 
+  /** File come `App.csproj`: nella vista Soluzione li rappresenta già il loro progetto .NET. */
+  private projectFiles: Set<string>;
+
   constructor(readonly repo: Repo) {
+    this.projectFiles = new Set(repo.solution?.projects.map((p) => p.file.toLowerCase()));
     this.dir("");
     for (const path of repo.files) this.dir(parentOf(path)).files.push(nameOf(path));
   }
@@ -47,10 +53,10 @@ export class Nodes {
   }
 
   /** Radice con i soli file il cui nome contiene `text` e ciò che li contiene; `undefined` se nessuno corrisponde. */
-  filtered(view: string, text: string): Node | undefined {
+  filtered(view: string, text: string, all: boolean): Node | undefined {
     const sln = view === "solution" ? this.repo.solution : null;
     const t = text.toLowerCase();
-    const found = this.repo.files.filter((p) => nameOf(p).toLowerCase().includes(t) && (!sln || this.inProject(sln, p)));
+    const found = this.repo.files.filter((p) => nameOf(p).toLowerCase().includes(t) && (!sln || (this.inProject(sln, p) && (all || !this.projectFiles.has(p.toLowerCase())))));
     if (!found.length) return undefined;
     const keep: Keep = { dirs: new Set(), files: new Set(found), text: t };
     for (const p of found) {
@@ -71,7 +77,7 @@ export class Nodes {
     parts.pop();
     const dirs = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
     const project = sln ? this.projectOf(sln, path) : undefined;
-    if (sln && !project && !all) return undefined;
+    if (sln && !all && (!project || this.projectFiles.has(path.toLowerCase()))) return undefined;
     const keys = [sln ? "sln" : "root"];
     if (project) {
       project.folders.forEach((_, i) => keys.push(`sln:${project.folders.slice(0, i + 1).join("/")}`));
@@ -85,10 +91,17 @@ export class Nodes {
   /** File principali che contengono il file: Form.it.resx -> Form.resx -> Form.cs. */
   private linkedParents(path: string): string[] {
     const dir = parentOf(path);
-    const linked = nest(this.dirs.get(dir)?.files ?? []);
+    let parents = this.parents.get(dir);
+    if (!parents) {
+      parents = new Map();
+      for (const [main, children] of nest(this.dirs.get(dir)?.files ?? [])) {
+        for (const child of children) parents.set(child, main);
+      }
+      this.parents.set(dir, parents);
+    }
     const out: string[] = [];
     for (let at: string | undefined = nameOf(path); at; ) {
-      at = [...linked].find(([, inside]) => inside.includes(at!))?.[0];
+      at = parents.get(at);
       if (at) out.push(join(dir, at));
     }
     return out;
@@ -137,7 +150,7 @@ export class Nodes {
           .map((p): Node => ({ key: `project:${p.dir}/${p.name}`, name: p.name, icon: "project", target: p.file, children: () => this.content(p.dir, all, sln, keep) })),
       ];
     };
-    const children = async () => [...level(sln.projects, []), ...(all ? await this.content("", true, sln) : [])];
+    const children = async () => [...level(sln.projects, []), ...(all && !sln.projects.some((p) => !p.dir) ? await this.content("", true, sln) : [])];
     const file = this.repo.project.path.split(/[\\/]/).pop() ?? "";
     const total = this.repo.solution?.projects.length ?? 0;
     return { key: "sln", name: sln.name, icon: "solution", note: count(total), target: file, children };
@@ -149,14 +162,19 @@ export class Nodes {
     let dirs = [...(known?.dirs ?? [])];
     let files = [...indexed];
     if (all) {
-      const entries = await invoke<{ name: string; dir: boolean }[]>("list_dir", { path: dir });
+      const entries = await invoke<{ name: string; dir: boolean }[]>("list_dir", { root: this.repo.project.root, path: dir });
       dirs = entries.filter((e) => e.dir).map((e) => e.name);
       files = entries.filter((e) => !e.dir).map((e) => e.name);
+      // Le cartelle dei progetti compaiono già sotto il rispettivo nodo .NET.
+      if (sln && !this.inProject(sln, dir + "/")) {
+        dirs = dirs.filter((name) => !sln.projects.some((p) => p.dir === join(dir, name)));
+      }
     }
     if (keep) {
       dirs = dirs.filter((d) => keep.dirs.has(join(dir, d)));
       files = files.filter((f) => keep.files.has(join(dir, f)));
     }
+    else if (sln && !all) files = files.filter((f) => !this.projectFiles.has(join(dir, f).toLowerCase()));
     const linked = sln ? nest(files) : new Map<string, string[]>();
     const hidden = new Set([...linked.values()].flat());
     const file = (name: string): Node => {

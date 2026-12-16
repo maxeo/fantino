@@ -1,14 +1,14 @@
-import { type Recent, fullPath, showInFolder, span } from "../api";
+import { type Recent, copyPath, showInFolder, span } from "../api";
 import { type MenuItem, addMenu } from "../menu/context";
 import { avatar } from "./menu";
 
 const KEY = "schede";
 
 export interface TabsEvents {
-  open: (path: string) => Promise<void> | void;
-  closed: (path: string) => void;
+  open: (path: string) => Promise<void>;
+  closing: (action: () => Promise<void>) => Promise<void>;
   /** Falso se il progetto deve restare aperto, per esempio per file non salvati. */
-  canClose: (path: string) => Promise<boolean>;
+  close: (path: string, next?: string) => Promise<boolean>;
   status: (text: string) => void;
 }
 
@@ -48,18 +48,15 @@ export class Tabs {
 
   /** «Chiudi progetto» del pulsante menu. */
   closeActive(): Promise<void> {
-    return this.close(this.active);
+    const path = this.active;
+    return this.on.closing(() => this.close(path));
   }
 
   private async close(path: string): Promise<void> {
     const at = this.list.findIndex((t) => t.path === path);
-    if (!(this.list[at + 1] ?? this.list[at - 1]) || !(await this.on.canClose(path))) return;
-    const now = this.list.findIndex((t) => t.path === path);
-    const next = this.list[now + 1] ?? this.list[now - 1];
-    if (now < 0 || !next) return;
-    this.drop(path);
-    this.on.closed(path);
-    if (path === this.active) void this.on.open(next.path);
+    const next = this.list[at + 1] ?? this.list[at - 1];
+    if (at < 0 || !next) return;
+    if (await this.on.close(path, path === this.active ? next.path : undefined)) this.drop(path);
   }
 
   /** REQ-178: si passa al progetto scelto, poi si chiudono gli altri uno alla volta, con le loro conferme. */
@@ -76,9 +73,9 @@ export class Tabs {
     const rel = t.path === t.root ? "" : t.path.slice(t.root.length).replace(/^[\\/]+/, "");
     const fail = (e: unknown) => this.on.status(String(e));
     return [
-      { label: "Copia percorso", run: () => void navigator.clipboard.writeText(fullPath(t.root, rel)).catch(fail) },
+      { label: "Copia percorso", run: () => void copyPath(t.root, rel).catch(fail) },
       { label: "Mostra nella cartella", run: () => void showInFolder(t.root, rel).catch(fail) },
-      { label: "Chiudi le altre", separator: true, disabled: this.list.length < 2, run: () => void this.closeOthers(t.path) },
+      { label: "Chiudi le altre", separator: true, disabled: this.list.length < 2, run: () => void this.on.closing(() => this.closeOthers(t.path)) },
     ];
   }
 
@@ -95,11 +92,11 @@ export class Tabs {
         const x = document.createElement("button");
         x.textContent = "×";
         x.title = "Chiudi il progetto";
-        x.onclick = (e) => { e.stopPropagation(); void this.close(t.path); };
+        x.onclick = (e) => { e.stopPropagation(); void this.on.closing(() => this.close(t.path)); };
         tab.append(x);
       }
       tab.onclick = () => { if (!on) void this.on.open(t.path); };
-      tab.onauxclick = (e) => { if (e.button === 1) void this.close(t.path); };
+      tab.onauxclick = (e) => { if (e.button === 1) void this.on.closing(() => this.close(t.path)); };
       this.tabOf.set(tab, t);
       return tab;
     }));

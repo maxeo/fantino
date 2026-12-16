@@ -15,7 +15,7 @@ export class Rows<T> {
   constructor(private host: HTMLElement, readonly height: number, private make: (item: T, i: number) => HTMLElement) {
     this.box.className = "rows";
     host.addEventListener("scroll", () => {
-      if (!this.attached) return;
+      if (!this.attached || !host.clientHeight) return;
       this.top = host.scrollTop;
       this.draw();
     });
