@@ -111,8 +111,8 @@ setupBlame({ status });
 const tabs = new Tabs(el("tabs"), {
   open: openProject,
   closing: (action) => closing(async () => { await switching; await action(); }),
-  close: async (path, next) => {
-    if (!(await files.canCloseProject(path))) return false;
+  close: async (path, next, ask) => {
+    if (!(await files.canCloseProject(path, ask))) return false;
     const started = performance.now();
     const ready = next ? await readProject(next) : undefined;
     if (next && !ready) return false;
@@ -422,14 +422,17 @@ el("tree").addEventListener("keydown", (e) => {
   else if (!(view === "changes" ? list.key(e.key) : tree.key(e.key))) return;
   e.preventDefault();
 });
+function find(replace: boolean): void {
+  markdownFind();
+  files.find(replace);
+}
 setupAppMenu({
-  pickSolution: () => void projects.pick("pick_solution"),
-  pickFolder: () => void projects.pick("pick_folder"),
-  recents: () => void projects.show(el("btn-menu")),
-  search: openSearch,
-  searchable: () => !!repo && !missing,
-  closable: () => tabs.closable,
-  closeProject: () => void tabs.closeActive(),
+  files, tabs,
+  pick: (command) => void projects.pick(command),
+  recents: (at, bar, onClose) => void projects.show(at, bar, onClose),
+  usable: () => !!repo && !missing,
+  search: openSearch, names: () => names.show(), find,
+  tree: () => void altOne(), changes: () => void openColumn("changes"),
   exit: () => void getCurrentWindow().close(),
 });
 window.addEventListener("keydown", (e) => {
@@ -446,18 +449,14 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     return;
   }
-  if (busy && ctrl && ["KeyS", "KeyF", "KeyR", "F4"].includes(e.code)) e.preventDefault();
+  if (busy && ctrl && ["KeyS", "KeyF", "KeyR", "KeyW", "KeyT", "F4"].includes(e.code)) e.preventDefault();
   else if (ctrl && e.shiftKey && e.code === "KeyF") openSearch();
   // REQ-156: ricerca dei file per nome.
   else if (ctrl && e.shiftKey && e.code === "KeyN") { if (repo && !missing && !modal && !busy) names.show(); }
   else if (ctrl && !e.shiftKey && e.code === "KeyS") void files.saveAll().then(status);
-  else if (ctrl && !e.shiftKey && e.key === "F4") { if (!modal) void files.closeActive(); }
-  else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) {
-    if (!modal) {
-      markdownFind();
-      files.find(e.code === "KeyR");
-    }
-  }
+  else if (ctrl && e.shiftKey && e.code === "KeyT") { if (!modal) void files.reopen(); }
+  else if (ctrl && !e.shiftKey && (e.key === "F4" || e.code === "KeyW")) { if (!modal) void files.closeActive(); }
+  else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) { if (!modal) find(e.code === "KeyR"); }
   else if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && e.code === "Digit1") { if (!modal && !busy) void altOne(); }
   else return;
   e.preventDefault();

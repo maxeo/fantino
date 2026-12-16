@@ -4,7 +4,7 @@ import { el } from "../api";
 const KEY = "colonna";
 const CLOSED = "colonna-chiusa";
 const START = 390;
-const MIN = 200;
+const MIN = 5;
 /** Spazio minimo per l'area dei file. */
 const FILES_MIN = 300;
 

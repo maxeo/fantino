@@ -364,8 +364,11 @@ export class Tree {
     const rel = l?.node.target;
     if (rel === undefined) return undefined;
     const root = this.nodes.repo.project.root;
+    // Il doppio clic apre e chiude il nodo: il suo file si apre da qui.
+    const file = { project: "Apri file di progetto", solution: "Apri file della soluzione" }[l!.node.icon as string];
     return [
-      { label: "Copia percorso", run: () => void copyPath(root, rel).catch((e) => this.on.status(String(e))) },
+      ...(file ? [{ label: file, run: () => this.on.open(rel) }] : []),
+      { label: "Copia percorso", separator: !!file, run: () => void copyPath(root, rel).catch((e) => this.on.status(String(e))) },
       { label: "Mostra nella cartella", run: () => void showInFolder(root, rel).catch((e) => this.on.status(String(e))) },
     ];
   }

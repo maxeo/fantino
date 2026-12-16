@@ -319,7 +319,7 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
   check("REQ-11 Incolla non cambia scheda di destinazione", await js(`!t.text().includes("incolla in ritardo")`));
   await js(`document.querySelector(".ftab").click()`);
   check("REQ-14 nessun menu sulla barra di stato", (await js(`t.menu(document.querySelector("footer"))`)).length === 0);
-  check("REQ-177 menu della scheda", JSON.stringify(await js(`t.menu(document.querySelector(".ftab"))`)) === JSON.stringify(["Copia percorso", "Mostra nella cartella", "ChiudiCtrl+F4", "Chiudi le altre"]));
+  check("REQ-177 menu della scheda", JSON.stringify(await js(`t.menu(document.querySelector(".ftab"))`)) === JSON.stringify(["Copia percorso", "Mostra nella cartella", "ChiudiCtrl+W", "Chiudi le altre"]));
   await js(`t.closeMenu()`);
   await key("f", { ctrl: true, shift: true });
   await until(`document.getElementById("search").open`);
@@ -391,7 +391,9 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
     await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: to + stripWidth, y: r[1], button: "left", clickCount: 1 });
     return js(`Math.round(document.querySelector("aside").getBoundingClientRect().width)`);
   };
-  check("REQ-68 la colonna non scende sotto i 200 pixel", (await drag(50)) === 200);
+  check("REQ-68 la colonna si stringe fino a 5 pixel", (await drag(50)) === 50 && (await drag(-100)) === 5);
+  check("REQ-68 colonna stretta: il contenuto si taglia", await js(`getComputedStyle(document.querySelector("aside")).overflowX === "clip" && document.getElementById("files").getBoundingClientRect().left <= document.querySelector("aside").getBoundingClientRect().left + 6`));
+  check("REQ-67 il bordo evidenziato è grigio", await js(`(() => { const s = document.getElementById("splitter"); s.classList.add("drag"); const c = getComputedStyle(s).backgroundColor; s.classList.remove("drag"); return c; })()`) === "rgb(110, 112, 115)");
   const wide = await drag(5000);
   check("REQ-68 l'area dei file resta di almeno 300 pixel", (await js(`Math.round(document.getElementById("files").getBoundingClientRect().width)`)) >= 299, String(wide));
   check("REQ-67 trascinando la colonna si allarga", (await drag(520)) === 520);

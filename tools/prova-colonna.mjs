@@ -116,6 +116,9 @@ async function steps({ js, until, cdp, type, closes }) {
   await js(HELPERS);
   await until(`c.rows().length >= 3`);
   /** Tasto premuto come dall'utente, sull'elemento attivo. */
+  const ctrlW = async () => {
+    for (const t of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type: t, modifiers: 2, key: "w", code: "KeyW", windowsVirtualKeyCode: 87 });
+  };
   const press = async (k, { alt = false, shift = false } = {}) => {
     const vk = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9, " ": 32, 1: 49 }[k];
     const code = { " ": "Space", 1: "Digit1" }[k] ?? k;
@@ -238,6 +241,14 @@ async function steps({ js, until, cdp, type, closes }) {
   check("REQ-176 «Copia percorso» copia il percorso completo del file", (await copied("Ordini.cs")) === join(repo, "Officina.Dati", "Ordini.cs"));
   check("REQ-176 radice della vista Soluzione: il file della soluzione", (await copied("Officina")) === sln);
   check("REQ-176 progetto .NET: il file del progetto", (await copied("Officina.Dati")) === join(repo, "Officina.Dati", "Officina.Dati.csproj"));
+  for (const [node, label, name] of [["Officina.Dati", "Apri file di progetto", "Officina.Dati.csproj"], ["Officina", "Apri file della soluzione", sln.split(/[\\/]/).pop()]]) {
+    check(`REQ-176 voci su ${node}`, JSON.stringify(await menuOf(node)) === JSON.stringify([label, "Copia percorso", "Mostra nella cartella"]), JSON.stringify(await menuOf(node)));
+    await js(`c.pick("${label}")`);
+    await until(`document.querySelector(".ftab.on .name")?.textContent === "${name}"`);
+    check(`REQ-176 «${label}» apre il file in una scheda`, true);
+    await ctrlW();
+    await until(`document.querySelector(".ftab.on .name")?.textContent !== "${name}" && !document.body.inert`);
+  }
   check("REQ-176 le cartelle di soluzione non hanno menu", (await menuOf("src")).length === 0);
   await view("folders");
   check("REQ-176 radice della vista Cartelle: la cartella", (await copied("Officina")) === repo);
@@ -393,7 +404,7 @@ async function steps({ js, until, cdp, type, closes }) {
 
   // REQ-15, REQ-181: menu dei progetti e ricerca nei recenti
   await js(`document.getElementById("btn-project").click()`);
-  await until(`document.getElementById("projects").matches(":popover-open")`);
+  await until(`!!document.querySelector("#projects:popover-open .project")`);
   const items = await js(`[...document.getElementById("projects").children].map((e) => e.tagName === "INPUT" ? "casella" : e.querySelector?.(".name")?.textContent ?? e.textContent)`);
   check("REQ-15 ordine: apri soluzione, apri cartella, progetto aperto, recenti", items.slice(0, 3).join("|") === "casella|Apri soluzione...|Apri cartella...", items.join("|"));
   check("REQ-181 casella di ricerca già attiva e prima voce scelta", (await js(`document.activeElement.className`)) === "find" && (await js(`document.querySelector("#projects button.sel .name")?.textContent`)) === "Officina");
@@ -418,19 +429,17 @@ async function steps({ js, until, cdp, type, closes }) {
   check("REQ-180 pulsante menu all'inizio della riga, prima delle schede", mb.r <= (await rect("#tabs")).l && (await js(`document.querySelector("header").firstElementChild.id`)) === "btn-menu" && (await js(`document.getElementById("btn-menu").title`)) === "Menu");
   await js(`document.getElementById("btn-menu").click()`);
   const labels = await js(`[...document.querySelectorAll("#menu button")].map((b) => [b.firstChild.textContent, b.lastChild.textContent, b.disabled])`);
-  check("REQ-180 voci e scorciatoie del menu", labels.map((l) => l[0] + (l[1] ? ` ${l[1]}` : "")).join("|") === "Apri soluzione...|Apri cartella...|Progetti recenti|Cerca nei file Ctrl+Shift+F|Chiudi progetto|Esci", JSON.stringify(labels));
+  check("REQ-180 voci e scorciatoie del menu", labels.map((l) => l[0] + (l[1] ? ` ${l[1]}` : "")).join("|") === "Apri soluzione...|Apri cartella...|Chiudi scheda Ctrl+W|Riapri scheda chiusa Ctrl+Shift+T|Chiudi progetto|Esci", JSON.stringify(labels));
   check("REQ-180 con due schede «Chiudi progetto» è attiva", labels[4][2] === false);
   await press("Escape");
   check("REQ-180 Esc chiude il menu", !(await js(`document.getElementById("menu").matches(":popover-open")`)));
-  await js(`document.getElementById("btn-menu").click(); document.getElementById("btn-menu").click()`);
-  check("REQ-180 un nuovo clic sul pulsante chiude il menu", !(await js(`document.getElementById("menu").matches(":popover-open")`)));
   await js(`document.getElementById("btn-menu").click()`);
   for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: 900, y: 500, button: "left", clickCount: 1 });
   check("REQ-180 un clic fuori chiude il menu", !(await js(`document.getElementById("menu").matches(":popover-open")`)));
-  await act(`document.getElementById("btn-menu").click(); c.pick("Progetti recenti")`, 300);
+  await act(`document.getElementById("btn-menu").click(); [...document.querySelectorAll("#menubar button")].find((b) => b.textContent === "Progetti recenti").click()`, 300);
   check("REQ-180 «Progetti recenti» apre l'elenco dei recenti con la ricerca", (await js(`document.getElementById("projects").matches(":popover-open")`)) && (await js(`document.activeElement.className`)) === "find");
   await press("Escape");
-  await act(`document.getElementById("btn-menu").click(); c.pick("Cerca nei file")`, 200);
+  await act(`document.getElementById("btn-menu").click(); [...document.querySelectorAll("#menubar button")].find((b) => b.textContent === "Cerca").click(); c.pick("Cerca nei file")`, 200);
   check("REQ-180 «Cerca nei file» apre la ricerca", await js(`document.getElementById("search").open`));
   await js(`document.getElementById("search").close()`);
 
@@ -461,6 +470,8 @@ async function steps({ js, until, cdp, type, closes }) {
   // REQ-178 «Chiudi le altre», poi REQ-180 «Chiudi progetto» disattivata con una sola scheda
   await tabMenu("Magazzino");
   await js(`c.pick("Chiudi le altre")`);
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  await js(`document.querySelector("dialog.confirm .primary").click()`);
   await until(`document.querySelectorAll("#tabs .tab").length === 1`).catch(() => {});
   check("REQ-178 «Chiudi le altre» lascia solo la scheda scelta, attiva", JSON.stringify(await js(`c.tabs()`)) === JSON.stringify(["Magazzino"]) && (await js(`document.querySelector(".tab.on .name").textContent`)) === "Magazzino", (await js(`c.tabs()`)).join(","));
   check("REQ-178 con una sola scheda «Chiudi le altre» è disattivata", (await tabMenu("Magazzino")).includes("Chiudi le altre (off)"));

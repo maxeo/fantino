@@ -1,7 +1,7 @@
 // Schede dei file: cosa si ricorda di ognuna.
 import type { Text } from "@codemirror/state";
 import type { Change, Format } from "../api";
-import type { Stash } from "../editor/editor";
+import type { Scroll, Stash } from "../editor/editor";
 
 /** Perché il testo della scheda non è salvato. */
 export type Problem = { kind: "failed"; reason: string } | { kind: "changed"; version: string } | { kind: "deleted" };
@@ -11,7 +11,7 @@ interface Common {
   root: string;
   /** Percorso dentro il progetto, con `/`. */
   path: string;
-  scroll: number;
+  scroll?: Scroll;
 }
 
 export interface FileTab extends Common {
@@ -23,7 +23,6 @@ export interface FileTab extends Common {
   /** Vero se il testo sta nell'editor montato; altrimenti sta in `stash`. */
   live: boolean;
   stash?: Stash;
-  left?: number;
   /** Testo uguale alla versione `version` su disco. */
   saved?: Text;
   version: string;
@@ -50,7 +49,7 @@ export type Tab = FileTab | DiffTab;
 export const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 export function newFile(root: string, path: string): FileTab {
-  return { kind: "file", root, path, scroll: 0, loaded: false, live: false, version: "", format: { encoding: "utf-8", bom: false, eol: "\n" }, readonly: false, queue: Promise.resolve(), timer: 0 };
+  return { kind: "file", root, path, loaded: false, live: false, version: "", format: { encoding: "utf-8", bom: false, eol: "\n" }, readonly: false, queue: Promise.resolve(), timer: 0 };
 }
 
 /** Perché il file non si può modificare (REQ-102), con il motivo se non dipende dal disco. */

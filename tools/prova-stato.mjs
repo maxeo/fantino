@@ -162,6 +162,8 @@ async function steps({ js, click, until, key, type, cdp }) {
   await until("!!window.release");
   assert.ok(await js('document.body.inert && active("Primo")'));
   await js('tab("Secondo").querySelector("button").click(); release()');
+  await until('qs("dialog.confirm[open] .title")?.textContent === "Chiudere il progetto Primo?"');
+  await click("dialog.confirm button", "Chiudi");
   await until('active("Secondo") && !document.body.inert');
   assert.equal(await js('document.querySelectorAll(".tab").length'), 1);
   assert.ok(readFileSync(file, "utf8").includes("salvato"));

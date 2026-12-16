@@ -15,25 +15,44 @@ export type MenuProvider = (target: Element, e: MouseEvent) => MenuItem[] | unde
 
 const providers: MenuProvider[] = [];
 let menu: HTMLElement | undefined;
-/** Pulsante che ha aperto il menu: un nuovo clic lo richiude. */
+/** Menu o elenco aperto. */
+let panel: HTMLElement | undefined;
+/** Barra o pulsante da cui si è aperto: un clic lì non lo chiude. */
 let owner: Element | undefined;
+/** Dove torna lo stato attivo alla chiusura. */
+let before: Element | null = null;
+let closed: (() => void) | undefined;
 
 /** Il primo fornitore che risponde decide il menu; nelle altre zone non compare nulla. */
 export function addMenu(provider: MenuProvider): void {
   providers.push(provider);
 }
 
-/** Menu aperto da un pulsante, per esempio il pulsante menu in alto a sinistra: un nuovo clic sul pulsante lo chiude. */
-export function toggleMenu(button: Element, items: () => MenuItem[]): void {
-  if (owner === button && menu?.matches(":popover-open")) return hide();
-  const r = button.getBoundingClientRect();
-  show(items(), r.left, r.bottom + 2);
-  owner = button;
-  if (button.matches(":focus-visible")) menu?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+/** Menu di una voce `at` della barra `area`, al posto di quello aperto; `onClose` quando si chiude senza aprirne un altro. */
+export function openMenu(area: Element, at: Element, items: MenuItem[], onClose: () => void): void {
+  const r = at.getBoundingClientRect();
+  show(items, r.left, r.bottom + 2);
+  owner = area;
+  closed = onClose;
+}
+
+/** Apre `p` al posto di quello aperto, che non avvisa chi l'ha aperto; si chiude come i menu. */
+export function openPanel(p: HTMLElement, area?: Element, onClose?: () => void): void {
+  const back = panel ? before : document.activeElement;
+  closed = undefined;
+  hidePanel();
+  p.showPopover();
+  [panel, owner, before, closed] = [p, area, back, onClose];
+  p.addEventListener("beforetoggle", () => {
+    const done = closed;
+    panel = owner = closed = undefined;
+    done?.();
+    const now = document.activeElement;
+    if (before instanceof HTMLElement && (now === document.body || p.contains(now))) before.focus({ preventScroll: true });
+  }, { once: true });
 }
 
 function show(items: MenuItem[], x: number, y: number): void {
-  owner = undefined;
   if (!menu) {
     menu = document.createElement("div");
     menu.id = "menu";
@@ -43,7 +62,10 @@ function show(items: MenuItem[], x: number, y: number): void {
   }
   const m = menu;
   const host = document.querySelector("dialog[open]:modal") ?? document.body;
-  if (m.parentElement !== host) host.append(m);
+  if (m.parentElement !== host) {
+    hidePanel();
+    host.append(m);
+  }
   m.replaceChildren(...items.map((i) => {
     const b = document.createElement("button");
     b.className = i.separator ? "sep" : "";
@@ -56,36 +78,39 @@ function show(items: MenuItem[], x: number, y: number): void {
     b.append(label, keys);
     // Il clic non toglie lo stato attivo al testo su cui si lavora.
     b.onmousedown = (e) => e.preventDefault();
-    b.onclick = () => { m.hidePopover(); i.run(); };
+    b.onclick = () => { hidePanel(); i.run(); };
     return b;
   }));
-  m.showPopover();
+  openPanel(m);
   const r = m.getBoundingClientRect();
   m.style.left = `${Math.max(0, Math.min(x, innerWidth - r.width - 4))}px`;
   m.style.top = `${Math.max(0, y + r.height > innerHeight ? y - r.height : y)}px`;
 }
 
-function hide(): void {
-  if (menu?.matches(":popover-open")) menu.hidePopover();
+export function hidePanel(): void {
+  panel?.hidePopover();
 }
 
 // Il menu si chiude con un clic fuori, con Esc e quando la finestra non è più attiva.
 document.addEventListener("pointerdown", (e) => {
   const t = e.target as Node;
-  if (!menu?.contains(t) && !owner?.contains(t)) hide();
+  if (!panel?.contains(t) && !owner?.contains(t)) hidePanel();
 }, true);
-window.addEventListener("blur", hide);
+window.addEventListener("blur", hidePanel);
+// Anche quando una scorciatoia porta lo stato attivo fuori dall'elenco.
+document.addEventListener("focusin", (e) => {
+  if (panel?.contains(e.relatedTarget as Node | null) && !panel.contains(e.target as Node)) hidePanel();
+});
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !menu?.matches(":popover-open")) return;
+  if (e.key !== "Escape" || !panel) return;
   e.preventDefault();
   e.stopPropagation();
-  hide();
-  if (owner instanceof HTMLElement) owner.focus();
+  hidePanel();
 }, true);
 
 document.addEventListener("contextmenu", (e) => {
   e.preventDefault();
-  hide();
+  hidePanel();
   const target = e.target instanceof Element ? e.target : null;
   if (!target) return;
   for (const p of providers) {

@@ -77,7 +77,7 @@ export class TabBar {
       const x = document.createElement("button");
       x.className = "x";
       x.textContent = "×";
-      x.title = "Chiudi (Ctrl+F4)";
+      x.title = "Chiudi (Ctrl+W)";
       x.onclick = (e) => { e.stopPropagation(); this.on.close(t); };
       el.append(x);
       el.onclick = () => this.on.activate(t);

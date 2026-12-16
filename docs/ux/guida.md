@@ -39,7 +39,7 @@ aggiungi la sua cartella al PATH.
 
 ### I progetti recenti
 
-- Premi «+», oppure «Menu» e poi «Progetti recenti».
+- Premi «+», oppure «Menu» e poi «Progetti recenti»: l'elenco si apre subito sotto la voce.
 - In cima c'è una casella di ricerca, già pronta. Scrivi una o più parole: restano i progetti che le contengono tutte,
   nel nome o nel percorso.
 - Usa freccia su e freccia giù per scegliere, Invio per aprire, Esc per chiudere.
@@ -53,6 +53,7 @@ aggiungi la sua cartella al PATH.
 - Tornando su un progetto ritrovi vista, cartelle aperte, schede dei file e posizione nel testo.
 - Cambiando progetto il testo delle schede si salva.
 - Per chiudere un progetto usa la × della scheda, il clic con il tasto centrale o «Menu» e poi «Chiudi progetto».
+  Fantino chiede conferma.
 - L'ultimo progetto rimasto non si chiude.
 - Con il clic destro su una scheda del progetto trovi «Copia percorso», «Mostra nella cartella» e «Chiudi le altre».
 - Per uscire usa «Menu» e poi «Esci», oppure il pulsante Chiudi della finestra.
@@ -64,6 +65,8 @@ aggiungi la sua cartella al PATH.
 - In alto a sinistra scegli la vista: «Soluzione», «Cartelle» o «Modifiche».
 - «Soluzione» mostra i progetti .NET come in Rider, con i file collegati raggruppati: per esempio `Ordini.razor.cs`
   sotto `Ordini.razor` e `appsettings.Development.json` sotto `appsettings.json`.
+- Per vedere il file `.csproj` o `.slnx` fai clic destro sul progetto o sulla soluzione e scegli «Apri file di progetto»
+  o «Apri file della soluzione».
 - Nella vista Soluzione il file `.csproj` di un progetto non compare tra i suoi file, salvo con «Mostra tutti i file».
 - «Cartelle» mostra i file come sono su disco, senza raggruppamenti.
 - Un progetto aperto come cartella senza soluzione ha solo la vista Cartelle.
@@ -106,8 +109,8 @@ aggiungi la sua cartella al PATH.
 
 ### La colonna di sinistra
 
-- Trascina il bordo della colonna per allargarla o stringerla. Un doppio clic sul bordo la riporta alla larghezza
-  iniziale.
+- Trascina il bordo della colonna per allargarla o stringerla, fino quasi a farla sparire. Un doppio clic sul bordo la
+  riporta alla larghezza iniziale.
 - Sul bordo sinistro della finestra ci sono le icone «Progetto» e «Modifiche». Un clic sull'icona evidenziata chiude
   la colonna, un altro clic la riapre.
 - Con la colonna chiusa il totale delle modifiche compare in basso a destra. Un clic lo apre nella vista Modifiche.
@@ -118,7 +121,8 @@ aggiungi la sua cartella al PATH.
 
 - Ogni file aperto ha una scheda. Aprire un file già aperto attiva la sua scheda.
 - Due file con lo stesso nome mostrano in grigio la cartella che li distingue.
-- Chiudi una scheda con la ×, con il tasto centrale o con Ctrl+F4.
+- Chiudi una scheda con la ×, con il tasto centrale, con Ctrl+W o con Ctrl+F4.
+- Ctrl+Shift+T riapre l'ultima scheda chiusa, nello stesso punto del file. Premilo ancora per riaprire quelle prima.
 - Con il clic destro su una scheda trovi «Copia percorso», «Mostra nella cartella», «Chiudi» e «Chiudi le altre».
 - Se le schede non entrano nella riga, scorri con la rotella oppure usa «⌄» a destra per vedere tutti i file aperti.
 - Un lucchetto accanto al nome indica un file in sola lettura. Passa il mouse sul lucchetto per vedere il motivo.
@@ -262,6 +266,9 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 
 ## Scorciatoie
 
+Il pulsante a tre linee in alto a sinistra («Menu») apre i menu «File», «Modifica», «Cerca» e «Visualizza», con i
+comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiare menu.
+
 | Tasti | Cosa fanno |
 |---|---|
 | Ctrl+Shift+F | Cerca nei file |
@@ -271,7 +278,8 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 | Ctrl+S | Salva subito tutti i file |
 | Ctrl+Z | Annulla |
 | Ctrl+Shift+Z | Ripeti |
-| Ctrl+F4 | Chiudi la scheda del file |
+| Ctrl+W, Ctrl+F4 | Chiudi la scheda del file |
+| Ctrl+Shift+T | Riapri l'ultima scheda del file chiusa |
 | Alt+1 | Apri l'albero o torna al file |
 | Alt+trascinamento | Selezione a rettangolo |
 | Alt+Maiusc+frecce | Selezione a rettangolo da tastiera |
@@ -302,8 +310,7 @@ Ctrl+D, Ctrl+G e Ctrl+Shift+K non fanno nulla: in Rider hanno funzioni che Fanti
 
 ### Su Linux con XFCE Ctrl+F4 cambia area di lavoro
 
-XFCE usa Ctrl+F4 per le aree di lavoro. Chiudi la scheda con la ×, con il tasto centrale o con il clic destro e poi
-«Chiudi».
+XFCE usa Ctrl+F4 per le aree di lavoro. Per chiudere la scheda usa Ctrl+W.
 
 ### Su Linux con XFCE Alt+trascinamento sposta la finestra
 

@@ -1,7 +1,9 @@
 // Schede dei file di ogni progetto: apertura, chiusura, salvataggio e ritorno al progetto.
+import type { EditorSelection } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import { type Change, type Doc, type ReadError, type Recent, committedText, el, filesExist, copyPath, readDoc, readFile, showInFolder } from "../api";
 import { closing, confirm } from "../dialogs/confirm";
-import { Editor, toStash } from "../editor/editor";
+import { Editor, type Scroll, toStash } from "../editor/editor";
 import { type MenuItem, addMenu } from "../menu/context";
 import { drawNotice } from "./notice";
 import { Saver } from "./saver";
@@ -12,7 +14,10 @@ import { type DiffTab, type FileTab, type Tab, fileName, newFile, readonlyReason
 const KEY = "schede-file";
 interface Stored { files: string[]; active: string | null }
 
-interface Session { project: Recent; tabs: Tab[]; active?: Tab }
+/** Scheda chiusa dall'utente, da riaprire dov'era (REQ-185). */
+interface Closed { path: string; at: number; scroll?: Scroll; selection?: EditorSelection }
+
+interface Session { project: Recent; tabs: Tab[]; active?: Tab; closed: Closed[] }
 
 export interface FilesEvents {
   /** Cambia il file mostrato. */
@@ -63,7 +68,7 @@ export class Files {
     if (!s) {
       const st: Stored | undefined = this.stored()[project.path];
       const tabs = (st?.files ?? []).map((p) => newFile(project.root, p));
-      s = { project, tabs, active: tabs.find((t) => t.path === st?.active) ?? tabs[0] };
+      s = { project, tabs, active: tabs.find((t) => t.path === st?.active) ?? tabs[0], closed: [] };
       this.sessions.set(project.path, s);
     }
     if (missing) {
@@ -87,7 +92,7 @@ export class Files {
   }
 
   /** Apre un file del progetto attivo, o ne attiva la scheda. */
-  async open(path: string, line?: number, endLine?: number): Promise<void> {
+  async open(path: string, line?: number, endLine?: number, back?: Closed): Promise<void> {
     const s = this.s;
     if (!s || this.missing) return;
     const visit = this.visit;
@@ -99,7 +104,12 @@ export class Files {
       const n = newFile(s.project.root, path);
       if (!(await this.load(n)) || visit !== this.visit) return;
       t = find() ?? n;
-      if (t === n) s.tabs.push(n);
+      if (t === n) {
+        s.tabs.splice(back?.at ?? s.tabs.length, 0, n);
+        n.scroll = back?.scroll;
+        // Il file può essersi accorciato: allora il cursore riparte dall'inizio.
+        if (n.stash && back?.selection?.ranges.every((r) => r.to <= n.stash!.doc.length)) n.stash.selection = back.selection;
+      }
       if (request !== this.request) {
         this.draw();
         this.persist();
@@ -117,8 +127,8 @@ export class Files {
     const s = this.s;
     if (!s || this.missing) return;
     let t = s.tabs.find((x): x is DiffTab => x.kind === "diff");
-    if (t) Object.assign(t, { root, path: change.path, change, project, scroll: 0 });
-    else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, scroll: 0 }));
+    if (t) Object.assign(t, { root, path: change.path, change, project, scroll: undefined });
+    else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, scroll: undefined }));
     if (this.mounted === t) this.mounted = undefined;
     await this.activate(t);
     if (s.active === t) this.on.status("Differenze rispetto all'ultimo commit");
@@ -149,7 +159,7 @@ export class Files {
         return;
       }
       if (this.mounted === t || this.wanted !== t || this.s !== s || !s.tabs.includes(t)) return;
-      this.editor.showFile(t.path, t.stash!, t.readonly || !!t.missing, t.scroll, t.left);
+      this.editor.showFile(t.path, t.stash!, t.readonly || !!t.missing, t.scroll);
       Object.assign(t, { live: true, stash: undefined });
       this.mounted = t;
       if (line) this.editor.goTo(line, endLine);
@@ -169,7 +179,29 @@ export class Files {
       await this.saver.save(t);
       if (this.saver.dirty(t) && !(await confirm({ title: `${fileName(t.path)} non è stato salvato: ${reason(t.problem)}`, ok: "Chiudi senza salvare" }))) return;
     }
-    if (s.tabs.includes(t)) this.remove(s, t);
+    const at = s.tabs.indexOf(t);
+    if (at < 0) return;
+    this.remove(s, t);
+    if (t.kind === "file") s.closed.push({ path: t.path, at, scroll: t.scroll, selection: t.stash?.selection });
+  }
+
+  /** Editor del file mostrato; assente senza file o con la sola anteprima. */
+  get view(): EditorView | undefined {
+    return this.mounted && !this.editor.view.dom.closest("[hidden]") ? this.editor.view : undefined;
+  }
+
+  get reopenable(): boolean {
+    return !!this.s?.closed.length;
+  }
+
+  /** REQ-185: riapre l'ultima scheda chiusa nel progetto attivo; ripetendo, quelle prima. */
+  async reopen(): Promise<void> {
+    const s = this.s;
+    if (!s || this.missing) return;
+    let c = s.closed.pop();
+    while (c && fileTabs(s).some((t) => t.path === c!.path)) c = s.closed.pop();
+    if (c) await this.open(c.path, undefined, undefined, c);
+    else this.on.status("Nessuna scheda da riaprire");
   }
 
   async closeActive(): Promise<void> {
@@ -205,14 +237,14 @@ export class Files {
     return s && fileTabs(s).some((t) => this.saver.dirty(t)) ? s.project : undefined;
   }
 
-  /** Chiusura del progetto: vero se si può chiudere. */
-  async canCloseProject(path: string): Promise<boolean> {
+  /** Chiusura del progetto: vero se si può chiudere. `ask`: nome da confermare (REQ-26); basta una conferma sola. */
+  async canCloseProject(path: string, ask?: string): Promise<boolean> {
     const s = this.sessions.get(path);
-    if (s) {
-      const left = await this.unsaved(s);
-      if (left.length && !(await confirm({ title: `Il progetto ${s.project.name} ha file non salvati`, groups: [{ items: left.map(line) }], ok: "Chiudi senza salvare" }))) return false;
+    const left = s ? await this.unsaved(s) : [];
+    if (s && left.length) {
+      return confirm({ title: `Il progetto ${s.project.name} ha file non salvati`, groups: [{ items: left.map(line) }], ok: "Chiudi senza salvare" });
     }
-    return true;
+    return !ask || confirm({ title: `Chiudere il progetto ${ask}?`, ok: "Chiudi" });
   }
 
   /** Si scarta la sessione solo quando anche il progetto successivo è pronto. */
@@ -334,7 +366,7 @@ export class Files {
     const t = this.mounted;
     if (!t) return;
     t.scroll = this.editor.scroll;
-    if (t.kind === "file" && t.live) Object.assign(t, { left: this.editor.view.scrollDOM.scrollLeft, stash: this.editor.stash(), live: false });
+    if (t.kind === "file" && t.live) Object.assign(t, { stash: this.editor.stash(), live: false });
     this.mounted = undefined;
   }
 
@@ -421,7 +453,7 @@ export class Files {
     return [
       { label: "Copia percorso", run: () => void copyPath(t.root, t.path).catch((e) => this.on.status(String(e))) },
       { label: "Mostra nella cartella", disabled: gone || this.missing, run: () => void showInFolder(t.root, t.path).catch((e) => this.on.status(String(e))) },
-      { label: "Chiudi", keys: "Ctrl+F4", separator: true, run: () => void closing(() => this.close(t)) },
+      { label: "Chiudi", keys: "Ctrl+W", separator: true, run: () => void closing(() => this.close(t)) },
       { label: "Chiudi le altre", disabled: this.s.tabs.length < 2, run: () => void closing(() => this.closeOthers(t)) },
     ];
   }

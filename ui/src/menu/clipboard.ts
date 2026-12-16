@@ -55,6 +55,12 @@ function editor(view: EditorView): MenuItem[] {
   });
 }
 
+/** Le stesse voci per il file aperto, nel menu «Modifica»; disattivate se non c'è un testo. */
+export function clipboardItems(view: EditorView | undefined): MenuItem[] {
+  const none = () => {};
+  return view ? editor(view) : items({ selected: false, editable: false, cut: none, copy: none, paste: none, all: none }).map((i) => ({ ...i, disabled: true }));
+}
+
 function field(f: Field): MenuItem[] {
   const [start, end] = [f.selectionStart ?? 0, f.selectionEnd ?? 0];
   const value = f.value;

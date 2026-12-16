@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type Recent, el, recents, span } from "../api";
+import { hidePanel, openPanel } from "../menu/context";
 
 const COLORS = ["#c4633f", "#3d7a57", "#2f7f8f", "#7a8a35", "#8a4fa0", "#a3802a", "#3f63b5", "#a8476a"];
 
@@ -22,7 +23,8 @@ export class ProjectMenu {
   private at = 0;
 
   constructor(private current: () => string, private open: (path: string) => void) {
-    el("btn-project").onclick = () => void this.show(el("btn-project"));
+    const button = el("btn-project");
+    button.onclick = () => void this.show(button, button);
     this.find.className = "find";
     this.find.placeholder = "Cerca nei progetti recenti";
     this.find.spellcheck = false;
@@ -31,7 +33,6 @@ export class ProjectMenu {
       if (e.key === "ArrowDown") this.choose(this.at + 1);
       else if (e.key === "ArrowUp") this.choose(this.at - 1);
       else if (e.key === "Enter") this.items[this.at]?.click();
-      else if (e.key === "Escape") this.menu.hidePopover();
       else return;
       e.preventDefault();
     };
@@ -43,24 +44,26 @@ export class ProjectMenu {
     if (path) this.open(path);
   }
 
-  /** Apre l'elenco sotto `anchor`, con la casella di ricerca vuota e già attiva. */
-  async show(anchor: HTMLElement): Promise<void> {
-    this.list = await recents();
+  /** Apre l'elenco sotto `anchor`, con la casella di ricerca vuota e già attiva; dalla barra di menu senza le due voci «Apri». */
+  async show(anchor: HTMLElement, area: HTMLElement, onClose?: () => void): Promise<void> {
     const pick = (text: string, command: "pick_solution" | "pick_folder") => {
       const b = document.createElement("button");
       b.textContent = text;
       b.onclick = () => {
-        this.menu.hidePopover();
+        hidePanel();
         void this.pick(command);
       };
       return b;
     };
     this.find.value = "";
-    this.menu.replaceChildren(this.find, pick("Apri soluzione...", "pick_solution"), pick("Apri cartella...", "pick_folder"), this.body);
+    const picks = onClose ? [] : [pick("Apri soluzione...", "pick_solution"), pick("Apri cartella...", "pick_folder")];
+    this.menu.replaceChildren(this.find, ...picks, this.body);
     this.draw();
     this.menu.style.left = `${Math.max(8, Math.min(anchor.getBoundingClientRect().left, innerWidth - 460))}px`;
-    this.menu.showPopover();
+    openPanel(this.menu, area, onClose);
     this.find.focus();
+    this.list = await recents();
+    this.draw();
   }
 
   /** Restano i progetti che contengono tutte le parole scritte, nel nome o nel percorso. */
@@ -73,7 +76,7 @@ export class ProjectMenu {
       const text = document.createElement("div");
       text.append(span("name", p.name), span("dir", p.path));
       b.append(avatar(p.name), text);
-      b.onclick = () => { this.menu.hidePopover(); this.open(p.path); };
+      b.onclick = () => { hidePanel(); this.open(p.path); };
       return b;
     };
     const now = shown.filter((p) => p.path === this.current()).map(item);

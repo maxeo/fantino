@@ -180,7 +180,9 @@ await pilota({ argv: [], out: shots, data: empty, recent: [join(base, "cancellat
   check("REQ-36 Ctrl+Shift+F e Ctrl+Shift+N non aprono nulla", await js(`!qs("#search").open && qs("#names").hidden`));
   await js(`qs("#btn-menu").click()`);
   const items = await js(`Object.fromEntries([...document.querySelectorAll("#menu button")].map((b) => [b.firstChild.textContent, b.disabled]))`);
-  check("REQ-36 nel menu Cerca nei file e Chiudi progetto sono disattivati", items["Cerca nei file"] && items["Chiudi progetto"] && !items["Apri soluzione..."], JSON.stringify(items));
+  await js(`[...document.querySelectorAll("#menubar button")].find((b) => b.textContent === "Cerca").click()`);
+  const found = await js(`[...document.querySelectorAll("#menu button")].every((b) => b.disabled)`);
+  check("REQ-36 nei menu le ricerche e Chiudi progetto sono disattivati", found && items["Chiudi progetto"] && !items["Apri soluzione..."], JSON.stringify(items));
   await key("Escape");
   for (const id of ["strip-project", "strip-changes", "file"]) await js(`qs("#${id}").click()`);
   await js(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "1", code: "Digit1", altKey: true }))`);

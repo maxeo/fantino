@@ -28,6 +28,10 @@ header { padding: 0 0 0 6px; height: 38px; gap: 4px; }
 .tab .branch { color: var(--muted); font-size: 12px; } .tab .branch::before { content: "⎇ "; }
 .tab button { padding: 0 4px; color: var(--muted); }
 #btn-project { font-size: 16px; line-height: 18px; }
+/* Barra di menu al posto delle schede dei progetti finché un menu è aperto */
+#menubar { display: none; gap: 2px; }
+.menus #menubar { display: flex; } .menus :is(#btn-menu, #tabs, #btn-project) { display: none; }
+#menubar button { padding: 4px 9px; border-radius: 4px; } #menubar button.on { background: var(--line); }
 #btn-menu { flex: none; display: grid; place-items: center; padding: 4px 6px; margin-right: 2px; color: var(--muted); }
 #window { display: flex; align-self: stretch; margin-left: 4px; }
 #window button { width: 46px; border: 0; border-radius: 0; display: grid; place-items: center; }
@@ -47,9 +51,11 @@ header { padding: 0 0 0 6px; height: 38px; gap: 4px; }
 main { flex: 1; display: flex; min-height: 0; }
 /* La colonna tiene la larghezza scelta; stringendo la finestra cede prima l'area dei file. */
 main { --column: 390px; }
-aside { flex: 0 1 var(--column); min-width: 200px; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+aside { flex: 0 1 var(--column); min-width: 5px; display: flex; flex-direction: column; overflow: clip; border-right: 1px solid var(--border); }
+/* Sotto questa larghezza il contenuto resta com'è e si taglia. */
+aside > * { min-width: 200px; }
 #splitter { flex: none; width: 5px; margin: 0 -3px 0 -2px; z-index: 1; cursor: col-resize; }
-#splitter:hover, #splitter.drag { background: var(--line); }
+#splitter:hover, #splitter.drag { background: var(--faint); }
 main.closed aside, main.closed #splitter { display: none; }
 /* Striscia dei pannelli sul bordo sinistro */
 #strip { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 34px; padding-top: 6px; border-right: 1px solid var(--border); }
@@ -90,8 +96,9 @@ i.open::before { transform: rotate(45deg); margin: 3px 0 0 4px; }
 .ic.box { border: 1px solid; border-radius: 3px; line-height: 12px; }
 .ic.folder::before { content: ""; display: block; width: 16px; height: 14px; margin: 0 auto; background: no-repeat center url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='14' fill='%233d3e40' stroke='%23a7abb0' stroke-width='1.2'%3E%3Cpath d='M1.6 11.4V2.6a1 1 0 0 1 1-1h3.2l1.7 1.8h5.9a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H2.6a1 1 0 0 1-1-1z'/%3E%3C/svg%3E"); }
 .ic.gear::before { content: ""; display: block; width: 16px; height: 14px; margin: 0 auto; background: no-repeat center url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%236897bb'%3E%3Ccircle cx='7' cy='7' r='5.6' stroke-width='2.2' stroke-dasharray='2.2 2.198'/%3E%3Ccircle cx='7' cy='7' r='3.7' stroke-width='2'/%3E%3C/svg%3E"); }
+.ic.draw svg { display: block; margin: 0 auto; }
 .ic.green { color: var(--green); } .ic.purple { color: var(--purple); } .ic.blue { color: var(--blue); } .ic.yellow { color: var(--yellow); }
-.ic.orange { color: var(--orange); } .ic.pink { color: var(--pink); } .ic.gray { color: var(--gray); }
+.ic.orange { color: var(--orange); } .ic.pink { color: var(--pink); } .ic.gray { color: var(--gray); } .ic.red { color: #d25252; }
 
 .added, .added .name { color: var(--green); }
 .modified, .modified .name, .renamed, .renamed .name { color: var(--blue); }

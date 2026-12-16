@@ -1,5 +1,5 @@
 // L'unico editor montato: mostra la scheda attiva; le altre tengono solo testo, cronologia e posizione.
-import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, type Extension, type Text, Transaction } from "@codemirror/state";
+import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, type Extension, type StateEffect, type Text, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyField, redo, undo } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
@@ -28,6 +28,8 @@ const keys = keymap.of([
   ...[...defaultKeymap, ...searchKeymap].filter((k) => !FOREIGN.includes(k.key!)),
 ]);
 
+export type Scroll = StateEffect<unknown>;
+
 export class Editor {
   readonly view: EditorView;
   private readonly lock = new Compartment();
@@ -42,7 +44,7 @@ export class Editor {
   }
 
   /** Monta il testo di una scheda del file, con la sua cronologia. */
-  showFile(path: string, stash: Stash, readonly: boolean, scroll = 0, left = 0): void {
+  showFile(path: string, stash: Stash, readonly: boolean, scroll?: Scroll): void {
     this.view.setState(EditorState.create({
       doc: stash.doc,
       selection: stash.selection,
@@ -59,11 +61,11 @@ export class Editor {
         fileExtensions.map((make) => make(path)),
       ],
     }));
-    this.scrollTo(scroll, left);
+    this.restore(scroll);
   }
 
   /** Confronto in sola lettura con il testo dell'ultimo commit. */
-  showDiff(path: string, text: string, original: string, scroll = 0): void {
+  showDiff(path: string, text: string, original: string, scroll?: Scroll): void {
     this.view.setState(EditorState.create({
       doc: text,
       extensions: [
@@ -71,7 +73,7 @@ export class Editor {
         unifiedMergeView({ original: original.replace(/\r\n?/g, "\n"), mergeControls: false, collapseUnchanged: { margin: 4, minSize: 8 } }),
       ],
     }));
-    this.scrollTo(scroll);
+    this.restore(scroll);
   }
 
   /** Stato da conservare quando la scheda non è più quella mostrata. */
@@ -80,8 +82,9 @@ export class Editor {
     return { doc: s.doc, selection: s.selection, history: s.field(historyField, false) };
   }
 
-  get scroll(): number {
-    return this.view.scrollDOM.scrollTop;
+  /** Punto mostrato, da ridare a `showFile` o `showDiff`. Vale la riga in alto e non i pixel: rimontando il testo le altezze sono ancora stimate. */
+  get scroll(): Scroll {
+    return this.view.scrollSnapshot();
   }
 
   setReadonly(readonly: boolean): void {
@@ -98,7 +101,7 @@ export class Editor {
     while (start < next.length && start < fresh.length && next.charCodeAt(start) === fresh.charCodeAt(start)) start++;
     let end = 0;
     while (end < next.length - start && end < fresh.length - start && next.charCodeAt(next.length - 1 - end) === fresh.charCodeAt(fresh.length - 1 - end)) end++;
-    const top = this.scroll;
+    const top = this.view.scrollDOM.scrollTop;
     const left = this.view.scrollDOM.scrollLeft;
     const line = doc.lineAt(this.view.state.selection.main.head).number;
     const changes = ChangeSet.of({ from: start, to: next.length - end, insert: fresh.slice(start, fresh.length - end) }, doc.length);
@@ -130,6 +133,11 @@ export class Editor {
   focus(): void {
     if (this.view.dom.parentElement?.hidden) document.getElementById("mdpreview")?.focus({ preventScroll: true });
     else this.view.focus();
+  }
+
+  private restore(scroll?: Scroll): void {
+    if (scroll) this.view.dispatch({ effects: scroll });
+    else this.scrollTo(0);
   }
 
   private scrollTo(top: number, left = 0): void {

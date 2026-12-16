@@ -5,7 +5,7 @@ import { type EditorView, ViewPlugin } from "@codemirror/view";
 import { type BlameState, blameFile, blameState } from "../api";
 import { addFileExtension } from "../editor/editor";
 import type { FileTab, Tab } from "../files/tab";
-import { addMenu } from "../menu/context";
+import { type MenuItem, addMenu } from "../menu/context";
 import { type Info, OFF, blameColumn, blameField, makeInfo, setInfo } from "./column";
 import { showCommit } from "./commit";
 import { hideTip, showTip } from "./tip";
@@ -159,10 +159,16 @@ function off(t: FileTab): void {
 addMenu((target) => {
   const s = shownTab();
   const g = target.closest(".cm-gutters");
-  if (!s || !g || !s.view.dom.contains(g)) return undefined;
+  return s && g && s.view.dom.contains(g) ? [blameItem()!] : undefined;
+});
+
+/** Voce per mostrare o nascondere il blame del file aperto; assente se non c'è un file a cui applicarlo. */
+export function blameItem(): MenuItem | undefined {
+  const s = shownTab();
+  if (!s) return undefined;
   const { t, view } = s;
-  if (tabs.get(t)?.on) return [{ label: "Nascondi blame", run: () => off(t) }];
+  if (tabs.get(t)?.on) return { label: "Nascondi blame", run: () => off(t) };
   const state = states.get(t);
   const why = state === "untracked" ? " (file non in Git)" : state === "notRepo" || state === "missing" ? " (progetto non sotto Git)" : "";
-  return [{ label: `Mostra blame${why}`, disabled: !!why, run: () => { if (current === t && shownTab()?.view === view) on(t, view); } }];
-});
+  return { label: `Mostra blame${why}`, disabled: !!why, run: () => { if (current === t && shownTab()?.view === view) on(t, view); } };
+}
