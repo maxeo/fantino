@@ -94,7 +94,7 @@ const list = new ChangesList(el("tree"), {
 });
 /** File della scheda attiva, se è del progetto attivo. */
 const activePath = () => (files.active?.root === repo.project.root ? files.active.path : undefined);
-const search = new SearchDialog(() => repo.project.root, openFile, () => scopesOf(repo, tree.selection, activePath()));
+const search = new SearchDialog(() => repo.project.root, openFile, () => scopesOf(repo, view === "changes" ? list.selection : tree.selection, activePath()));
 const names = new NameSearch(() => repo?.files ?? [], openFile, () => files.focus());
 /** Ctrl+Shift+F e «Cerca nei file»: senza progetto non c'è nulla da cercare. */
 function openSearch(): void {
@@ -119,7 +119,7 @@ const tabs = new Tabs(el("tabs"), {
   },
   status,
 });
-const projects = new ProjectMenu(() => repo.project.path, (path) => void openProject(path));
+const projects = new ProjectMenu(() => repo?.project.path ?? "", (path) => void openProject(path));
 const filter = new FilterBox({
   opened: () => {
     beforeFilter = { tree: tree.snapshot(), list: list.snapshot() };
@@ -290,6 +290,7 @@ async function onChanged(structure: boolean): Promise<void> {
     const same = JSON.stringify(now) === JSON.stringify(repo);
     repo = now;
     if (!same || all) {
+      if (!same && names.isOpen) names.refresh();
       tree.load(repo, false);
       if (view !== "changes") await draw();
     }
@@ -304,6 +305,9 @@ async function onChanged(structure: boolean): Promise<void> {
 }
 
 function enter(next: Repo): void {
+  // Le azioni dei menu e il confronto del commit appartengono al progetto lasciato.
+  for (const menu of document.querySelectorAll<HTMLElement>(":popover-open")) menu.hidePopover();
+  document.querySelector<HTMLDialogElement>("dialog.commit[open]")?.close();
   hideEmpty();
   names.close();
   projectId++;
@@ -452,6 +456,7 @@ setupColumn();
 paintStrip();
 await setupWindow(async () => {
   try {
+    await switching;
     return await files.closeWindow();
   } catch (e) {
     return confirm({ title: "Non è stato possibile salvare i file", text: String(e), ok: "Chiudi senza salvare" });

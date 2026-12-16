@@ -9,6 +9,7 @@ use ignore::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    io::{self, Read},
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -93,6 +94,18 @@ fn walk(root: &Path, q: &Query) -> WalkBuilder {
     b
 }
 
+/// Anche durante la lettura di un file grande si può interrompere la ricerca.
+struct Input<'a>(std::fs::File, &'a dyn Fn() -> bool);
+
+impl Read for Input<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.1() {
+            return Err(io::Error::other("ricerca interrotta"));
+        }
+        self.0.read(buf)
+    }
+}
+
 /// Chiama `on_hits` per ogni file con risultati, da più thread. Si ferma al limite
 /// o quando `cancelled` diventa vero.
 pub fn run(
@@ -116,6 +129,7 @@ pub fn run(
     let mask = mask(root, &q.mask)?;
     let count = AtomicUsize::new(0);
     walk(root, q).build_parallel().run(|| {
+        let mut bytes = Vec::new();
         let mut searcher = SearcherBuilder::new()
             .line_number(true)
             .multi_line(multi_line)
@@ -133,8 +147,11 @@ pub fn run(
             }
             let path = relative(root, entry.path());
             let mut hits = vec![];
-            let _ = searcher.search_path(matcher, entry.path(), Lossy(|line, text| {
-                if count.fetch_add(1, Ordering::Relaxed) >= q.limit {
+            let Ok(file) = std::fs::File::open(entry.path()) else { return WalkState::Continue };
+            let stop = || cancelled() || count.load(Ordering::Relaxed) >= q.limit;
+            let mut input = Input(file, &stop);
+            let sink = Lossy(|line, text: &str| {
+                if cancelled() || count.fetch_add(1, Ordering::Relaxed) >= q.limit {
                     return Ok(false);
                 }
                 let end_line = line + text.lines().count().saturating_sub(1) as u64;
@@ -142,8 +159,24 @@ pub fn run(
                 let text = first.chars().take(MAX_TEXT).collect();
                 hits.push(Hit { path: path.clone(), line, end_line, text });
                 Ok(true)
-            }));
-            if !hits.is_empty() {
+            });
+            // Per i file normali valgono le stesse codifiche e lo stesso controllo dei binari dell'editor.
+            // I file grandi restano in lettura progressiva, senza una copia intera per ciascun thread.
+            const MAX: u64 = crate::document::LARGE;
+            if input.0.metadata().is_ok_and(|m| m.len() <= MAX) {
+                bytes.clear();
+                if (&mut input).take(MAX + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX {
+                    return WalkState::Continue;
+                }
+                if !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok() {
+                    let _ = searcher.search_slice(matcher, &bytes, sink);
+                } else if let Some(text) = crate::files::decoded(&bytes) {
+                    let _ = searcher.search_slice(matcher, text.as_bytes(), sink);
+                }
+            } else {
+                let _ = searcher.search_reader(matcher, input, sink);
+            }
+            if !hits.is_empty() && !cancelled() {
                 on_hits(hits);
             }
             WalkState::Continue
@@ -212,6 +245,17 @@ mod tests {
         let mut v = v.into_inner().unwrap();
         v.sort();
         v
+    }
+
+    #[test]
+    fn cerca_in_windows_1252_e_utf16_ed_esclude_binari_con_zero_tardivo() {
+        let dir = project("codifiche-ricerca");
+        std::fs::write(dir.join("uno.txt"), b"citt\xe0").unwrap();
+        let wide: Vec<_> = "\u{feff}città".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(dir.join("due.txt"), wide).unwrap();
+        write(&dir, "tre.bin", &format!("città\n{}\0", "x".repeat(200_000)));
+        assert_eq!(found(&dir, Query { text: "città".into(), ..Default::default() }), ["due.txt", "uno.txt"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// REQ-144: senza la casella restano fuori nascosti, ignorati da Git, bin, obj e i binari; con la casella entrano.

@@ -95,7 +95,7 @@ pub fn find(dir: &Path) -> Option<PathBuf> {
 
 /// Soluzione indicata da `path`: il file stesso o la prima nella cartella.
 pub fn load(path: &Path) -> Option<Solution> {
-    let path = if is_solution(path) { path.to_path_buf() } else { find(path)? };
+    let path = if is_solution(path) && !path.is_dir() { path.to_path_buf() } else { find(path)? };
     let text = std::fs::read_to_string(&path).ok()?;
     let text = text.trim_start_matches('\u{feff}');
     let projects = if path.extension()?.eq_ignore_ascii_case("slnx") { parse_slnx(text) } else { parse_sln(text) };
@@ -115,6 +115,7 @@ mod tests {
             std::fs::write(dir.join(f), "").unwrap();
         }
         assert_eq!(find(&dir), Some(dir.join("beta.slnx")));
+        assert_eq!(crate::recent::Recent::new(dir.join("a.sln")).root, dir.join("a.sln"));
         assert_eq!(load(&dir).map(|s| s.name), Some("beta".into()));
         std::fs::remove_dir_all(&dir).unwrap();
     }

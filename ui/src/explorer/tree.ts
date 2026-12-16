@@ -1,5 +1,5 @@
 // Albero delle viste Soluzione e Cartelle: righe visibili, cartelle aperte, filtro, tastiera e menu del clic destro.
-import { type Change, type Repo, copyPath, showInFolder, span } from "../api";
+import { type Change, type Repo, copyPath, filesExist, showInFolder, span } from "../api";
 import { counts } from "../changes/list";
 import { type MenuItem, addMenu } from "../menu/context";
 import { icon } from "./icons";
@@ -58,7 +58,17 @@ export class Tree {
       this.changes.clear();
       this.restoreTop = 0;
       this.rows.set([], 0);
-    }
+    } else this.checkSelection();
+  }
+
+  /** Una riga chiusa o fuori indice può esistere ancora; una eliminata non determina più l'ambito. */
+  private checkSelection(): void {
+    const { selected, nodes } = this;
+    const path = /^(?:file|dir):(.+)$/.exec(selected)?.[1];
+    if (!path || nodes.repo.files.some((p) => p === path || p.startsWith(path + "/"))) return;
+    void filesExist(nodes.repo.project.root, [path]).then(([exists]) => {
+      if (!exists && this.nodes === nodes && this.selected === selected) this.selected = "";
+    }).catch(() => {});
   }
 
   /** Chiave dell'elemento scelto, vuota se non c'è: serve agli ambiti della ricerca (REQ-143). */
@@ -74,6 +84,7 @@ export class Tree {
   restore(s: TreeState): void {
     this.expanded = new Set(s.expanded);
     this.selected = s.selected;
+    this.checkSelection();
     this.restoreTop = s.top;
   }
 

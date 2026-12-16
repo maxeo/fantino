@@ -18,13 +18,12 @@ export class NameSearch {
   private rows: Rows<Found>;
   private found: Found[] = [];
   private current = 0;
-  /** Lunghezza del testo evidenziato nei nomi. */
-  private length = 0;
+  private query = "";
 
   /** `files`: file dell'indice del progetto attivo; `back`: riporta lo stato attivo dove era. */
   constructor(private files: () => string[], private open: (path: string) => void, private back: () => void) {
     this.rows = new Rows(this.host, ROW, (f, i) => this.row(f, i));
-    this.input.oninput = () => this.draw();
+    this.input.oninput = () => this.refresh(true);
     this.input.onkeydown = (e) => {
       if (e.key === "ArrowDown") this.select(this.current + 1);
       else if (e.key === "ArrowUp") this.select(this.current - 1);
@@ -51,29 +50,43 @@ export class NameSearch {
     if (!this.isOpen) {
       this.box.hidden = false;
       this.input.value = "";
-      this.draw();
+      this.refresh();
     }
     this.input.focus();
   }
 
   close(): void {
+    if (!this.isOpen) return;
     this.box.hidden = true;
+    this.found = [];
+    this.rows.set([], 0);
   }
 
   /** I file il cui nome contiene il testo, senza distinguere maiuscole e minuscole: prima quelli che iniziano così. */
-  private draw(): void {
+  refresh(typing = false): void {
     const text = this.input.value.toLowerCase();
     const found: Found[] = [];
-    if (text) {
+    // Aggiungendo lettere bastano i risultati già ordinati. Se cambia l'indice si riparte da tutti i file.
+    const narrow = typing && !!this.query && text.startsWith(this.query);
+    let sort = !narrow;
+    if (narrow) {
+      for (const f of this.found) {
+        const at = f.name.toLowerCase().indexOf(text);
+        if (at < 0) continue;
+        if (!f.at && at) sort = true;
+        f.at = at;
+        found.push(f);
+      }
+    } else if (text) {
       for (const path of this.files()) {
         const name = path.slice(path.lastIndexOf("/") + 1);
         const at = name.toLowerCase().indexOf(text);
         if (at >= 0) found.push({ path, name, at });
       }
     }
-    found.sort((a, b) => Number(a.at > 0) - Number(b.at > 0) || collator.compare(a.name, b.name) || collator.compare(a.path, b.path));
+    if (sort) found.sort((a, b) => Number(a.at > 0) - Number(b.at > 0) || collator.compare(a.name, b.name) || collator.compare(a.path, b.path));
     this.found = found;
-    this.length = text.length;
+    this.query = text;
     this.current = 0;
     this.host.hidden = !text;
     this.host.style.height = found.length ? `${Math.min(found.length, VISIBLE) * ROW}px` : "";
@@ -85,8 +98,19 @@ export class NameSearch {
     row.className = i === this.current ? "nrow sel" : "nrow";
     const name = span("name", "");
     const mark = document.createElement("mark");
-    mark.textContent = f.name.slice(f.at, f.at + this.length);
-    name.append(f.name.slice(0, f.at), mark, f.name.slice(f.at + this.length));
+    let start = f.at, end = start + this.query.length;
+    // Una lettera come İ occupa due posizioni in minuscolo. Si convertono solo le righe visibili.
+    if (f.name.toLowerCase().length !== f.name.length) {
+      let original = 0, lower = 0;
+      for (const c of f.name) {
+        if (lower <= f.at) start = original;
+        original += c.length;
+        lower += c.toLowerCase().length;
+        if (lower >= f.at + this.query.length) { end = original; break; }
+      }
+    }
+    mark.textContent = f.name.slice(start, end);
+    name.append(f.name.slice(0, start), mark, f.name.slice(end));
     const dir = span("dir", f.path.slice(0, Math.max(f.path.lastIndexOf("/"), 0)));
     row.title = f.path;
     row.append(icon("file", f.name), name, dir);

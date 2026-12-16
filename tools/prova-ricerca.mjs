@@ -44,6 +44,9 @@ await pilota({ repo, out: base, data: join(base, "dati") }, async ({ js, until, 
   check("il doppio clic apre il file alla riga giusta", (await text("#editor .cm-activeLine")) === "articolo numero 495", await text("#editor .cm-activeLine"));
   await js(`document.getElementById("btn-search").click()`);
   check("REQ-143 senza soluzione il pulsante Progetto è disattivato", await js(`document.querySelector('[data-scope="project"]').disabled && !document.querySelector('[data-scope="folder"]').disabled`));
+  await js(`document.querySelector("#q").dispatchEvent(new Event("input")); document.querySelector("#search").close()`);
+  await sleep(400);
+  check("REQ-154 la ricerca in attesa non riparte dopo la chiusura", (await rows()) === 0 && await js(`!document.querySelector("#preview .cm-editor")`));
 });
 
 // Ambiti, file fuori indice, nessun risultato e testo non salvato, su una soluzione finta.
@@ -146,6 +149,19 @@ await pilota({ repo: sln, out: process.env.FANTINO_SHOTS ?? base, data: join(bas
   await js(`find("cambiato su disco")`);
   await done();
   check("REQ-153 si cerca il contenuto su disco", (await text("#info")).startsWith("1 risultati"), await text("#info"));
+  await key("Escape");
+
+  await js(`qs('#tree .row[data-path="App/Pagine/Ordini.razor"]').click()`);
+  rmSync(join(sln, "App/Pagine/Ordini.razor"));
+  await until(`!qs('#tree .row[data-path="App/Pagine/Ordini.razor"]')`);
+  await sleep(100);
+  await js(`qs("#btn-search").click()`);
+  check("REQ-143 selezione eliminata, resta la scheda attiva", (await text("#scope-path")) === "Mercato/App/Servizi");
+  await key("Escape");
+  await js(`qs('[data-view="changes"]').click()`);
+  await until(`!!qs('.change[title$="Test/OrdiniTest.cs"]')`);
+  await js(`qs('.change[title$="Test/OrdiniTest.cs"]').click(); qs("#btn-search").click()`);
+  check("REQ-143 file della vista Modifiche", (await text("#scope-path")) === "Mercato/Test");
   await key("Escape");
 });
 await sleep(500);

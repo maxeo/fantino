@@ -10,7 +10,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, ERROR_BROKEN_PIPE, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
         LocalFree,
     },
     Security::{
@@ -24,7 +24,7 @@ use windows_sys::Win32::{
     System::{
         Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-            PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
+            PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe, WaitNamedPipeW,
         },
         Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
     },
@@ -99,14 +99,28 @@ fn create(name: &Name, sd: PSECURITY_DESCRIPTOR, first: bool) -> Option<Handle> 
     let h = unsafe {
         CreateNamedPipeW(name.as_ptr(), mode, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 0, BUFFER, 0, &sa)
     };
-    (h != INVALID_HANDLE_VALUE).then_some(Handle(h))
+    (h != INVALID_HANDLE_VALUE).then(|| Handle(h))
 }
 
 /// Un collegamento accettato: si legge fino alla chiusura di chi scrive.
-struct Client(Handle);
+struct Client(Handle, std::time::Instant);
 impl io::Read for Client {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut n = 0;
+        // Nessun altro legge da questa maniglia. Senza dati non si entra nella ReadFile bloccante.
+        loop {
+            let mut available = 0;
+            // SAFETY: maniglia valida, si chiede solo il numero dei byte disponibili.
+            if unsafe { PeekNamedPipe(self.0.0, null_mut(), 0, null_mut(), &mut available, null_mut()) } == 0 {
+                let error = io::Error::last_os_error();
+                return if error.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) { Ok(0) } else { Err(error) };
+            }
+            if available > 0 { break; }
+            if self.1.elapsed() >= Duration::from_secs(2) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
         // SAFETY: il buffer è valido per `buf.len()` byte.
         if unsafe { ReadFile(self.0.0, buf.as_mut_ptr(), buf.len().min(u32::MAX as usize) as u32, &mut n, null_mut()) } != 0 {
             return Ok(n as usize);
@@ -132,7 +146,9 @@ pub fn listen(name: &Name, tx: Sender<Option<PathBuf>>) {
     let (name, sd) = (name.clone(), sd as usize);
     thread::spawn(move || loop {
         // SAFETY: maniglia valida, chiamata bloccante senza OVERLAPPED.
-        let connected = unsafe { ConnectNamedPipe(pipe.0, null_mut()) } != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+        // Il client può avere già scritto e chiuso prima di ConnectNamedPipe.
+        let connected = unsafe { ConnectNamedPipe(pipe.0, null_mut()) } != 0
+            || matches!(unsafe { GetLastError() }, ERROR_PIPE_CONNECTED | ERROR_NO_DATA);
         let next = loop {
             match create(&name, sd as PSECURITY_DESCRIPTOR, false) {
                 Some(h) => break h,
@@ -142,8 +158,7 @@ pub fn listen(name: &Name, tx: Sender<Option<PathBuf>>) {
         let current = std::mem::replace(&mut pipe, next);
         if connected {
             let tx = tx.clone();
-            // Un lancio che non scrive blocca solo il suo thread.
-            thread::spawn(move || super::receive(Client(current), &tx));
+            thread::spawn(move || super::receive(Client(current, std::time::Instant::now()), &tx));
         }
     });
 }

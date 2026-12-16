@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { exe, pilota, sleep } from "./pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-blame-"));
 const repo = join(base, "Officina");
@@ -188,10 +188,13 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   await until(`t.ann(1) === "03/02/2026 Dario Blu"`);
   check("REQ-136 dopo un commit la colonna si aggiorna da sola", true);
   // Cambio di progetto e ritorno: la colonna c'è ancora.
-  await js(`document.getElementById("btn-project").click()`);
-  await sleep(300);
-  await js(`[...document.querySelectorAll("#projects button")].find((b) => b.textContent.includes("Bozze")).click()`);
+  await js(`t.blameEvent("click", 1)`);
+  await until(`!!document.querySelector("dialog.commit[open] .change")`);
+  const data = join(base, "dati");
+  execFileSync(exe(), [plain], { timeout: 5000, windowsHide: true,
+    env: { ...process.env, FANTINO_DATA: data, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") } });
   await until(`document.querySelector(".tab.on .name")?.textContent === "Bozze"`);
+  check("REQ-39 la finestra del commit si chiude al cambio di progetto", await js(`!document.querySelector("dialog.commit[open]")`));
   check("REQ-136 nell'altro progetto la colonna non c'è", !(await visible()));
   await js(`document.getElementById("btn-project").click()`);
   await sleep(300);

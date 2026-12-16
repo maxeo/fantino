@@ -61,6 +61,12 @@ export class ChangesList {
     addMenu((target) => this.menu(target));
   }
 
+  /** Anche una riga scelta con le frecce determina l'ambito prima di aprire il confronto. */
+  get selection(): string {
+    const row = this.rows.item(this.index());
+    return row?.kind === "file" && !row.other ? `file:${row.change.path}` : "";
+  }
+
   snapshot(): ChangesState {
     return { selected: this.selected, expanded: [...this.expanded], top: this.restoreTop ?? this.rows.top };
   }

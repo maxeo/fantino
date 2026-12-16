@@ -54,12 +54,20 @@ pub fn claim(data: &Path, path: Option<&Path>) -> Claim {
     if data.as_os_str().is_empty() || std::fs::create_dir_all(data).is_err() {
         return Claim::First(rx);
     }
-    let Ok(lock) = OpenOptions::new().create(true).truncate(false).write(true).open(data.join("istanza.lock")) else {
-        return Claim::First(rx);
-    };
     let user = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
     let name = channel::name(data, &startup::instance_key(data, &user));
     let message = startup::encode(path);
+    // Un lucchetto esistente può essere in sola lettura. Non si scrive mai nel file.
+    let file = data.join("istanza.lock");
+    let lock = OpenOptions::new().create(true).truncate(false).write(true).open(&file).or_else(|_| File::open(&file));
+    let Ok(lock) = lock else {
+        // Su Windows si può riconoscere il proprietario della pipe anche senza il lucchetto.
+        #[cfg(windows)]
+        if channel::send(&name, &message).is_ok() {
+            return Claim::Delivered;
+        }
+        return Claim::First(rx);
+    };
     let end = Instant::now() + PATIENCE;
     loop {
         match lock.try_lock() {
@@ -104,7 +112,8 @@ pub struct Requests(Mutex<Vec<Launch>>);
 pub fn forward(handle: AppHandle, rx: mpsc::Receiver<Option<PathBuf>>) {
     thread::spawn(move || {
         for path in rx {
-            handle.state::<Requests>().0.lock().unwrap().push(Launch::new(path));
+            let launch = Launch::new(path);
+            handle.state::<Requests>().0.lock().unwrap().push(launch);
             if let Some(w) = handle.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();

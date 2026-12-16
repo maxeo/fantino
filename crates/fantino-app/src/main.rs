@@ -86,6 +86,7 @@ fn open_project(handle: AppHandle, app: State<App>, path: PathBuf) -> Result<Rep
     if !path.exists() {
         return Err(format!("{} non esiste più", path.display()));
     }
+    startup::check(&path)?;
     // Aprendo una cartella si usa la sua soluzione, se c'è (REQ-17, REQ-18).
     let path = if path.is_dir() { solution::find(&path).unwrap_or(path) } else { path };
     let project = Recent::new(path.clone());
@@ -100,7 +101,7 @@ fn open_project(handle: AppHandle, app: State<App>, path: PathBuf) -> Result<Rep
 
 #[tauri::command(async)]
 fn recents(app: State<App>) -> Vec<Recent> {
-    app.recent.lock().unwrap().iter().filter(|r| r.path.exists()).cloned().collect()
+    app.recent.lock().unwrap().iter().filter(|r| startup::check(&r.path).is_ok()).cloned().collect()
 }
 
 #[tauri::command(async)]
@@ -227,6 +228,11 @@ fn own_page(url: &tauri::Url) -> bool {
     url.scheme() == "tauri" || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
 }
 
+#[tauri::command]
+fn cancel_search(app: State<App>) {
+    app.search_id.fetch_add(1, Ordering::SeqCst);
+}
+
 /// La ricerca vale per la root indicata; cambiando progetto quella in corso si ferma.
 #[tauri::command(async)]
 fn search(app: State<App>, root: PathBuf, query: Query, hits: Channel<Vec<Hit>>) -> Result<usize, String> {
@@ -255,7 +261,7 @@ fn main() {
     let recent = recent::load(&recent_file, dirs::config_dir().map(|d| d.join("JetBrains")).as_deref());
     // Senza un percorso valido si apre il recente più nuovo che esiste ancora, o nessun progetto (REQ-35 - REQ-38).
     let mut launch = Launch::new(arg);
-    launch.path = launch.path.or_else(|| recent.iter().find(|r| r.path.exists()).map(|r| r.path.clone()));
+    launch.path = launch.path.or_else(|| recent.iter().find(|r| startup::check(&r.path).is_ok()).map(|r| r.path.clone()));
     let app = App {
         recent_file,
         recent: Mutex::new(recent),
@@ -282,7 +288,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            start, instance::take_requests, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search,
+            start, instance::take_requests, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search, cancel_search,
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
             preview_link, read_image, open_url
         ])

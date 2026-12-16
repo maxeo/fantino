@@ -19,6 +19,7 @@ const files = {
   "obj/Vecchio.cs": "class Vecchio {}\n",
   ".interno/Segreto.cs": "class Segreto {}\n",
   "Leggimi.md": "# Bottega\n",
+  "İßProva.txt": "testo",
 };
 for (const [p, t] of Object.entries(files)) {
   mkdirSync(join(repo, p, ".."), { recursive: true });
@@ -60,6 +61,12 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
     await js(`search(${JSON.stringify(t)})`);
     check(`REQ-158 REQ-160 "${t}" fuori indice: Nessun file trovato`, (await js(`found().length`)) === 0 && (await js(`qs("#names-list .empty")?.textContent`)) === "Nessun file trovato");
   }
+
+  await js(`search("prova")`);
+  check("REQ-157 evidenzia dopo İ e ß", await js(`qs("#names-list mark").textContent === "Prova"`));
+  writeFileSync(join(repo, "Prova2.txt"), "testo");
+  await until(`found().length === 2`);
+  check("REQ-157 indice aggiornato a casella aperta", await js(`found().includes("Prova2.txt|")`));
 
   // Frecce e clic scelgono, Invio apre e l'albero si apre sul file.
   await js(`search("index")`);

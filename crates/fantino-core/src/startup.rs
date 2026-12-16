@@ -157,6 +157,16 @@ mod tests {
         assert_eq!(decode(&encode(Some(&long))), None);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn conserva_unc_e_percorsi_lunghi() {
+        let unc = Path::new(r"\\server\documenti\Città nuova\");
+        let dir = absolute(&root(), unc);
+        assert_eq!(dir, unc);
+        let long = dir.join("cartella\\".repeat(500)).join("App.sln");
+        assert_eq!(decode(&encode(Some(&long))), Some(Some(long)));
+    }
+
     /// REQ-39: un Fantino per cartella dei dati e per utente.
     #[test]
     fn un_canale_per_cartella_dei_dati() {

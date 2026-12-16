@@ -48,6 +48,9 @@ export class SearchDialog {
       };
     }
     this.dialog.addEventListener("close", () => {
+      if (this.dialog.open) return;
+      clearTimeout(this.timer);
+      void invoke("cancel_search");
       this.run++;
       this.clear();
       this.preview?.destroy();
@@ -90,6 +93,7 @@ export class SearchDialog {
 
   /** I risultati mostrati non valgono più: Invio non deve aprirli. */
   private restart(): void {
+    void invoke("cancel_search");
     this.run++;
     this.hits = [];
     this.current = -1;
@@ -137,6 +141,8 @@ export class SearchDialog {
   }
 
   private async search(): Promise<void> {
+    clearTimeout(this.timer);
+    if (!this.dialog.open) return;
     const run = ++this.run;
     this.fit();
     const text = this.box.value;
@@ -168,7 +174,8 @@ export class SearchDialog {
 
   private add(hits: Hit[], text: string): void {
     this.firstLine = text.split("\n").map((l) => l.trim()).find(Boolean) ?? text;
-    for (const h of hits) this.hits.push(h);
+    if (this.hits.length >= SHOWN) return;
+    this.hits.push(...hits.slice(0, SHOWN - this.hits.length));
     this.draw();
     if (this.current < 0) void this.select(0);
   }

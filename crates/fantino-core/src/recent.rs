@@ -16,7 +16,7 @@ pub struct Recent {
 
 impl Recent {
     pub fn new(path: PathBuf) -> Self {
-        let sln = is_solution(&path);
+        let sln = is_solution(&path) && !path.is_dir();
         let root = if sln { path.parent().unwrap_or(&path).to_path_buf() } else { path.clone() };
         let name = if sln { path.file_stem() } else { path.file_name() };
         Recent { name: name.map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()), root, path }

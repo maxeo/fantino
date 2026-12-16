@@ -1,7 +1,7 @@
 // Prova dal vivo l'avvio, la riga di comando e la finestra unica su progetti finti in una cartella temporanea (solo Windows).
 // Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-avvio.mjs
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exe, pilota, sleep } from "./pilota.mjs";
@@ -62,6 +62,21 @@ await pilota({ argv: ["."], cwd: magazzino, out: shots, data }, async ({ js, unt
   const recents = JSON.parse(readFileSync(join(data, "progetti.json"), "utf8"));
   check("REQ-34 i recenti hanno il percorso assoluto", recents[0] === magazzino, JSON.stringify(recents));
 
+  // Stessa chiave di instance_key. Un client che non invia nulla deve essere scollegato.
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from((data + "\n" + process.env.USERNAME).toLowerCase())) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  }
+  const pipe = "fantino-" + hash.toString(16).padStart(16, "0");
+  const silent = execFileSync("powershell", ["-NoProfile", "-Command", `
+    $ErrorActionPreference = 'Stop'
+    $p = [IO.Pipes.NamedPipeClientStream]::new('.', '${pipe}', [IO.Pipes.PipeDirection]::Out)
+    $p.Connect(2000)
+    Start-Sleep -Milliseconds 2600
+    try { $p.WriteByte(1) } catch { 'scollegato' } finally { $p.Dispose() }
+  `], { encoding: "utf8", windowsHide: true, timeout: 8000 });
+  check("REQ-39 la pipe scollega chi non scrive", silent.trim() === "scollegato");
+
   // Secondo lancio con un percorso relativo alla sua cartella: termina subito e il primo apre la soluzione (REQ-18).
   let r = await launch(["../Officina"], { data, cwd: magazzino });
   check("REQ-39 il secondo lancio termina subito", r.code === 0 && r.ms < 2000, JSON.stringify(r));
@@ -69,9 +84,15 @@ await pilota({ argv: ["."], cwd: magazzino, out: shots, data }, async ({ js, unt
   check("REQ-18 REQ-39 il progetto si apre in una scheda della stessa finestra", (await js(`tabs().join()`)) === "Magazzino,alfa", await js(`tabs().join()`));
 
   // Progetto che ha già una scheda: la attiva senza crearne un'altra.
-  r = await launch([magazzino], { data });
+  const lock = join(data, "istanza.lock");
+  chmodSync(lock, 0o444);
+  try {
+    r = await launch([magazzino], { data });
+  } finally {
+    chmodSync(lock, 0o666);
+  }
   await until(`active() === "Magazzino"`);
-  check("REQ-39 un progetto già aperto attiva la sua scheda", r.code === 0 && (await js(`tabs().length`)) === 2, JSON.stringify(r));
+  check("REQ-39 con lucchetto in sola lettura un progetto già aperto attiva la sua scheda", r.code === 0 && (await js(`tabs().length`)) === 2, JSON.stringify(r));
 
   // Senza percorso la finestra torna solo in primo piano, anche se ridotta a icona.
   await js(`qs("#win-min").click()`);
@@ -111,6 +132,33 @@ await pilota({ argv: ["."], cwd: magazzino, out: shots, data }, async ({ js, unt
   await sleep(500);
   check("REQ-39 chiusa la conferma si apre il progetto e il testo è salvato", readFileSync(join(magazzino, "a.txt"), "utf8") === "scritto prima della conferma primo\n", readFileSync(join(magazzino, "a.txt"), "utf8"));
 
+  await js(`qs("#btn-menu").click()`);
+  await until(`!!qs("#menu:popover-open")`);
+  await launch([magazzino], { data });
+  await until(`active() === "Magazzino"`);
+  check("REQ-39 il menu del progetto precedente si chiude", await js(`!qs(":popover-open")`));
+  await until(`qs("#editor .cm-content")?.contentEditable === "true"`);
+  await js(`qs("#editor .cm-content").focus()`);
+  await type("testo sospeso");
+  writeFileSync(join(magazzino, "a.txt"), "testo esterno");
+  await until(`qs("#notice").textContent.includes("cambiato")`);
+  await js(`qs("#win-close").click()`);
+  await until(`!!qs("dialog.confirm[open]")`);
+  await launch([officina], { data });
+  await sleep(350);
+  check("REQ-31 REQ-39 la richiesta aspetta la conferma di uscita", await js(`active() === "Magazzino" && document.body.inert`));
+  await key("Escape");
+  await until(`active() === "alfa"`);
+  await launch([magazzino], { data });
+  await until(`active() === "Magazzino" && qs("#editor").textContent.includes("testo sospeso")`);
+  check("REQ-39 REQ-99 dopo Annulla restano entrambe le versioni", readFileSync(join(magazzino, "a.txt"), "utf8") === "testo esterno");
+  await js(`qs("#btn-search").click()`);
+  const many = Array.from({ length: 8 }, (_, i) => join(base, "Città nuova " + i));
+  for (const dir of many) mkdirSync(dir);
+  await Promise.all(many.map((dir) => launch([dir + "\\"], { data })));
+  await until(`tabs().length === 10`);
+  check("REQ-39 lanci simultanei, spazi, accenti e barra finale", await js(`!qs("#search").open && new Set(tabs()).size === 10`));
+
   // Un'altra cartella dei dati è un altro Fantino: non termina.
   r = await launch([officina], { data: join(base, "altri-dati"), wait: 4000 });
   check("REQ-39 con dati diversi parte un altro Fantino", r.code === null, JSON.stringify(r));
@@ -139,6 +187,11 @@ await pilota({ argv: [], out: shots, data: empty, recent: [join(base, "cancellat
   await key("s", { ctrl: true });
   await sleep(300);
   check("REQ-36 striscia, Alt+1 e Ctrl+S non danno errori", (await js(`errors.length`)) === 0, await js(`errors.join(" | ")`));
+  mkdirSync(join(base, "cancellato"));
+  await js(`qs("#btn-project").click()`);
+  await until(`!!qs("#projects:popover-open .project")`);
+  check("REQ-36 recenti disponibili senza progetto", await js(`!errors.length`));
+  rmSync(join(base, "cancellato"), { recursive: true });
   // Un lancio successivo apre un progetto e la finestra esce dallo stato senza progetto.
   const r = await launch([magazzino], { data: empty });
   await until(`active() === "Magazzino"`);
@@ -147,7 +200,7 @@ await pilota({ argv: [], out: shots, data: empty, recent: [join(base, "cancellat
 });
 
 // REQ-37: percorso che non esiste, si apre il recente più nuovo che esiste ancora (REQ-35).
-await pilota({ argv: ["manca"], cwd: base, out: shots, data: join(base, "dati-37"), recent: [join(base, "cancellato"), magazzino] }, async ({ js, until, text }) => {
+await pilota({ argv: ["manca"], cwd: base, out: shots, data: join(base, "dati-37"), recent: [join(base, "cancellato"), join(base, "note.txt"), magazzino] }, async ({ js, until, text }) => {
   await js(HELPERS);
   await until(`active() === "Magazzino" && qs("#status").textContent.includes("non esiste")`);
   check("REQ-35 REQ-37 si apre il recente e la barra di stato dice che il percorso non esiste", (await text("#status")) === `Il percorso ${join(base, "manca")} non esiste`, await text("#status"));
