@@ -21,6 +21,7 @@ export interface FileTab extends Common {
   /** Vero se il testo sta nell'editor montato; altrimenti sta in `stash`. */
   live: boolean;
   stash?: Stash;
+  left?: number;
   /** Testo uguale alla versione `version` su disco. */
   saved?: Text;
   version: string;

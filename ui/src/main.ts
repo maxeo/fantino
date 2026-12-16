@@ -133,7 +133,13 @@ function enter(next: Repo): void {
   if (before) tree.restore(before.tree);
 }
 
-async function openProject(path: string): Promise<void> {
+let switching = Promise.resolve();
+function openProject(path: string): Promise<void> {
+  switching = switching.then(() => switchProject(path)).catch((e) => status(String(e)));
+  return switching;
+}
+
+async function switchProject(path: string): Promise<void> {
   const started = performance.now();
   // Cambiando progetto il testo delle schede si salva.
   await files.saveCurrent();
@@ -147,8 +153,7 @@ async function openProject(path: string): Promise<void> {
   }
   if (repo) left.set(repo.project.path, { view, all, tree: tree.snapshot() });
   enter(next);
-  await draw();
-  await files.enter(repo.project);
+  await Promise.all([draw(), files.enter(repo.project)]);
   status(`${repo.files.length} file, pronto in ${Math.round(performance.now() - started)} ms`);
   await reloadStatus();
 }
@@ -163,6 +168,10 @@ el("btn-search").onclick = () => search.show(files.selectedText());
 window.addEventListener("keydown", (e) => {
   const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
   const modal = !!document.querySelector("dialog[open]");
+  if (e.key === "F5" || (ctrl && e.code === "KeyR" && e.shiftKey)) {
+    e.preventDefault();
+    return;
+  }
   if (ctrl && e.shiftKey && e.code === "KeyF") search.show(files.selectedText());
   else if (ctrl && !e.shiftKey && e.code === "KeyS") void files.saveAll().then(status);
   else if (ctrl && !e.shiftKey && e.key === "F4") { if (!modal) void files.closeActive(); }

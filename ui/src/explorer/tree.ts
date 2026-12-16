@@ -202,6 +202,13 @@ export class Tree {
     if (node.note) row.append(span("note", node.note));
     if (node.path) {
       row.dataset.path = node.path;
+      row.tabIndex = -1;
+      row.onkeydown = (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          this.open(node.path!);
+        }
+      };
       row.classList.toggle("sel", node.path === this.selected);
       this.color(row);
     }
@@ -241,6 +248,7 @@ export class Tree {
       // Un clic seleziona soltanto, il doppio clic apre.
       this.host.querySelector(".row.sel")?.classList.remove("sel");
       row.classList.add("sel");
+      row.focus({ preventScroll: true });
       this.selected = node.path;
     };
     if (node.path) row.ondblclick = () => this.open(node.path!);

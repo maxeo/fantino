@@ -140,7 +140,7 @@ fn file_version(app: State<App>, root: PathBuf, path: &str) -> Result<Option<Str
 #[tauri::command(async)]
 fn files_exist(app: State<App>, root: PathBuf, paths: Vec<String>) -> Result<Vec<bool>, String> {
     let root = app.known(&root)?;
-    Ok(paths.iter().map(|p| files::resolve(&root, p).is_ok_and(|p| p.exists())).collect())
+    Ok(paths.iter().map(|p| files::resolve(&root, p).is_ok_and(|p| p.try_exists().unwrap_or(true))).collect())
 }
 
 #[tauri::command(async)]

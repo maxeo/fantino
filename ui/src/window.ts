@@ -5,8 +5,17 @@ import { el } from "./api";
 /** `canClose`: falso per lasciare aperta la finestra. */
 export async function setupWindow(canClose: () => Promise<boolean>): Promise<void> {
   const win = getCurrentWindow();
+  let closing = false;
   await win.onCloseRequested(async (e) => {
-    if (!(await canClose())) e.preventDefault();
+    if (closing) return e.preventDefault();
+    closing = true;
+    document.body.inert = true;
+    // Anche con un errore imprevisto la finestra resta aperta e utilizzabile.
+    if (!(await canClose().catch(() => false))) {
+      e.preventDefault();
+      document.body.inert = false;
+      closing = false;
+    }
   });
   el("win-min").onclick = () => void win.minimize();
   el("win-max").onclick = () => void win.toggleMaximize();

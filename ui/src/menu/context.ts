@@ -25,10 +25,13 @@ function show(items: MenuItem[], x: number, y: number): void {
   if (!menu) {
     menu = document.createElement("div");
     menu.id = "menu";
-    menu.popover = "auto";
+    // Non "auto": su Linux il menu si apre premendo il tasto destro e si richiuderebbe al rilascio.
+    menu.popover = "manual";
     document.body.append(menu);
   }
   const m = menu;
+  const host = document.querySelector("dialog[open]:modal") ?? document.body;
+  if (m.parentElement !== host) host.append(m);
   m.replaceChildren(...items.map((i) => {
     const b = document.createElement("button");
     b.className = i.separator ? "sep" : "";
@@ -44,15 +47,29 @@ function show(items: MenuItem[], x: number, y: number): void {
     b.onclick = () => { m.hidePopover(); i.run(); };
     return b;
   }));
-  if (m.matches(":popover-open")) m.hidePopover();
   m.showPopover();
   const r = m.getBoundingClientRect();
   m.style.left = `${Math.max(0, Math.min(x, innerWidth - r.width - 4))}px`;
   m.style.top = `${Math.max(0, y + r.height > innerHeight ? y - r.height : y)}px`;
 }
 
+function hide(): void {
+  if (menu?.matches(":popover-open")) menu.hidePopover();
+}
+
+// Il menu si chiude con un clic fuori, con Esc e quando la finestra non è più attiva.
+document.addEventListener("pointerdown", (e) => { if (!menu?.contains(e.target as Node)) hide(); }, true);
+window.addEventListener("blur", hide);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !menu?.matches(":popover-open")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  hide();
+}, true);
+
 document.addEventListener("contextmenu", (e) => {
   e.preventDefault();
+  hide();
   const target = e.target instanceof Element ? e.target : null;
   if (!target) return;
   for (const p of providers) {

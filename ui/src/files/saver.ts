@@ -11,7 +11,7 @@ const PAUSE = 2000;
 export type Mode = "auto" | "mine" | "recreate";
 
 export class Saver {
-  constructor(private editor: Editor, private changed: (tab: FileTab) => void) {}
+  constructor(private editor: Editor, private changed: (tab: FileTab) => void, private gone: (tab: FileTab) => void) {}
 
   doc(tab: FileTab): Text {
     return tab.live ? this.editor.doc : tab.stash!.doc;
@@ -37,11 +37,14 @@ export class Saver {
   /** Vero se alla fine il testo della scheda è quello su disco. */
   save(tab: FileTab, mode: Mode = "auto"): Promise<boolean> {
     clearTimeout(tab.timer);
+    const choice = tab.problem;
     return this.run(tab, async () => {
       if (!tab.loaded || tab.readonly) return !this.dirty(tab);
       const p = tab.problem;
+      if (mode !== "auto" && p !== choice) return false;
       if (!this.dirty(tab) && mode === "auto") {
         if (p?.kind === "failed") this.set(tab, undefined);
+        else if (p && tab.live) void this.check(tab);
         return true;
       }
       // Con il file cambiato o eliminato su disco si salva solo per scelta esplicita.
@@ -62,15 +65,15 @@ export class Saver {
     });
   }
 
-  /** Confronta la scheda montata con il disco. `gone`: il file non c'è più e la scheda non ha testo da salvare. */
-  check(tab: FileTab, gone: () => void): Promise<void> {
+  /** Confronta la scheda con il disco. `gone`: il file non c'è più e la scheda non ha testo da salvare. */
+  check(tab: FileTab): Promise<void> {
     return this.run(tab, async () => {
       if (!tab.loaded) return;
       const now = await fileVersion(tab.root, tab.path).catch(() => undefined);
       if (now === undefined) return;
       const p = tab.problem;
       if (now === null) {
-        if (!this.dirty(tab)) gone();
+        if (!this.dirty(tab)) this.gone(tab);
         else if (p?.kind !== "deleted") this.set(tab, { kind: "deleted" });
         return;
       }
@@ -79,7 +82,7 @@ export class Saver {
         if (p?.kind === "changed" || p?.kind === "deleted") this.set(tab, undefined);
         return;
       }
-      if (p?.kind === "changed" && p.version === now) return;
+      if (p?.kind === "changed" && p.version === now && this.dirty(tab)) return;
       if (this.dirty(tab) || !tab.live) {
         if (this.dirty(tab)) this.set(tab, { kind: "changed", version: now });
         return;
@@ -90,15 +93,17 @@ export class Saver {
 
   /** «Ricarica dal disco»: il testo della scheda diventa quello del file. */
   reloadNow(tab: FileTab): Promise<void> {
-    return this.run(tab, () => this.reload(tab, true));
+    const requested = this.doc(tab);
+    return this.run(tab, () => this.reload(tab, requested));
   }
 
-  private async reload(tab: FileTab, force = false): Promise<void> {
+  private async reload(tab: FileTab, requested?: Text): Promise<void> {
     const d = await readDoc(tab.root, tab.path, tab.readonly && !!tab.note).catch(() => undefined);
     if (!d) return;
     // Nel frattempo si può aver digitato o cambiato scheda: in quel caso non si tocca il testo.
     if (!tab.live) return;
-    if (!force && this.dirty(tab)) {
+    if (requested && requested !== this.doc(tab)) return;
+    if (!requested && this.dirty(tab)) {
       this.set(tab, { kind: "changed", version: d.version });
       return;
     }

@@ -46,6 +46,7 @@ pub fn decode(bytes: &[u8]) -> Decoded {
             Err(_) => ("windows-1252", false, bytes.iter().map(|&b| cp1252_char(b)).collect(), true),
         }
     };
+    if text.contains('\0') { return Decoded::Binary; }
     let eol = dominant_eol(&text).to_string();
     Decoded::Text { text, format: Format { encoding: encoding.into(), bom, eol }, lossless }
 }
@@ -131,7 +132,14 @@ pub fn split_lines(text: &str) -> Vec<(&str, &str)> {
 
 pub fn dominant_eol(text: &str) -> &'static str {
     let (mut crlf, mut lf, mut cr, mut first) = (0, 0, 0, None);
-    for (_, e) in split_lines(text) {
+    let mut bytes = text.bytes().peekable();
+    while let Some(b) = bytes.next() {
+        let e = match b {
+            b'\r' if bytes.next_if_eq(&b'\n').is_some() => "\r\n",
+            b'\r' => "\r",
+            b'\n' => "\n",
+            _ => continue,
+        };
         match e {
             "\r\n" => crlf += 1,
             "\n" => lf += 1,
@@ -154,13 +162,18 @@ pub fn dominant_eol(text: &str) -> &'static str {
 /// `base` è il testo su disco: le righe non toccate conservano il loro fine riga,
 /// quelle nuove prendono il più frequente.
 pub fn apply_eol(text: &str, base: Option<&str>, fallback: &str) -> String {
+    let dominant = base.map(dominant_eol).unwrap_or(fallback);
+    if base.is_none_or(|b| match dominant {
+        "\n" => !b.contains('\r'),
+        "\r" => !b.contains('\n'),
+        _ => b.bytes().filter(|&c| c == b'\n' || c == b'\r').count() == 2 * b.matches("\r\n").count(),
+    }) {
+        return text.replace('\n', dominant);
+    }
     let new: Vec<&str> = text.split('\n').collect();
     let old = base.map(split_lines).unwrap_or_default();
-    let dominant: &str = match base { Some(b) => dominant_eol(b), None => fallback };
     let mut out = String::with_capacity(text.len() + new.len());
-    // Caso comune: un solo tipo di fine riga, niente da confrontare.
-    let mixed = old.iter().any(|(_, e)| !e.is_empty() && *e != dominant);
-    let endings: Vec<&str> = if mixed { matched_endings(&old, &new, dominant) } else { vec![dominant; new.len()] };
+    let endings = matched_endings(&old, &new, dominant);
     for (i, line) in new.iter().enumerate() {
         out.push_str(line);
         if i + 1 < new.len() {
@@ -294,6 +307,8 @@ mod tests {
         }
         assert_eq!(text(b"caff\xe8 \x80").0, "caffè €");
         assert!(matches!(decode(b"MZ\x00\x01"), Decoded::Binary));
+        assert!(matches!(decode(b"\xef\xbb\xbfMZ\0"), Decoded::Binary));
+        assert!(matches!(decode(b"\xff\xfeA\0\0\0"), Decoded::Binary));
         // UTF-8 con BOM ma byte non validi: si legge, ma non si potrà salvare.
         assert!(matches!(decode(b"\xef\xbb\xbf\xff"), Decoded::Text { lossless: false, .. }));
     }

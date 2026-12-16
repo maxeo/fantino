@@ -41,38 +41,42 @@ pub enum Saved {
     Deleted,
 }
 
-/// Versione di un contenuto: lunghezza e impronta di tutti i byte.
-pub fn version_of(bytes: &[u8]) -> String {
+/// Anche un collegamento reindirizzato a un file identico cambia versione.
+fn version_of(path: &Path, bytes: &[u8]) -> String {
     use std::hash::{DefaultHasher, Hasher};
     let mut h = DefaultHasher::new();
+    std::hash::Hash::hash(path, &mut h);
     h.write(bytes);
     format!("{:x}-{:016x}", bytes.len(), h.finish())
 }
 
 pub fn read(root: &Path, rel: &str, large: bool) -> Result<Doc, ReadError> {
     let io = |e: io::Error| ReadError::Io { message: message(&e) };
-    let path = resolve(root, rel).map_err(io)?;
+    let path = fs::canonicalize(resolve(root, rel).map_err(io)?).map_err(io)?;
     let meta = fs::metadata(&path).map_err(io)?;
     if meta.len() > LARGE && !large {
         return Err(ReadError::Large { size: meta.len() });
     }
     let bytes = fs::read(&path).map_err(io)?;
+    if bytes.len() as u64 > LARGE && !large {
+        return Err(ReadError::Large { size: bytes.len() as u64 });
+    }
     let Decoded::Text { text, format, lossless } = text::decode(&bytes) else { return Err(ReadError::Binary) };
     let note = if !lossless {
         Some("il file contiene byte non validi per la sua codifica".to_string())
-    } else if meta.len() > LARGE {
+    } else if bytes.len() as u64 > LARGE {
         Some("file molto grande".to_string())
     } else {
         None
     };
     let readonly = note.is_some() || is_readonly(&path, &meta);
-    Ok(Doc { text, version: version_of(&bytes), format, readonly, note })
+    Ok(Doc { text, version: version_of(&path, &bytes), format, readonly, note })
 }
 
 /// Versione attuale su disco, `None` se il file non esiste più.
 pub fn version(root: &Path, rel: &str) -> io::Result<Option<String>> {
-    match fs::read(resolve(root, rel)?) {
-        Ok(b) => Ok(Some(version_of(&b))),
+    match fs::canonicalize(resolve(root, rel)?).and_then(|p| fs::read(&p).map(|b| version_of(&p, &b))) {
+        Ok(v) => Ok(Some(v)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
@@ -92,20 +96,28 @@ fn is_readonly(path: &Path, meta: &fs::Metadata) -> bool {
 pub fn save(root: &Path, rel: &str, text: &str, base: Option<&str>, format: &Format) -> Result<Saved, String> {
     let path = resolve(root, rel).map_err(|e| message(&e))?;
     let Some(base) = base else { return create(&path, text, format) };
-    let path = real_path(&path).map_err(|e| message(&e))?;
+    let path = match fs::canonicalize(&path) {
+        Ok(p) => p,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Saved::Deleted),
+        Err(e) => return Err(message(&e)),
+    };
     let disk = match fs::read(&path) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Saved::Deleted),
         Err(e) => return Err(message(&e)),
     };
-    let now = version_of(&disk);
+    let now = version_of(&path, &disk);
     if now != base {
         return Ok(Saved::Changed { version: now });
     }
-    let Decoded::Text { text: old, format, lossless: true } = text::decode(&disk) else {
+    let Decoded::Text { text: old, format: mut current, lossless: true } = text::decode(&disk) else {
         return Err("il file su disco non si può riscrivere senza perdere caratteri".into());
     };
-    let bytes = text::encode(&text::apply_eol(text, Some(&old), &format.eol), &format)?;
+    // Dopo aver tolto l'ultimo accento, il solo ASCII non identifica più la codifica.
+    if disk.is_ascii() && format.encoding == "windows-1252" {
+        current.encoding = format.encoding.clone();
+    }
+    let bytes = text::encode(&text::apply_eol(text, Some(&old), &current.eol), &current)?;
     // Testo uguale a quello su disco: il file non si riscrive.
     if bytes == disk {
         return Ok(Saved::Saved { version: now });
@@ -116,28 +128,37 @@ pub fn save(root: &Path, rel: &str, text: &str, base: Option<&str>, format: &For
         return Err("il file è in sola lettura".into());
     }
     let tmp = temp_path(&path);
+    write_new(&tmp, &bytes, true).map_err(|e| message(&e))?;
     let result = (|| {
-        write_new(&tmp, &bytes)?;
         #[cfg(unix)]
         fs::set_permissions(&tmp, meta.permissions())?;
         // Un altro programma, per esempio git o l'antivirus, può tenere aperto il file per un attimo: si riprova per poco.
         let mut attempt = 1;
         loop {
             // Ultimo controllo subito prima della sostituzione, dopo la parte lenta; si ripete a ogni tentativo.
-            let done = match fs::read(&path) {
-                Ok(b) if version_of(&b) == base => replace(&path, &tmp),
-                Ok(b) => return Ok(Saved::Changed { version: version_of(&b) }),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Saved::Deleted),
+            // Due progetti possono avere aperto lo stesso file.
+            static COMMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let guard = COMMIT.lock().unwrap();
+            let done = match version(root, rel) {
+                Ok(Some(v)) if v == base => replace(&path, &tmp),
+                Ok(Some(version)) => return Ok(Saved::Changed { version }),
+                Ok(None) => return Ok(Saved::Deleted),
                 Err(e) => Err(e),
             };
+            drop(guard);
             match done {
-                Ok(()) => return Ok(Saved::Saved { version: version_of(&bytes) }),
+                Ok(()) => return Ok(Saved::Saved { version: version_of(&path, &bytes) }),
                 Err(e) if busy(&e) && attempt < ATTEMPTS => std::thread::sleep(PAUSE),
                 Err(e) => return Err(e),
             }
             attempt += 1;
         }
     })();
+    if let Err(e) = &result {
+        if cfg!(windows) && matches!(e.raw_os_error(), Some(1176 | 1177)) {
+            return recover(&path, &tmp, &bytes);
+        }
+    }
     if !matches!(result, Ok(Saved::Saved { .. })) {
         let _ = fs::remove_file(&tmp);
     }
@@ -155,28 +176,69 @@ fn busy(e: &io::Error) -> bool {
 /// Ricrea un file eliminato; se intanto è ricomparso non lo tocca.
 fn create(path: &Path, text: &str, format: &Format) -> Result<Saved, String> {
     let bytes = text::encode(&text::apply_eol(text, None, &format.eol), format)?;
-    match write_new(path, &bytes) {
-        Ok(()) => Ok(Saved::Saved { version: version_of(&bytes) }),
+    let parent = fs::canonicalize(path.parent().ok_or("percorso non valido")?).map_err(|e| message(&e))?;
+    let target = parent.join(path.file_name().ok_or("nome non valido")?);
+    let path = target.as_path();
+    let tmp = temp_path(path);
+    write_new(&tmp, &bytes, false).map_err(|e| message(&e))?;
+    let result = publish(&tmp, path);
+    if result.is_err() { let _ = fs::remove_file(&tmp); }
+    match result {
+        Ok(()) => Ok(Saved::Saved { version: version_of(&path, &bytes) }),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            let now = fs::read(path).map(|b| version_of(&b)).map_err(|e| message(&e))?;
+            let now = fs::canonicalize(path).and_then(|p| fs::read(&p).map(|b| version_of(&p, &b))).map_err(|e| message(&e))?;
             Ok(Saved::Changed { version: now })
         }
         Err(e) => Err(message(&e)),
     }
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut f = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-    f.write_all(bytes)?;
-    f.sync_all()
+/// `private`: leggibile solo dal proprietario, finché non riceve i permessi del file che sostituisce.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn write_new(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.write(true).create_new(true).open(path)?;
+    let result = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    if result.is_err() { let _ = fs::remove_file(path); }
+    result
 }
 
-/// Un collegamento simbolico resta tale: si scrive il file a cui punta.
-fn real_path(path: &Path) -> io::Result<PathBuf> {
-    match fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => fs::canonicalize(path),
-        _ => Ok(path.to_path_buf()),
+// Dopo 1176 o 1177 il nome originale può essere libero. Non cancellare l'unica copia.
+fn recover(path: &Path, tmp: &Path, bytes: &[u8]) -> Result<Saved, String> {
+    publish(tmp, path).map_err(|e| format!("{} - testo conservato in {}", message(&e), tmp.display()))?;
+    Ok(Saved::Saved { version: version_of(path, bytes) })
+}
+
+#[cfg(not(windows))]
+fn publish(tmp: &Path, path: &Path) -> io::Result<()> {
+    fs::hard_link(tmp, path)?;
+    let _ = fs::remove_file(tmp);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn wide(p: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    p.as_os_str().encode_wide().chain([0]).collect()
+}
+
+#[cfg(windows)]
+fn publish(tmp: &Path, path: &Path) -> io::Result<()> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileW(from: *const u16, to: *const u16) -> i32;
     }
+    // SAFETY: nomi terminati da zero e validi fino al ritorno. Non sostituisce file esistenti.
+    if unsafe { MoveFileW(wide(tmp).as_ptr(), wide(path).as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// File temporaneo nella stessa cartella, così la sostituzione non attraversa dischi diversi.
@@ -188,12 +250,10 @@ fn temp_path(path: &Path) -> PathBuf {
 
 #[cfg(windows)]
 fn replace(path: &Path, tmp: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn ReplaceFileW(replaced: *const u16, replacement: *const u16, backup: *const u16, flags: u32, x: *mut u8, y: *mut u8) -> i32;
     }
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
     const IGNORE_MERGE_ERRORS: u32 = 2;
     // ReplaceFileW conserva attributi, permessi e data di creazione del file sostituito.
     // SAFETY: stringhe terminate da zero che restano vive per tutta la chiamata; gli altri puntatori sono nulli.
@@ -204,8 +264,7 @@ fn replace(path: &Path, tmp: &Path) -> io::Result<()> {
     let e = io::Error::last_os_error();
     match e.raw_os_error() {
         // File system che non conoscono ReplaceFileW: si sostituisce con un semplice rinomina.
-        // 1176: il vecchio file è già stato tolto e il nuovo è ancora col nome temporaneo.
-        Some(1 | 50 | 87 | 1176) => fs::rename(tmp, path),
+        Some(1 | 50 | 87) => fs::rename(tmp, path),
         _ => Err(e),
     }
 }

@@ -166,6 +166,19 @@ fn conserva_i_permessi() {
 }
 
 // Il salvataggio passa da un file temporaneo e lascia intatti gli attributi, come «nascosto».
+// Un file ricreato ha i permessi di un file nuovo, non quelli ristretti del temporaneo.
+#[cfg(unix)]
+#[test]
+fn ricrea_con_i_permessi_normali() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("ricrea-permessi");
+    write(d.join("nuovo.txt"), "a").unwrap();
+    saved(save(&d, "a.txt", "a\n", None, &utf8()));
+    let mode = |n: &str| fs::metadata(d.join(n)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode("a.txt"), mode("nuovo.txt"));
+    remove_dir_all(&d).unwrap();
+}
+
 #[cfg(windows)]
 #[test]
 fn conserva_gli_attributi() {
@@ -206,6 +219,61 @@ fn riprova_se_il_file_e_bloccato_per_un_attimo() {
     assert_eq!(save(&d, "a.txt", "tre", Some(&b.version), &b.format), Err("file bloccato da un altro programma".into()));
     drop(_lock);
     assert_eq!(fs::read_to_string(&p).unwrap(), "due");
+    clean(&d);
+    remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn recupero_non_sovrascrive_ne_cancella() {
+    let d = dir("recupero");
+    let path = d.join("a.txt");
+    let tmp = temp_path(&path);
+    write(&tmp, "mio").unwrap();
+    assert!(write_new(&tmp, b"altro", true).is_err());
+    write(&path, "esterno").unwrap();
+    assert!(recover(&path, &tmp, b"mio").unwrap_err().contains(&*tmp.to_string_lossy()));
+    assert_eq!(fs::read(&path).unwrap(), b"esterno");
+    assert_eq!(fs::read(&tmp).unwrap(), b"mio");
+    fs::remove_file(&path).unwrap();
+    saved(recover(&path, &tmp, b"mio"));
+    assert_eq!(fs::read(&path).unwrap(), b"mio");
+    clean(&d);
+    remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn conserva_la_codifica_dopo_un_salvataggio_ascii() {
+    let d = dir("ascii");
+    write(d.join("a.txt"), b"caff\xe8").unwrap();
+    let a = read(&d, "a.txt", false).unwrap();
+    let base = saved(save(&d, "a.txt", "caff", Some(&a.version), &a.format));
+    saved(save(&d, "a.txt", "caffè", Some(&base), &a.format));
+    assert_eq!(fs::read(d.join("a.txt")).unwrap(), b"caff\xe8");
+    remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn non_scrive_su_una_destinazione_diversa_con_testo_identico() {
+    let d = dir("destinazione");
+    write(d.join("a.txt"), "uno").unwrap();
+    write(d.join("b.txt"), "uno").unwrap();
+    let a = read(&d, "a.txt", false).unwrap();
+    assert!(matches!(save(&d, "b.txt", "due", Some(&a.version), &a.format), Ok(Saved::Changed { .. })));
+    assert_eq!(fs::read(d.join("b.txt")).unwrap(), b"uno");
+    remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn due_salvataggi_sulla_stessa_versione() {
+    let d = dir("simultanei");
+    write(d.join("a.txt"), "uno").unwrap();
+    let a = read(&d, "a.txt", false).unwrap();
+    std::thread::scope(|scope| {
+        let run = |t| save(&d, "a.txt", t, Some(&a.version), &a.format).unwrap();
+        let other = scope.spawn(move || run("due"));
+        let results = [run("tre"), other.join().unwrap()];
+        assert_eq!(results.iter().filter(|r| matches!(r, Saved::Changed { .. })).count(), 1);
+    });
     clean(&d);
     remove_dir_all(&d).unwrap();
 }

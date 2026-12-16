@@ -83,11 +83,11 @@ export class TabBar {
       return el;
     }));
     this.fit();
-    this.strip.querySelector(".ftab.on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }
 
   private fit(): void {
-    this.more.hidden = this.strip.scrollWidth <= this.strip.clientWidth + 1;
+    this.more.hidden = this.strip.scrollWidth <= this.host.clientWidth + 1;
+    this.strip.querySelector(".ftab.on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }
 
   private showList(): void {

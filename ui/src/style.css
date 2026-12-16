@@ -154,7 +154,7 @@ dialog::backdrop { background: #0006; }
 #menu .keys { color: var(--muted); }
 
 /* Conferme */
-dialog.confirm { width: min(560px, 90vw); height: auto; max-height: 75vh; padding: 16px 18px; gap: 10px; }
+dialog.confirm { width: min(560px, 90vw); height: fit-content; max-height: 75vh; padding: 16px 18px; gap: 10px; }
 .confirm .title { font-weight: 600; overflow-wrap: anywhere; }
 .confirm .text { color: var(--muted); }
 .confirm .list { overflow: auto; padding: 6px 0; border-block: 1px solid var(--border); font-size: 12.5px; }

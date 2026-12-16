@@ -12,21 +12,30 @@ const items = (o: { selected: boolean; editable: boolean; cut: () => void; copy:
   { label: "Seleziona tutto", keys: "Ctrl+A", run: o.all },
 ];
 
-const write = (text: string) => void navigator.clipboard.writeText(text).catch(() => undefined);
-const read = () => navigator.clipboard.readText().catch(() => "");
+async function write(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+const read = () => navigator.clipboard?.readText().catch(() => "") ?? Promise.resolve("");
 
 function editor(view: EditorView): MenuItem[] {
   const s = view.state;
+  const current = () => view.state.doc === s.doc && view.state.selection.eq(s.selection) && !view.state.readOnly && !document.body.inert;
   const text = () => s.selection.ranges.map((r) => s.sliceDoc(r.from, r.to)).join(s.lineBreak);
   return items({
     selected: s.selection.ranges.some((r) => !r.empty),
     editable: !s.readOnly,
     copy: () => write(text()),
-    cut: () => {
-      write(text());
+    cut: async () => {
+      if (!(await write(text())) || !current()) return;
       view.dispatch(view.state.replaceSelection(""), { userEvent: "delete.cut", scrollIntoView: true });
     },
     paste: () => void read().then((t) => {
+      if (!current()) return;
       if (t && !view.state.readOnly) view.dispatch(view.state.replaceSelection(t), { userEvent: "input.paste", scrollIntoView: true });
       view.focus();
     }),
@@ -36,9 +45,11 @@ function editor(view: EditorView): MenuItem[] {
 
 function field(f: Field): MenuItem[] {
   const [start, end] = [f.selectionStart ?? 0, f.selectionEnd ?? 0];
-  const selected = () => f.value.slice(start, end);
+  const value = f.value;
+  const selected = () => value.slice(start, end);
   // Con execCommand la modifica entra nella cronologia della casella, come digitandola.
   const insert = (t: string) => {
+    if (!f.isConnected || f.value !== value || document.body.inert) return;
     f.focus();
     f.setSelectionRange(start, end);
     document.execCommand("insertText", false, t);
@@ -47,7 +58,7 @@ function field(f: Field): MenuItem[] {
     selected: end > start,
     editable: !f.readOnly && !f.disabled,
     copy: () => write(selected()),
-    cut: () => { write(selected()); insert(""); },
+    cut: async () => { if (await write(selected())) insert(""); },
     paste: () => void read().then((t) => { if (t) insert(t); }),
     all: () => { f.focus(); f.select(); },
   });

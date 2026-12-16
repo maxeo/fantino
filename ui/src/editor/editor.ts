@@ -33,7 +33,7 @@ export class Editor {
   }
 
   /** Monta il testo di una scheda del file, con la sua cronologia. */
-  showFile(path: string, stash: Stash, readonly: boolean, scroll = 0): void {
+  showFile(path: string, stash: Stash, readonly: boolean, scroll = 0, left = 0): void {
     this.view.setState(EditorState.create({
       doc: stash.doc,
       selection: stash.selection,
@@ -49,7 +49,7 @@ export class Editor {
         }),
       ],
     }));
-    this.scrollTo(scroll);
+    this.scrollTo(scroll, left);
   }
 
   /** Confronto in sola lettura con il testo dell'ultimo commit. */
@@ -89,6 +89,7 @@ export class Editor {
     let end = 0;
     while (end < next.length - start && end < fresh.length - start && next.charCodeAt(next.length - 1 - end) === fresh.charCodeAt(fresh.length - 1 - end)) end++;
     const top = this.scroll;
+    const left = this.view.scrollDOM.scrollLeft;
     const line = doc.lineAt(this.view.state.selection.main.head).number;
     const changes = ChangeSet.of({ from: start, to: next.length - end, insert: fresh.slice(start, fresh.length - end) }, doc.length);
     const after = changes.apply(doc);
@@ -96,7 +97,7 @@ export class Editor {
       changes, selection: { anchor: after.line(Math.min(line, after.lines)).from },
       annotations: [external.of(true), Transaction.addToHistory.of(false)],
     });
-    this.scrollTo(top);
+    this.scrollTo(top, left);
   }
 
   clear(): void {
@@ -120,8 +121,8 @@ export class Editor {
     this.view.focus();
   }
 
-  private scrollTo(top: number): void {
-    this.view.requestMeasure({ read: () => 0, write: () => { this.view.scrollDOM.scrollTop = top; } });
+  private scrollTo(top: number, left = 0): void {
+    this.view.requestMeasure({ read: () => 0, write: () => { this.view.scrollDOM.scrollTo(left, top); } });
   }
 }
 

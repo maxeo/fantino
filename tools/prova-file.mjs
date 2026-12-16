@@ -1,6 +1,6 @@
 // Prova dal vivo schede, salvataggio, conflitti e menu su un progetto finto creato in una cartella temporanea (solo Windows).
 // Uso: FANTINO_EXE=target/prova/release/fantino.exe node tools/prova-file.mjs
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,8 @@ function create() {
     "Pages/Clienti/Index.razor": "<h1>Clienti</h1>\n",
     "note-1252.txt": "caff\xe8 lungo\r\n",
     "sola-lettura.txt": "non toccare\n",
+    "lungo.txt": ("riga".repeat(60) + "\n").repeat(800),
+    "bloccato.txt": "riservato",
     "dati.bin": "MZ\x00\x00\x01",
   };
   for (const [p, t] of Object.entries(files)) {
@@ -41,6 +43,11 @@ function create() {
   git("commit", "-q", "-m", "iniziale");
   chmodSync(at("sola-lettura.txt"), 0o444);
   mkdirSync(other, { recursive: true });
+  git("-C", other, "init", "-q");
+  writeFileSync(join(other, "Altro.cs"), "class Altro {}");
+  git("-C", other, "add", "Altro.cs");
+  git("-C", other, "commit", "-q", "-m", "iniziale");
+  writeFileSync(join(other, "Altro.cs"), "class Altro { int valore; }");
   writeFileSync(join(other, "Scorte.cs"), "class Scorte {}\n");
 }
 
@@ -106,6 +113,31 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
   check("REQ-79 suggerimento con il percorso", (await js(`document.querySelector(".ftab").title`)) === "src/Ordini.cs");
   check("REQ-9 percorso nella barra di stato", (await text("#file")).includes("Ordini.cs"));
 
+  // REQ-107: apertura esclusiva su un file del progetto finto.
+  const lock = spawn("powershell", ["-NoProfile", "-Command", "$f=[IO.File]::Open($env:LOCK_FILE,'Open','Read','None'); Write-Output 'ok'; [Console]::ReadLine(); $f.Dispose()"],
+    { env: { ...process.env, LOCK_FILE: at("bloccato.txt") }, windowsHide: true });
+  try {
+    await new Promise((ok, fail) => { lock.stdout.once("data", ok); lock.once("exit", () => fail(Error("blocco non riuscito"))); });
+    await js(`t.open("bloccato.txt")`);
+    await until(`document.getElementById("status").textContent.includes("bloccato.txt")`);
+    check("REQ-107 file bloccato, motivo e scheda precedente", (await status()).includes("bloccato da") && await js(`t.active() === "Ordini.cs" && !t.tabs().includes("bloccato.txt")`));
+  } finally { lock.stdin.end("\n"); }
+
+  await js(`t.row("lungo.txt").click()`);
+  await key("Enter");
+  await until(`t.active() === "lungo.txt"`);
+  check("REQ-81 Invio apre il file selezionato", true);
+  await sleep(200);
+  await js(`document.querySelector("#editor .cm-scroller").scrollTo(240, 3200)`);
+  await sleep(200);
+  await js(`document.querySelector(".ftab").click()`);
+  await sleep(150);
+  await js(`document.querySelectorAll(".ftab")[1].click()`);
+  await sleep(250);
+  check("REQ-83 scorrimento e selezione nell'albero", await js(`Math.abs(document.querySelector("#editor .cm-scroller").scrollTop - 3200) < 3 && document.querySelector("#editor .cm-scroller").scrollLeft === 240 && t.row("lungo.txt").classList.contains("sel")`));
+  await key("F4", { ctrl: true });
+  await until(`t.active() === "Ordini.cs"`);
+
   // REQ-94, REQ-95: salvataggio automatico dopo 2 secondi con BOM e CRLF conservati
   await js(`t.focus()`);
   await type("// nota\n");
@@ -147,6 +179,10 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
   await type("x");
   writeFileSync(at("src/Clienti.cs"), "class Clienti { /* ancora esterno */ }\n");
   await until(`t.notice().includes("cambiato")`);
+  // La modifica avviene nello stesso turno, prima della risposta alla lettura.
+  await js(`document.querySelector("#notice button").click(); t.focus(); document.execCommand("insertText", false, "durante")`);
+  await sleep(350);
+  check("REQ-99 la ricarica non cancella la digitazione successiva", await js(`t.text().includes("durante") && t.notice().includes("cambiato")`));
   await js(`[...document.querySelectorAll("#notice button")].find((b) => b.textContent === "Ricarica dal disco").click()`);
   check("REQ-99 «Ricarica dal disco»", await js(`new Promise(async (ok) => { for (let i = 0; i < 100; i++) { if (t.text().includes("ancora esterno") && !t.notice()) return ok(true); await new Promise((r) => setTimeout(r, 50)); } ok(false); })`));
 
@@ -260,7 +296,28 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
   await js(`t.focus()`);
   await key("Home", { ctrl: true });
   check("REQ-11 menu nel testo", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)) === JSON.stringify(["TagliaCtrl+X (off)", "CopiaCtrl+C (off)", "IncollaCtrl+V", "Seleziona tuttoCtrl+A"]));
+  const menuOpen = () => js(`document.getElementById("menu").matches(":popover-open")`);
+  const openMenu = () => js(`document.querySelector("#editor .cm-content").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 600, clientY: 200 }))`);
+  await openMenu();
+  await js(`document.querySelector("#editor .cm-content").dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 2 }))`);
+  check("REQ-11 il menu resta aperto al rilascio del tasto destro", await menuOpen());
+  await key("Escape");
+  check("REQ-11 Esc chiude il menu", !(await menuOpen()));
+  await openMenu();
+  await js(`document.querySelector("footer").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`);
+  check("REQ-11 un clic fuori chiude il menu", !(await menuOpen()));
   await js(`t.closeMenu()`);
+  await key("End", { shift: true });
+  await js(`Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+    writeText: async () => { throw Error("negato"); }, readText: () => new Promise(ok => window.pasteLater = ok)
+  }}); t.menu(document.querySelector("#editor .cm-content")); document.querySelector("#menu button").click()`);
+  await sleep(100);
+  check("REQ-11 Taglia con appunti negati conserva il testo", await js(`t.text().startsWith("// nota")`));
+  await js(`t.menu(document.querySelector("#editor .cm-content")); document.querySelectorAll("#menu button")[2].click();
+    document.querySelectorAll(".ftab")[1].click(); window.pasteLater("incolla in ritardo"); delete navigator.clipboard`);
+  await sleep(100);
+  check("REQ-11 Incolla non cambia scheda di destinazione", await js(`!t.text().includes("incolla in ritardo")`));
+  await js(`document.querySelector(".ftab").click()`);
   check("REQ-14 nessun menu sulla barra di stato", (await js(`t.menu(document.querySelector("footer"))`)).length === 0);
   check("REQ-177 menu della scheda", JSON.stringify(await js(`t.menu(document.querySelector(".ftab"))`)) === JSON.stringify(["Copia percorso", "Mostra nella cartella", "ChiudiCtrl+F4", "Chiudi le altre"]));
   await js(`t.closeMenu()`);
@@ -283,6 +340,19 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
   check("REQ-87 pulsante con l'elenco dei file aperti", !(await js(`document.querySelector("#filetabs .more").hidden`)));
   check("REQ-87 la scheda attiva è visibile", await js(`{ const s = document.querySelector("#filetabs .strip").getBoundingClientRect(); const a = document.querySelector(".ftab.on").getBoundingClientRect(); a.left >= s.left - 1 && a.right <= s.right + 1 }`));
 
+  const strip = await js(`(() => { const s = document.querySelector(".strip"); const r = s.getBoundingClientRect(); return [r.left + 20, r.top + 10, s.scrollLeft]; })()`);
+  await cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x: strip[0], y: strip[1], deltaX: 0, deltaY: -180 });
+  await sleep(200);
+  check("REQ-87 rotella sulla riga", (await js(`document.querySelector(".strip").scrollLeft`)) < strip[2]);
+  const press = async (selector) => {
+    const [x, y] = await js(`(() => { const r = document.querySelector($SEL).getBoundingClientRect(); return [r.left + 15, r.top + 10]; })()`.replace("$SEL", JSON.stringify(selector)));
+    for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  };
+  await press("#filetabs .more");
+  await until(`document.querySelector("#tablist:popover-open") !== null`);
+  await press("#tablist button");
+  check("REQ-87 clic nell'elenco", await js(`t.active() === "Ordini.cs" && !document.querySelector("#tablist:popover-open")`));
+
   // REQ-104: file grande
   await js(`t.open("grande.txt")`);
   await until(`!!document.querySelector("dialog.confirm[open]")`);
@@ -303,7 +373,13 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
   await until(`t.active() === "Clienti.cs (modifiche)" && !!document.querySelector("#editor .cm-merge-b")`);
   check("REQ-90 una sola scheda «(modifiche)», riusata", (await js(`t.tabs().filter((n) => n.includes("(modifiche)")).length`)) === 1);
   check("REQ-90 confronto in sola lettura", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)).includes("IncollaCtrl+V (off)"));
-  await js(`t.closeMenu(); document.querySelector('[data-view="folders"]').click()`);
+  await js(`t.closeMenu()`);
+  await until(`!!document.querySelector(".change.other")`);
+  await js(`document.querySelector(".change.other").click()`);
+  await change("Altro.cs");
+  await until(`t.text().includes("valore")`);
+  check("REQ-91 confronto di un altro progetto", await js(`document.querySelector(".ftab.on").title === "Magazzino - Altro.cs" && document.querySelector(".tab.on .name").textContent === "Officina"`));
+  await js(`document.querySelector('[data-view="folders"]').click()`);
   await sleep(300);
 
   // REQ-67 - REQ-71: bordo della colonna

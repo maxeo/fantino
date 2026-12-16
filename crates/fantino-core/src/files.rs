@@ -15,7 +15,8 @@ pub(crate) fn walker(root: &Path) -> WalkBuilder {
 
 /// Percorso relativo alla root, con separatore `/`.
 pub(crate) fn relative(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/")
+    let name = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+    if cfg!(windows) { name.replace('\\', "/") } else { name.into_owned() }
 }
 
 pub fn list(root: &Path) -> Vec<String> {
@@ -81,6 +82,12 @@ mod tests {
         assert_eq!(voci, [Entry { name: "bin".into(), dir: true }, Entry { name: "a.cs".into(), dir: false }]);
         assert!(list_dir(&dir, "..").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn conserva_la_barra_rovesciata_nel_nome() {
+        assert_eq!(relative(Path::new("root"), Path::new(r"root/a\b")), r"a\b");
     }
 
     #[test]
