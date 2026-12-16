@@ -1,6 +1,6 @@
 //! Lettura di progetti e cartelle di soluzione da un file .sln o .slnx.
 use serde::Serialize;
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::{Path, PathBuf}};
 
 /// GUID del tipo "cartella di soluzione".
 const FOLDER: &str = "{2150E333-8FDC-42A3-9474-1A3956D46DE8}";
@@ -80,13 +80,22 @@ pub fn is_solution(path: &Path) -> bool {
     path.extension().is_some_and(|x| x.eq_ignore_ascii_case("sln") || x.eq_ignore_ascii_case("slnx"))
 }
 
-/// Soluzione indicata da `path`: il file stesso o il primo nella cartella.
+/// Prima soluzione della cartella in ordine alfabetico, senza distinguere maiuscole e minuscole (REQ-18).
+pub fn find(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_solution(p) && p.is_file())
+        .min_by_key(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            (name.to_lowercase(), name)
+        })
+}
+
+/// Soluzione indicata da `path`: il file stesso o la prima nella cartella.
 pub fn load(path: &Path) -> Option<Solution> {
-    let path = if is_solution(path) {
-        path.to_path_buf()
-    } else {
-        std::fs::read_dir(path).ok()?.flatten().map(|e| e.path()).find(|p| is_solution(p))?
-    };
+    let path = if is_solution(path) { path.to_path_buf() } else { find(path)? };
     let text = std::fs::read_to_string(&path).ok()?;
     let text = text.trim_start_matches('\u{feff}');
     let projects = if path.extension()?.eq_ignore_ascii_case("slnx") { parse_slnx(text) } else { parse_sln(text) };
@@ -96,6 +105,19 @@ pub fn load(path: &Path) -> Option<Solution> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// REQ-18: con più soluzioni nella cartella si apre la prima in ordine alfabetico.
+    #[test]
+    fn sceglie_la_prima_soluzione_in_ordine_alfabetico() {
+        let dir = std::env::temp_dir().join(format!("fantino-soluzioni-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a.sln")).unwrap();
+        for f in ["Zeta.sln", "beta.slnx", "Alfa.txt", "Gamma.sln"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        assert_eq!(find(&dir), Some(dir.join("beta.slnx")));
+        assert_eq!(load(&dir).map(|s| s.name), Some("beta".into()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn legge_il_formato_slnx() {

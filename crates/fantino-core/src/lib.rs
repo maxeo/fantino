@@ -7,4 +7,5 @@ pub mod preview;
 pub mod recent;
 pub mod search;
 pub mod solution;
+pub mod startup;
 pub mod text;

@@ -2,6 +2,7 @@
 
 mod browser;
 mod icon;
+mod instance;
 mod memory;
 mod watch;
 
@@ -14,6 +15,7 @@ use fantino_core::{
     recent::{self, Recent},
     search::{self, Hit, Query},
     solution::{self, Solution},
+    startup,
     text::Format,
 };
 use serde::Serialize;
@@ -22,13 +24,17 @@ use std::{
     path::{Path, PathBuf},
     sync::{Mutex, atomic::{AtomicU64, Ordering}},
 };
+use instance::{Claim, Launch};
 use tauri::{AppHandle, State, ipc::Channel};
 
 /// Solo il progetto corrente è indicizzato e sorvegliato; degli altri si conosce il percorso.
 struct App {
     recent_file: PathBuf,
     recent: Mutex<Vec<Recent>>,
-    current: Mutex<Recent>,
+    /// Vuoto finché non si apre un progetto (REQ-36).
+    current: Mutex<Option<Recent>>,
+    /// Progetto indicato all'avvio, o messaggio per la barra di stato.
+    start: Launch,
     /// Progetti aperti in questa sessione: i loro file si possono salvare anche se usciti dai recenti.
     opened: Mutex<HashSet<PathBuf>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
@@ -37,13 +43,13 @@ struct App {
 }
 
 impl App {
-    fn root(&self) -> PathBuf {
-        self.current.lock().unwrap().root.clone()
+    fn root(&self) -> Option<PathBuf> {
+        self.current.lock().unwrap().as_ref().map(|r| r.root.clone())
     }
 
     /// Accetta solo cartelle di progetti già aperti o recenti.
     fn known(&self, root: &Path) -> Result<PathBuf, String> {
-        let known = self.root() == root
+        let known = self.root().as_deref() == Some(root)
             || self.opened.lock().unwrap().contains(root)
             || self.recent.lock().unwrap().iter().any(|r| r.root == root);
         if known { Ok(root.to_path_buf()) } else { Err("progetto sconosciuto".into()) }
@@ -63,14 +69,15 @@ fn describe(project: Recent) -> RepoInfo {
 
 /// Stato del progetto già aperto.
 #[tauri::command(async)]
-fn current(app: State<App>) -> RepoInfo {
-    describe(app.current.lock().unwrap().clone())
+fn current(app: State<App>) -> Result<RepoInfo, String> {
+    let project = app.current.lock().unwrap().clone().ok_or("nessun progetto aperto")?;
+    Ok(describe(project))
 }
 
-/// Progetto da aprire all'avvio.
+/// Progetto da aprire all'avvio (REQ-33 - REQ-38).
 #[tauri::command]
-fn start_path(app: State<App>) -> PathBuf {
-    app.current.lock().unwrap().path.clone()
+fn start(app: State<App>) -> Launch {
+    app.start.clone()
 }
 
 /// Passa a un altro progetto, rilasciando la sorveglianza di quello precedente.
@@ -79,14 +86,11 @@ fn open_project(handle: AppHandle, app: State<App>, path: PathBuf) -> Result<Rep
     if !path.exists() {
         return Err(format!("{} non esiste più", path.display()));
     }
-    // Aprendo una cartella si usa la sua soluzione, se c'è.
-    let path = match std::fs::read_dir(&path) {
-        Ok(d) => d.flatten().map(|e| e.path()).find(|p| solution::is_solution(p)).unwrap_or(path),
-        Err(_) => path,
-    };
+    // Aprendo una cartella si usa la sua soluzione, se c'è (REQ-17, REQ-18).
+    let path = if path.is_dir() { solution::find(&path).unwrap_or(path) } else { path };
     let project = Recent::new(path.clone());
     *app.watcher.lock().unwrap() = None;
-    *app.current.lock().unwrap() = project.clone();
+    *app.current.lock().unwrap() = Some(project.clone());
     app.opened.lock().unwrap().insert(project.root.clone());
     app.search_id.fetch_add(1, Ordering::SeqCst);
     let _ = recent::touch(&app.recent_file, &mut app.recent.lock().unwrap(), path);
@@ -223,39 +227,47 @@ fn own_page(url: &tauri::Url) -> bool {
     url.scheme() == "tauri" || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
 }
 
+/// La ricerca vale per la root indicata; cambiando progetto quella in corso si ferma.
 #[tauri::command(async)]
-fn search(app: State<App>, query: Query, hits: Channel<Vec<Hit>>) -> Result<usize, String> {
+fn search(app: State<App>, root: PathBuf, query: Query, hits: Channel<Vec<Hit>>) -> Result<usize, String> {
+    let root = app.known(&root)?;
     let id = app.search_id.fetch_add(1, Ordering::SeqCst) + 1;
     let cancelled = || app.search_id.load(Ordering::SeqCst) != id;
-    search::run(&app.root(), &query, cancelled, |h| {
+    search::run(&root, &query, cancelled, |h| {
         let _ = hits.send(h);
     })
 }
 
 fn main() {
-    // FANTINO_DATA serve alle prove automatiche, per non toccare l'elenco dell'utente.
-    let recent_file = std::env::var_os("FANTINO_DATA")
-        .map(PathBuf::from)
+    let cwd = std::env::current_dir().unwrap_or_default();
+    // Un percorso relativo vale rispetto alla cartella da cui si lancia (REQ-34).
+    let arg = std::env::args_os().nth(1).map(|a| startup::absolute(&cwd, Path::new(&a)));
+    // FANTINO_DATA serve alle prove automatiche, per non toccare l'elenco dell'utente: è anche un altro Fantino.
+    let data = std::env::var_os("FANTINO_DATA")
+        .map(|d| startup::absolute(&cwd, Path::new(&d)))
         .or_else(|| Some(dirs::data_local_dir()?.join("net.maxeo.fantino")))
-        .unwrap_or_default()
-        .join("progetti.json");
-    let recent = recent::load(&recent_file, dirs::config_dir().map(|d| d.join("JetBrains")).as_deref());
-    let start = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .or_else(|| recent.iter().find(|r| r.path.exists()).map(|r| r.path.clone()))
-        .or_else(|| std::env::current_dir().ok())
         .unwrap_or_default();
+    let requests = match instance::claim(&data, arg.as_deref()) {
+        Claim::First(rx) => rx,
+        Claim::Delivered | Claim::Unanswered => return,
+    };
+    let recent_file = data.join("progetti.json");
+    let recent = recent::load(&recent_file, dirs::config_dir().map(|d| d.join("JetBrains")).as_deref());
+    // Senza un percorso valido si apre il recente più nuovo che esiste ancora, o nessun progetto (REQ-35 - REQ-38).
+    let mut launch = Launch::new(arg);
+    launch.path = launch.path.or_else(|| recent.iter().find(|r| r.path.exists()).map(|r| r.path.clone()));
     let app = App {
         recent_file,
         recent: Mutex::new(recent),
-        current: Mutex::new(Recent::new(start)),
+        current: Mutex::default(),
+        start: launch,
         opened: Mutex::default(),
         watcher: Mutex::default(),
         search_id: AtomicU64::default(),
     };
     tauri::Builder::default()
         .manage(app)
+        .manage(instance::Requests::default())
         .setup(|app| {
             // La finestra si crea qui per dare all'interfaccia l'accesso agli appunti senza richieste del sistema.
             let config = app.config().app.windows.first().cloned().ok_or("finestra mancante")?;
@@ -266,10 +278,11 @@ fn main() {
                 .build()?;
             memory::release_when_unused(&w);
             icon::follow_theme(&w);
+            instance::forward(app.handle().clone(), requests);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            start_path, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search,
+            start, instance::take_requests, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search,
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
             preview_link, read_image, open_url
         ])

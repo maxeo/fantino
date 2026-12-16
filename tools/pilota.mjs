@@ -7,13 +7,17 @@ import { join, resolve } from "node:path";
 const PORT = 9377;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+export const exe = () => resolve(process.env.FANTINO_EXE ?? "target/release/fantino.exe");
+
 /** Esegue `steps` sulla finestra e poi la chiude. `recent`: progetti recenti finti; `data`: cartella dei dati di prova.
+ * `argv` e `cwd`: riga di comando e cartella da cui si lancia, se non bastano `repo` e la cartella corrente.
  * FANTINO_EXE indica l'eseguibile da provare, se non è quello di target/release. */
-export async function pilota({ repo, out, recent = [], args = "", data = join(tmpdir(), "fantino-prove") }, steps) {
+export async function pilota({ repo, out, recent = [], args = "", data = join(tmpdir(), "fantino-prove"), argv = repo ? [repo] : [], cwd }, steps) {
   mkdirSync(data, { recursive: true });
   writeFileSync(join(data, "progetti.json"), JSON.stringify(recent));
   const started = performance.now();
-  const app = spawn(resolve(process.env.FANTINO_EXE ?? "target/release/fantino.exe"), repo ? [repo] : [], {
+  const app = spawn(exe(), argv, {
+    cwd,
     env: { ...process.env, FANTINO_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} ${args}`, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") },
   });
   let closing = false;
@@ -57,7 +61,8 @@ export async function pilota({ repo, out, recent = [], args = "", data = join(tm
     const shot = async (name) => writeFileSync(join(out, name + ".png"), Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
     const text = (sel) => js(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? ""`);
     const click = (sel, t = "") => js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.textContent.includes(${JSON.stringify(t)})); if (!e) throw new Error("non trovato: " + ${JSON.stringify(sel + " " + t)}); e.click(); })()`);
-    await until(`!!document.getElementById("status")?.textContent`);
+    // Senza progetto la barra di stato può restare vuota: allora la finestra è pronta quando compaiono i pulsanti.
+    await until(`!!document.getElementById("status")?.textContent || document.getElementById("welcome")?.hidden === false`);
     console.log(`avvio: ${Math.round(performance.now() - started)} ms dal lancio;`, await text("#status"));
     /** Tasto con modificatori, come premuto dall'utente: `key("s", { ctrl: true })`. */
     const key = async (k, { ctrl = false, shift = false, alt = false } = {}) => {
@@ -75,5 +80,7 @@ export async function pilota({ repo, out, recent = [], args = "", data = join(tm
   } finally {
     closing = true;
     app.kill();
+    // La prova successiva con gli stessi dati deve trovare libero il posto del primo Fantino.
+    await Promise.race([exited, sleep(5000)]);
   }
 }

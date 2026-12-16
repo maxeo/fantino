@@ -30,10 +30,11 @@
       <div id="tree" role="tree" tabindex="0"></div>
     </aside>
     <div id="splitter"></div>
-    <section id="files"><div id="filetabs"></div><div id="notice" hidden></div><div id="content"><div id="editor"></div></div></section>
+    <section id="files"><div id="filetabs"></div><div id="notice" hidden></div><div id="content"><div id="editor"></div><div id="welcome" hidden><button id="welcome-solution">Apri soluzione...</button><button id="welcome-folder">Apri cartella...</button></div></div></section>
   </main>
   <footer><div id="file" title="Mostra nell'albero"></div><span id="status"></span><button id="st-changes" title="Modifiche" hidden></button></footer>
   <div id="projects" popover></div>
+  <div id="names" hidden><input id="names-text" placeholder="Cerca un file per nome" spellcheck="false" autocomplete="off"><div id="names-list" hidden></div></div>
   <dialog id="search">
     <div class="bar">
       <textarea id="q" rows="1" placeholder="Cerca nei file (Maiusc+Invio per andare a capo)" spellcheck="false"></textarea>
@@ -41,6 +42,11 @@
       <label title="Maiuscole/minuscole"><input type="checkbox" id="case">Cc</label>
       <label title="Parola intera"><input type="checkbox" id="word">W</label>
       <label title="Espressione regolare"><input type="checkbox" id="regex">.*</label>
+    </div>
+    <div class="scope">
+      <div class="seg"><button data-scope="solution">Soluzione</button><button data-scope="project">Progetto</button><button data-scope="folder">Cartella</button></div>
+      <span id="scope-path"></span>
+      <label><input type="checkbox" id="offindex">Includi file fuori indice</label>
     </div>
     <div id="info"></div>
     <div id="hits"></div>

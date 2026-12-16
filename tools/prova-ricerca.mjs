@@ -1,5 +1,7 @@
-// Prova dal vivo l'elenco dei risultati della ricerca, che disegna solo le righe visibili, su un progetto finto (solo Windows).
+// Prova dal vivo l'elenco dei risultati della ricerca, che disegna solo le righe visibili, e gli ambiti della ricerca
+// su progetti finti (solo Windows).
 // Uso: FANTINO_EXE=target/prova/release/fantino.exe node tools/prova-ricerca.mjs
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +42,111 @@ await pilota({ repo, out: base, data: join(base, "dati") }, async ({ js, until, 
   await until(`document.querySelector(".ftab.on .name")?.textContent === "elenco.txt"`);
   await sleep(200);
   check("il doppio clic apre il file alla riga giusta", (await text("#editor .cm-activeLine")) === "articolo numero 495", await text("#editor .cm-activeLine"));
+  await js(`document.getElementById("btn-search").click()`);
+  check("REQ-143 senza soluzione il pulsante Progetto è disattivato", await js(`document.querySelector('[data-scope="project"]').disabled && !document.querySelector('[data-scope="folder"]').disabled`));
+});
+
+// Ambiti, file fuori indice, nessun risultato e testo non salvato, su una soluzione finta.
+const sln = join(base, "Mercato");
+const files = {
+  "Mercato.slnx": `<Solution><Project Path="App/App.csproj" /><Folder Name="/prove/"><Project Path="Test/Test.csproj" /></Folder></Solution>`,
+  ".gitignore": "*.log\n",
+  "App/App.csproj": "<Project />",
+  "App/Pagine/Ordini.razor": "<h1>trova ordine</h1>\n",
+  "App/Servizi/Ordini.cs": "class Ordini\n{\n    // trova ordine\n}\n",
+  "App/bin/Debug/App.xml": "<x>trova ordine</x>\n",
+  "App/obj/Vecchio.cs": "// trova ordine\n",
+  "App/oggi.log": "trova ordine\n",
+  "App/.nascosta/Segreto.cs": "// trova ordine\n",
+  "Test/Test.csproj": "<Project />",
+  "Test/OrdiniTest.cs": "// trova ordine\n",
+  "docs/Note.md": "trova ordine\n",
+  "../Fuori/Esterno.cs": "// trova ordine\n",
+};
+for (const [p, t] of Object.entries(files)) {
+  mkdirSync(join(sln, p, ".."), { recursive: true });
+  writeFileSync(join(sln, p), t);
+}
+writeFileSync(join(sln, "App/dati.bin"), Buffer.from("trova ordine\0\x01\x02"));
+execFileSync("git", ["init", "-q"], { cwd: sln });
+execFileSync("cmd", ["/C", "mklink", "/J", join(sln, "App", "collegamento"), join(base, "Fuori")]);
+await pilota({ repo: sln, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "dati2") }, async ({ js, until, cdp, text, shot, key, type }) => {
+  await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await js(`
+    window.qs = (s) => document.querySelector(s);
+    window.scope = (s) => qs('[data-scope="' + s + '"]');
+    window.paths = () => [...new Set([...document.querySelectorAll(".hit span")].map((s) => s.title))].sort().join();
+    window.find = (t) => { const q = qs("#q"); qs("#info").textContent = ""; q.value = t; q.dispatchEvent(new Event("input")); };
+    window.rerun = () => { qs("#info").textContent = ""; };
+  `);
+  const done = () => until(`qs("#info").textContent.includes("risultati") || qs("#info").textContent.includes("errore")`);
+  await js(`qs("#btn-search").click(); find("trova ordine")`);
+  await done();
+  check("REQ-142 seconda riga con Soluzione, Progetto, Cartella e la casella a destra", (await js(`[...document.querySelectorAll(".scope button")].map((b) => b.textContent).join() + "|" + qs(".scope label").textContent`)) === "Soluzione,Progetto,Cartella|Includi file fuori indice"
+    && (await js(`qs(".scope").getBoundingClientRect().top > qs("#q").getBoundingClientRect().bottom && qs(".scope label").getBoundingClientRect().right > qs("#scope-path").getBoundingClientRect().right`)));
+  check("REQ-143 all'apertura l'ambito è Soluzione; senza elemento scelto Progetto e Cartella sono disattivati", await js(`scope("solution").classList.contains("on") && scope("project").disabled && scope("folder").disabled`));
+  await until(`paths() === "App/Pagine/Ordini.razor,App/Servizi/Ordini.cs,Test/OrdiniTest.cs,docs/Note.md"`).catch(() => {});
+  check("REQ-143 REQ-144 Soluzione cerca in tutto il progetto, senza i file fuori indice", (await js(`paths()`)) === "App/Pagine/Ordini.razor,App/Servizi/Ordini.cs,Test/OrdiniTest.cs,docs/Note.md", await js(`paths()`));
+  check("REQ-144 la casella è spenta all'inizio", !(await js(`qs("#offindex").checked`)));
+  await js(`rerun(); qs("#offindex").click()`);
+  await done();
+  await sleep(300);
+  await shot("ricerca-fuori-indice");
+  const all = await js(`paths()`);
+  check("REQ-144 con la casella entrano bin, obj, ignorati e nascosti", ["App/bin/Debug/App.xml", "App/obj/Vecchio.cs", "App/oggi.log", "App/.nascosta/Segreto.cs"].every((p) => all.includes(p)), all);
+  check("REQ-144 REQ-152 binari esclusi e nessun collegamento seguito fuori dal progetto", !all.includes("dati.bin") && !all.includes("Esterno.cs"), all);
+  await js(`rerun(); qs("#offindex").click()`);
+  await done();
+
+  // REQ-149: nessun risultato, elenco e anteprima vuoti.
+  check("c'è l'anteprima del primo risultato", await js(`!!qs("#preview .cm-editor")`));
+  await js(`find("questo testo non c'è")`);
+  await done();
+  check("REQ-149 0 risultati, elenco e anteprima vuoti", (await text("#info")).startsWith("0 risultati in ") && (await js(`document.querySelectorAll(".hit").length + qs("#preview").children.length`)) === 0, await text("#info"));
+  await key("Escape");
+
+  // Elemento scelto nell'albero: Progetto e Cartella.
+  await js(`qs("#btn-expand").click()`);
+  await until(`!!qs('#tree .row[data-path="App/Pagine/Ordini.razor"]')`);
+  await js(`qs('#tree .row[data-path="App/Pagine/Ordini.razor"]').click(); qs("#btn-search").click(); find("trova ordine")`);
+  await done();
+  check("REQ-143 riaperta, l'ambito torna Soluzione", await js(`scope("solution").classList.contains("on") && !scope("project").disabled && !scope("folder").disabled`));
+  check("REQ-143 accanto ai pulsanti il percorso della cartella", (await text("#scope-path")) === "Mercato/App/Pagine", await text("#scope-path"));
+  await js(`rerun(); scope("project").click()`);
+  await done();
+  await until(`paths() === "App/Pagine/Ordini.razor,App/Servizi/Ordini.cs"`).catch(() => {});
+  check("REQ-143 Progetto cerca nel progetto .NET dell'elemento scelto", (await js(`paths()`)) === "App/Pagine/Ordini.razor,App/Servizi/Ordini.cs", await js(`paths()`));
+  await js(`rerun(); scope("folder").click()`);
+  await done();
+  await until(`paths() === "App/Pagine/Ordini.razor"`).catch(() => {});
+  await shot("ricerca-cartella");
+  check("REQ-143 Cartella cerca nella cartella dell'elemento scelto", (await js(`paths()`)) === "App/Pagine/Ordini.razor" && (await js(`scope("folder").classList.contains("on")`)), await js(`paths()`));
+
+  // REQ-147: Invio apre il file alla riga trovata e l'albero si apre sul file.
+  await js(`rerun(); scope("solution").click(); find("// trova ordine")`);
+  await done();
+  await until(`[...document.querySelectorAll(".hit span")].some((s) => s.title === "App/Servizi/Ordini.cs")`);
+  await js(`[...document.querySelectorAll(".hit")].find((h) => h.querySelector("span").title === "App/Servizi/Ordini.cs").click()`);
+  await sleep(150);
+  await key("Enter");
+  await until(`qs(".ftab.on .name")?.textContent === "Ordini.cs"`);
+  await sleep(300);
+  check("REQ-147 Invio chiude la ricerca e apre il file alla riga trovata", !(await js(`qs("#search").open`)) && (await text("#editor .cm-activeLine")).trim() === "// trova ordine", await text("#editor .cm-activeLine"));
+  check("REQ-147 l'albero si apre sul file", (await js(`qs("#tree .row.sel")?.dataset.path`)) === "App/Servizi/Ordini.cs");
+
+  // REQ-153: il testo non salvato non compare nei risultati (salvataggio sospeso perché il file è cambiato su disco).
+  await js(`qs("#editor .cm-content").focus()`);
+  await key("Home", { ctrl: true });
+  await type("// testo non salvato\n");
+  writeFileSync(join(sln, "App/Servizi/Ordini.cs"), "class Ordini\n{\n    // trova ordine, cambiato su disco\n}\n");
+  await until(`qs("#notice")?.textContent.includes("cambiato su disco")`);
+  await js(`qs("#btn-search").click(); find("testo non salvato")`);
+  await done();
+  check("REQ-153 il testo non salvato non compare", (await text("#info")).startsWith("0 risultati"), await text("#info"));
+  await js(`find("cambiato su disco")`);
+  await done();
+  check("REQ-153 si cerca il contenuto su disco", (await text("#info")).startsWith("1 risultati"), await text("#info"));
+  await key("Escape");
 });
 await sleep(500);
 rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

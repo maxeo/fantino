@@ -7,6 +7,8 @@ export interface AppMenuEvents {
   pickFolder: () => void;
   recents: () => void;
   search: () => void;
+  /** Falso senza progetto aperto (REQ-36). */
+  searchable: () => boolean;
   /** Falso se il progetto attivo non si può chiudere. */
   closable: () => boolean;
   closeProject: () => void;
@@ -19,7 +21,7 @@ export function setupAppMenu(on: AppMenuEvents): void {
     { label: "Apri soluzione...", run: on.pickSolution },
     { label: "Apri cartella...", run: on.pickFolder },
     { label: "Progetti recenti", run: on.recents },
-    { label: "Cerca nei file", keys: "Ctrl+Shift+F", separator: true, run: on.search },
+    { label: "Cerca nei file", keys: "Ctrl+Shift+F", separator: true, disabled: !on.searchable(), run: on.search },
     { label: "Chiudi progetto", separator: true, disabled: !on.closable(), run: on.closeProject },
     { label: "Esci", run: on.exit },
   ]);

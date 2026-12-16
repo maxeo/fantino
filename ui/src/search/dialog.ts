@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { el as $, readFile } from "../api";
+import { el as $, fullPath, readFile } from "../api";
 import { Viewer } from "../editor/viewer";
+import type { Scopes } from "./scope";
 
 interface Hit { path: string; line: number; endLine: number; text: string }
 
@@ -27,21 +28,24 @@ export class SearchDialog {
   private current = -1;
   private run = 0;
   private timer = 0;
+  /** Ambito scelto (REQ-142, REQ-143) e cartelle possibili, lette all'apertura. */
+  private scope = "solution";
+  private scopes: Scopes = {};
+  private scopeButtons = [...this.dialog.querySelectorAll<HTMLButtonElement>("[data-scope]")];
 
-  constructor(private root: () => string, private open: (path: string, line: number, endLine: number) => void) {
+  /** `scopes`: progetto .NET e cartella dell'elemento scelto nell'albero o della scheda attiva. */
+  constructor(private root: () => string, private open: (path: string, line: number, endLine: number) => void, private readScopes: () => Scopes) {
     this.rows.className = "rows";
     this.list.append(this.rows);
     this.list.addEventListener("scroll", () => this.draw());
     new ResizeObserver(() => this.draw()).observe(this.list);
-    for (const id of ["q", "mask", "case", "word", "regex"]) {
-      $(id).addEventListener("input", () => {
-        // I risultati mostrati non valgono più: Invio non deve aprirli.
-        this.run++;
-        this.hits = [];
-        this.current = -1;
-        clearTimeout(this.timer);
-        this.timer = window.setTimeout(() => this.search(), 120);
-      });
+    for (const id of ["q", "mask", "case", "word", "regex", "offindex"]) $(id).addEventListener("input", () => this.restart());
+    for (const b of this.scopeButtons) {
+      b.onclick = () => {
+        this.scope = b.dataset.scope!;
+        this.paintScope();
+        this.restart();
+      };
     }
     this.dialog.addEventListener("close", () => {
       this.run++;
@@ -52,7 +56,7 @@ export class SearchDialog {
     this.dialog.addEventListener("keydown", (e) => {
       // Con un testo su più righe le frecce muovono il cursore; Alt+frecce scorre sempre i risultati.
       const typing = this.box.value.includes("\n") && !e.altKey;
-      if (e.key === "Enter" && e.shiftKey) return;
+      if (e.key === "Enter" && (e.shiftKey || e.target instanceof HTMLButtonElement)) return;
       if (typing && e.key.startsWith("Arrow")) return;
       if (e.key === "ArrowDown") this.select(this.current + 1);
       else if (e.key === "ArrowUp") this.select(this.current - 1);
@@ -64,7 +68,13 @@ export class SearchDialog {
 
   /** `selection`: testo selezionato nell'editor, anche su più righe, da cercare subito. */
   show(selection = ""): void {
-    if (!this.dialog.open) this.dialog.showModal();
+    if (!this.dialog.open) {
+      // All'apertura l'ambito è Soluzione; Progetto e Cartella dipendono dall'elemento scelto.
+      this.scopes = this.readScopes();
+      this.scope = "solution";
+      this.paintScope();
+      this.dialog.showModal();
+    }
     if (selection.trim()) this.box.value = selection;
     void this.search();
     this.fit();
@@ -75,6 +85,44 @@ export class SearchDialog {
   reset(): void {
     this.dialog.close();
     this.box.value = "";
+    $<HTMLInputElement>("offindex").checked = false;
+  }
+
+  /** I risultati mostrati non valgono più: Invio non deve aprirli. */
+  private restart(): void {
+    this.run++;
+    this.hits = [];
+    this.current = -1;
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.search(), 120);
+  }
+
+  private paintScope(): void {
+    const { project, folder } = this.scopes;
+    for (const b of this.scopeButtons) {
+      const s = b.dataset.scope;
+      b.disabled = (s === "project" && project === undefined) || (s === "folder" && folder === undefined);
+      b.classList.toggle("on", s === this.scope);
+    }
+    const path = $("scope-path");
+    const root = this.root();
+    const name = root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+    path.textContent = folder === undefined ? "" : folder ? `${name}/${folder}` : name;
+    path.title = folder === undefined ? "" : fullPath(root, folder);
+    path.classList.toggle("on", this.scope === "folder");
+  }
+
+  /** Cartella in cui cercare, relativa alla root; vuota per tutto il progetto. */
+  private scopeDir(): string {
+    if (this.scope === "project") return this.scopes.project ?? "";
+    if (this.scope === "folder") return this.scopes.folder ?? "";
+    return "";
+  }
+
+  /** Senza risultati anche l'anteprima resta vuota (REQ-149). */
+  private clearPreview(): void {
+    this.preview?.destroy();
+    this.preview = undefined;
   }
 
   private fit(): void {
@@ -96,19 +144,25 @@ export class SearchDialog {
     this.clear();
     this.list.scrollTop = 0;
     $("info").textContent = "";
-    if (text.length < 2) return;
+    if (text.length < 2) return this.clearPreview();
     const started = performance.now();
     const channel = new Channel<Hit[]>();
     channel.onmessage = (hits) => { if (run === this.run) this.add(hits, text); };
-    const query = { text, mask: $<HTMLInputElement>("mask").value, caseSensitive: on("case"), word: on("word"), regex: on("regex"), limit: LIMIT };
+    const query = {
+      text, mask: $<HTMLInputElement>("mask").value, caseSensitive: on("case"), word: on("word"), regex: on("regex"), limit: LIMIT,
+      scope: this.scopeDir(), all: on("offindex"),
+    };
     try {
-      const n = await invoke<number>("search", { query, hits: channel });
+      const n = await invoke<number>("search", { root: this.root(), query, hits: channel });
       if (run !== this.run) return;
+      if (!this.hits.length) this.clearPreview();
       const more = n >= LIMIT ? "+" : "";
       const shown = n > SHOWN ? `, mostrati i primi ${SHOWN}` : "";
       $("info").textContent = `${n}${more} risultati in ${Math.round(performance.now() - started)} ms${shown}`;
     } catch (e) {
-      if (run === this.run) $("info").textContent = String(e);
+      if (run !== this.run) return;
+      $("info").textContent = String(e);
+      this.clearPreview();
     }
   }
 

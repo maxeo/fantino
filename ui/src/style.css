@@ -127,6 +127,16 @@ dialog::backdrop { background: #0006; }
 #q { flex: 1; resize: none; max-height: 120px; white-space: pre; line-height: 18px; font-family: var(--mono); }
 #mask { width: 160px; }
 #info { padding: 0 12px 6px; color: var(--muted); font-size: 12px; }
+/* Ambito della ricerca: pulsanti alternativi, cartella scelta e file fuori indice */
+.scope { display: flex; gap: 10px; align-items: center; padding: 0 10px 8px; }
+.seg { flex: none; display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 2px 12px; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--sel); box-shadow: inset 0 -2px var(--line); }
+#scope-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 12px; }
+#scope-path.on { color: var(--muted); }
+.scope label { flex: none; display: flex; align-items: center; gap: 5px; }
+.scope input { margin: 0; }
 #hits { flex: 1; overflow: auto; border-block: 1px solid var(--border); }
 #hits .rows { position: relative; }
 .hit { position: absolute; inset-inline: 0; display: flex; gap: 12px; padding: 0 12px; height: 24px; line-height: 24px; }
@@ -135,6 +145,26 @@ dialog::backdrop { background: #0006; }
 .hit span { color: var(--muted); font-size: 12px; }
 .hit mark { background: #6b5a24; color: inherit; }
 #preview { height: 42%; overflow: hidden; background: var(--editor); }
+
+/* Senza progetto: i pulsanti per aprirne uno al centro */
+#welcome { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: var(--editor); }
+#welcome button { min-width: 200px; padding: 6px 16px; background: var(--border); }
+#welcome button:hover { background: #4a4b4e; }
+
+/* Ricerca dei file per nome */
+#names { position: fixed; z-index: 10; top: 76px; left: 50%; transform: translateX(-50%); width: min(640px, 80vw); padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); box-shadow: 0 8px 24px #000a; }
+#names input { width: 100%; padding: 5px 9px; }
+#names-list { overflow: auto; margin-top: 6px; }
+#names-list .rows { position: relative; }
+#names-list .rows > * { position: absolute; left: 0; right: 0; }
+#names-list > .empty { padding: 4px 8px; }
+.nrow { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 4px; white-space: nowrap; }
+.nrow:hover { background: #2b2b2d; }
+.nrow.sel { background: var(--sel); box-shadow: inset 2px 0 var(--line); }
+.nrow .ic { margin: 0; }
+.nrow .name { flex: none; }
+.nrow .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 12px; }
+.nrow mark { background: #6b5a24; color: inherit; }
 
 /* Schede dei file */
 #filetabs { flex: none; display: flex; height: 32px; background: var(--bg); border-bottom: 1px solid var(--border); }

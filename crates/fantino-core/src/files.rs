@@ -1,15 +1,17 @@
 //! Elenco e lettura dei file di una repo.
 use ignore::WalkBuilder;
 use serde::Serialize;
-use std::{io, path::{Component, Path, PathBuf}};
+use std::{ffi::OsStr, io, path::{Component, Path, PathBuf}};
+
+/// Cartelle sempre fuori indice.
+pub(crate) fn skipped(name: &OsStr) -> bool {
+    matches!(name.to_str(), Some(".git" | "bin" | "obj" | "node_modules"))
+}
 
 /// Walker comune: rispetta .gitignore, salta bin, obj e .git, mostra i file nascosti.
 pub(crate) fn walker(root: &Path) -> WalkBuilder {
     let mut b = WalkBuilder::new(root);
-    b.hidden(false).filter_entry(|e| {
-        !(e.file_type().is_some_and(|t| t.is_dir())
-            && matches!(e.file_name().to_str(), Some(".git" | "bin" | "obj" | "node_modules")))
-    });
+    b.hidden(false).filter_entry(|e| !(e.file_type().is_some_and(|t| t.is_dir()) && skipped(e.file_name())));
     b
 }
 

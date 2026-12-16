@@ -23,9 +23,9 @@ export class Tabs {
     addMenu((target) => this.menu(target));
   }
 
-  /** Vero se la scheda attiva si può chiudere: l'ultima rimasta non si chiude. */
+  /** Vero se la scheda attiva si può chiudere: l'ultima rimasta non si chiude, e senza progetto non c'è (REQ-36). */
   get closable(): boolean {
-    return this.list.length > 1;
+    return !!this.active && this.list.length > 1;
   }
 
   activate(p: Recent): void {

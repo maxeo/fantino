@@ -61,6 +61,11 @@ export class Tree {
     }
   }
 
+  /** Chiave dell'elemento scelto, vuota se non c'è: serve agli ambiti della ricerca (REQ-143). */
+  get selection(): string {
+    return this.selected;
+  }
+
   /** Cosa è aperto e selezionato, per ritrovarlo tornando sul progetto. */
   snapshot(): TreeState {
     return { expanded: [...this.expanded], selected: this.selected, top: this.restoreTop ?? this.rows.top };

@@ -13,9 +13,13 @@ import type { Tab } from "./files/tab";
 import { setupAppMenu } from "./menu/appmenu";
 import "./menu/clipboard";
 import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
+import { hideEmpty, showEmpty } from "./projects/empty";
 import { ProjectMenu } from "./projects/menu";
+import { type Launch, setupRequests } from "./projects/requests";
 import { Tabs } from "./projects/tabs";
 import { SearchDialog } from "./search/dialog";
+import { NameSearch } from "./search/names";
+import { scopesOf } from "./search/scope";
 import { setupWindow } from "./window";
 
 /** Ogni quanto, al massimo, si ricontrollano gli altri progetti. */
@@ -28,6 +32,7 @@ const left = new Map<string, Left>();
 
 const status = (text: string) => { el("status").textContent = text; };
 const files = new Files({ shown: (t, restoring) => void shown(t, restoring), status });
+/** Assente finché non si apre un progetto (REQ-36). */
 let repo!: Repo;
 let git = NO_STATUS;
 /** Perché lo stato Git non si legge, da mostrare nella vista Modifiche. */
@@ -87,7 +92,16 @@ const list = new ChangesList(el("tree"), {
   switchTo: (p) => void openProject(p.path),
   status,
 });
-const search = new SearchDialog(() => repo.project.root, openFile);
+/** File della scheda attiva, se è del progetto attivo. */
+const activePath = () => (files.active?.root === repo.project.root ? files.active.path : undefined);
+const search = new SearchDialog(() => repo.project.root, openFile, () => scopesOf(repo, tree.selection, activePath()));
+const names = new NameSearch(() => repo?.files ?? [], openFile, () => files.focus());
+/** Ctrl+Shift+F e «Cerca nei file»: senza progetto non c'è nulla da cercare. */
+function openSearch(): void {
+  if (!repo) return;
+  names.close();
+  search.show(files.selectedText());
+}
 setupMarkdown({ open: openFile, status });
 setupBlame({ status });
 const tabs = new Tabs(el("tabs"), {
@@ -143,6 +157,7 @@ function setView(v: string): void {
 
 const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-view]")];
 async function draw(locate = false): Promise<void> {
+  if (!repo) return paintStrip();
   for (const b of buttons) b.classList.toggle("on", b.dataset.view === view);
   el("btn-all").classList.toggle("on", all);
   el("btn-all").hidden = el("btn-locate").hidden = view === "changes";
@@ -289,6 +304,8 @@ async function onChanged(structure: boolean): Promise<void> {
 }
 
 function enter(next: Repo): void {
+  hideEmpty();
+  names.close();
   projectId++;
   structureId++;
   statusId++;
@@ -371,7 +388,7 @@ function expand(open: boolean): void {
 }
 el("btn-expand").onclick = () => expand(true);
 el("btn-collapse").onclick = () => expand(false);
-el("btn-search").onclick = () => search.show(files.selectedText());
+el("btn-search").onclick = openSearch;
 el("strip-project").onclick = () => stripClick(true);
 el("strip-changes").onclick = () => stripClick(false);
 el("st-changes").onclick = () => void openColumn("changes");
@@ -386,7 +403,8 @@ setupAppMenu({
   pickSolution: () => void projects.pick("pick_solution"),
   pickFolder: () => void projects.pick("pick_folder"),
   recents: () => void projects.show(el("btn-menu")),
-  search: () => search.show(files.selectedText()),
+  search: openSearch,
+  searchable: () => !!repo,
   closable: () => tabs.closable,
   closeProject: () => void tabs.closeActive(),
   exit: () => void getCurrentWindow().close(),
@@ -406,7 +424,9 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (busy && ctrl && ["KeyS", "KeyF", "KeyR", "F4"].includes(e.code)) e.preventDefault();
-  else if (ctrl && e.shiftKey && e.code === "KeyF") search.show(files.selectedText());
+  else if (ctrl && e.shiftKey && e.code === "KeyF") openSearch();
+  // REQ-156: ricerca dei file per nome.
+  else if (ctrl && e.shiftKey && e.code === "KeyN") { if (repo && !modal && !busy) names.show(); }
   else if (ctrl && !e.shiftKey && e.code === "KeyS") void files.saveAll().then(status);
   else if (ctrl && !e.shiftKey && e.key === "F4") { if (!modal) void files.closeActive(); }
   else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) {
@@ -438,4 +458,13 @@ await setupWindow(async () => {
   }
 });
 await listen<boolean>("repo-changed", (e) => void switching.then(() => onChanged(e.payload)));
-await openProject(await invoke<string>("start_path"));
+// REQ-33 - REQ-38: progetto indicato, recente più nuovo o nessun progetto; il messaggio resta nella barra di stato.
+const start = await invoke<Launch>("start");
+if (start.path) await openProject(start.path);
+if (!repo) showEmpty({ pickSolution: () => void projects.pick("pick_solution"), pickFolder: () => void projects.pick("pick_folder") });
+if (start.warning) status(start.warning);
+// REQ-39: progetti indicati da lanci successivi, nella stessa finestra.
+await setupRequests(async (l) => {
+  if (l.path) await openProject(l.path);
+  if (l.warning) status(l.warning);
+});
