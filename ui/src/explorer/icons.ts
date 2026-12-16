@@ -8,6 +8,14 @@ const EXT: Record<string, [string, string]> = {
   ps1: [">_", "blue"], sh: [">_", "green"], cmd: [">_", "gray"], bat: [">_", "gray"], py: ["Py", "yellow"], rs: ["Rs", "orange"], toml: ["T", "gray"],
   vb: ["VB", "blue"], fs: ["F#", "blue"], less: ["#", "blue"], jsx: ["JS", "yellow"], cjs: ["JS", "yellow"], tsx: ["TS", "blue"],
   xsl: ["<>", "orange"], xslt: ["<>", "orange"], xsd: ["<>", "orange"], nuspec: ["<>", "orange"], manifest: ["<>", "orange"], htm: ["<>", "orange"],
+  // Linguaggi di REQ-186
+  go: ["Go", "blue"], c: ["C", "blue"], h: ["H", "purple"], cpp: ["C++", "blue"], cc: ["C++", "blue"], cxx: ["C++", "blue"], hpp: ["H", "purple"],
+  java: ["J", "orange"], kt: ["Kt", "purple"], kts: ["Kt", "purple"], scala: ["Sc", "red"], dart: ["Dt", "blue"], swift: ["Sw", "orange"],
+  rb: ["Rb", "red"], php: ["PHP", "purple"], lua: ["Lu", "blue"], pl: ["Pl", "blue"], r: ["R", "blue"], jl: ["Ju", "purple"], hs: ["Hs", "purple"],
+  erl: ["Er", "red"], clj: ["Cj", "green"], groovy: ["Gy", "blue"], gradle: ["G", "green"], pas: ["Pa", "blue"], sass: ["#", "pink"],
+  proto: ["Pb", "green"], tex: ["Tx", "green"], diff: ["+-", "green"], patch: ["+-", "green"], vue: ["V", "green"], svelte: ["S", "orange"],
+  mts: ["TS", "blue"], cts: ["TS", "blue"], jsonc: ["{}", "yellow"], psm1: [">_", "blue"], psd1: [">_", "blue"], bash: [">_", "green"], zsh: [">_", "green"],
+  fsx: ["F#", "blue"], fsi: ["F#", "blue"], axaml: ["<>", "blue"],
 };
 
 const PAGE = "M3.5 1h5.8L12.5 4v9h-9zM9.2 1v3.1h3.2";
@@ -50,8 +58,8 @@ draw("video", "purple", "mp4 webm mkv mov avi wmv");
 draw("font", "gray", "ttf otf woff woff2 eot");
 draw("database", "orange", "db sqlite sqlite3 mdf ldf mdb accdb bak");
 draw("lock", "gray", "lock");
-draw("settings", "gray", "editorconfig ini env conf cfg settings ruleset iss reg dockerfile makefile npmrc");
-draw("git", "orange", "gitignore gitattributes gitmodules gitkeep");
+draw("settings", "gray", "editorconfig ini env conf cfg settings ruleset iss reg dockerfile makefile npmrc properties");
+draw("git", "orange", "gitignore gitattributes gitmodules gitkeep gitconfig");
 
 export type Icon = "folder" | "solution" | "project" | "file";
 

@@ -39,7 +39,7 @@ Il codice è scritto in buona parte da agenti, quindi contano soprattutto la let
 - Schede, modifica, salvataggio, annulla, cerca e sostituisci nel file.
 - Codifica e fine riga originali sempre conservati.
 - Se un file cambia su disco, per esempio per mano di un agente, la scheda si aggiorna da sola. Se ci sono modifiche non salvate, il programma chiede cosa fare.
-- Colorazione: C#, Razor, csproj, XML, JSON, HTML, CSS, JavaScript, TypeScript, PowerShell, Python, YAML, Markdown.
+- Colorazione: C#, Razor, csproj, XML, JSON, HTML, CSS, JavaScript, TypeScript, PowerShell, Python, YAML, Markdown e, caricati solo quando servono, gli altri linguaggi più comuni.
 
 ### Progetti
 - Menu in alto a sinistra: apri soluzione, apri cartella, progetto aperto e cronologia dei recenti, importata da Rider al primo avvio.

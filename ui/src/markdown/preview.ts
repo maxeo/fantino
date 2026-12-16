@@ -1,6 +1,7 @@
 // Anteprima di un file Markdown accanto al testo o al suo posto (REQ-119 - REQ-129). Si carica solo quando serve.
 import "./preview.css";
 import type { EditorView } from "@codemirror/view";
+import type { Language } from "@codemirror/language";
 import { highlightCode } from "@lezer/highlight";
 import { type ImageError, el, previewLink, openUrl, readImage } from "../api";
 import { codeLanguage, colors } from "../editor/setup";
@@ -255,20 +256,28 @@ export class Preview {
   private complete(found: Found, t: FileTab): void {
     for (const { el: code, lang } of found.code) {
       const l = codeLanguage(lang);
-      if (!l) continue;
-      const text = code.textContent ?? "";
-      if (text.length > 100_000) continue;
-      code.replaceChildren();
-      code.classList.add("md-lang");
-      highlightCode(text, l.parser.parse(text), colors, (s, cls) => {
-        if (!cls) return void code.append(s);
-        const span = document.createElement("span");
-        span.className = cls;
-        span.textContent = s;
-        code.append(span);
-      }, () => code.append("\n"));
+      if (l instanceof Promise) {
+        // Il blocco resta di un colore finché il linguaggio non arriva; se nel frattempo l'anteprima è stata
+        // ridisegnata o svuotata, il vecchio blocco non è più nella pagina e non si tocca (REQ-187).
+        void l.then((ready) => { if (ready && code.isConnected) this.paint(code, ready); });
+      } else if (l) this.paint(code, l);
     }
     for (const { box, src, alt } of found.images) this.image(box, src, alt, t);
+  }
+
+  /** Colora il blocco con il linguaggio `l`. */
+  private paint(code: HTMLElement, l: Language): void {
+    const text = code.textContent ?? "";
+    if (text.length > 100_000) return;
+    code.replaceChildren();
+    code.classList.add("md-lang");
+    highlightCode(text, l.parser.parse(text), colors, (s, cls) => {
+      if (!cls) return void code.append(s);
+      const span = document.createElement("span");
+      span.className = cls;
+      span.textContent = s;
+      code.append(span);
+    }, () => code.append("\n"));
   }
 
   private image(box: HTMLElement, src: string, alt: string, t: FileTab): void {

@@ -1,92 +1,69 @@
 // Parti comuni a tutti gli editor: linguaggi, colori e tema.
-import { Compartment, EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, lineNumbers, rectangularSelection } from "@codemirror/view";
-import { HighlightStyle, Language, StreamLanguage, foldGutter, syntaxHighlighting } from "@codemirror/language";
-import { css } from "@codemirror/legacy-modes/mode/css";
-import { javascript, json, typescript } from "@codemirror/legacy-modes/mode/javascript";
-import { html, xml } from "@codemirror/legacy-modes/mode/xml";
-import { powerShell } from "@codemirror/legacy-modes/mode/powershell";
-import { python } from "@codemirror/legacy-modes/mode/python";
-import { shell } from "@codemirror/legacy-modes/mode/shell";
-import { yaml } from "@codemirror/legacy-modes/mode/yaml";
+import { HighlightStyle, type Language, foldGutter, syntaxHighlighting } from "@codemirror/language";
+import { getChunks, getOriginalDoc, updateOriginalDoc } from "@codemirror/merge";
 import { tags as t } from "@lezer/highlight";
 import { boxSelection } from "./box";
-import { csharp } from "./csharp";
-import { razor } from "./razor";
+import { codeKind, fileKind, load } from "./languages";
 
-const XML = ["xml", "csproj", "props", "targets", "config", "resx", "xaml", "svg"];
 /** Un solo linguaggio per tipo di file, condiviso da tutte le schede. */
 const languages = new Map<string, Extension>();
 
-function create(ext: string): Extension {
-  if (ext === "razor" || ext === "cshtml") return razor;
-  if (ext === "cs") return csharp;
-  if (ext === "css") return StreamLanguage.define(css);
-  if (ext === "js" || ext === "mjs" || ext === "cjs") return StreamLanguage.define(javascript);
-  if (ext === "ts") return StreamLanguage.define(typescript);
-  if (ext === "py") return StreamLanguage.define(python);
-  if (ext === "md") return lazy(ext, () => import("../markdown/language").then((m) => m.markdown));
-  if (ext === "json") return StreamLanguage.define(json);
-  if (ext === "html") return StreamLanguage.define(html);
-  if (ext === "ps1") return StreamLanguage.define(powerShell);
-  if (ext === "yml" || ext === "yaml") return StreamLanguage.define(yaml);
-  if (XML.includes(ext)) return StreamLanguage.define(xml);
-  return [];
-}
-
 export function language(path: string): Extension {
-  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
-  let l = languages.get(ext);
+  const kind = fileKind(path);
+  if (!kind) return [];
+  let l = languages.get(kind);
   if (!l) {
-    l = create(ext);
-    if (!Array.isArray(l) || l.length) languages.set(ext, l);
+    const found = load(kind);
+    l = found instanceof Promise ? lazy(kind, found) : found ?? [];
+    languages.set(kind, l);
   }
   return l;
 }
 
-/** Linguaggio caricato solo quando serve: fino ad allora il testo resta senza colori. */
-function lazy(ext: string, load: () => Promise<Extension>): Extension {
+/** Linguaggio caricato solo quando serve (REQ-187): fino ad allora il testo resta senza colori. */
+function lazy(kind: string, loading: Promise<Language | undefined>): Extension {
   const slot = new Compartment();
   return [slot.of([]), ViewPlugin.define((view) => {
     let alive = true;
-    void load().then((l) => {
-      languages.set(ext, l);
-      if (alive) view.dispatch({ effects: slot.reconfigure(l) });
+    void loading.then((l) => {
+      languages.set(kind, l ?? []);
+      if (!alive || !l) return;
+      const effects: StateEffect<unknown>[] = [slot.reconfigure(l)];
+      // Il confronto disegna le righe tolte una volta sola: si ricalcola perché prendano i colori.
+      if (getChunks(view.state)) {
+        const doc = getOriginalDoc(view.state);
+        effects.push(updateOriginalDoc.of({ doc, changes: ChangeSet.of({ from: 0, to: doc.length, insert: doc }, doc.length) }));
+      }
+      view.dispatch({ effects });
     });
     return { destroy: () => { alive = false; } };
   })];
 }
 
-/** Nomi dei blocchi di codice Markdown (REQ-115) che non coincidono con l'estensione dei file. */
-const ALIASES: Record<string, string> = {
-  csharp: "cs", "c#": "cs", cshtml: "razor", javascript: "js", mjs: "js", jsx: "js", typescript: "ts", tsx: "ts", python: "py",
-  powershell: "ps1", ps: "ps1", pwsh: "ps1", yml: "yaml", htm: "html", bash: "sh", shell: "sh", zsh: "sh",
-};
-let sh: Language | undefined;
-
-/** Linguaggio di un blocco di codice dal testo dopo i tre apici; `undefined` se non è riconosciuto. */
-export function codeLanguage(info: string): Language | undefined {
-  const name = info.trim().split(/[\s{,]/)[0].toLowerCase();
-  const ext = Object.hasOwn(ALIASES, name) ? ALIASES[name] : name;
-  // I file .sh restano senza colori: la shell serve solo nei blocchi di codice.
-  if (ext === "sh") return (sh ??= StreamLanguage.define(shell));
-  if (!ext || ext === "md") return undefined;
-  const l = language(`x.${ext}`);
-  return l instanceof Language ? l : undefined;
+/** Linguaggio di un blocco di codice dal testo dopo i tre apici (REQ-115): subito se è pronto, altrimenti la promessa
+ * del suo arrivo; `undefined` se non è riconosciuto. */
+export function codeLanguage(info: string): Language | Promise<Language | undefined> | undefined {
+  const kind = codeKind(info);
+  return kind ? load(kind) : undefined;
 }
 
 // Colori dell'editor di Darcula Solid; dove il tema non li ridefinisce valgono quelli di Darcula.
 export const colors = HighlightStyle.define([
   { tag: t.keyword, color: "#cc7832", fontWeight: "bold" },
   { tag: [t.typeName, t.standard(t.typeName), t.atom, t.bool], color: "#cc7832", fontWeight: "bold" },
-  { tag: [t.string, t.special(t.string)], color: "#8ea765" },
+  { tag: [t.string, t.special(t.string), t.regexp], color: "#8ea765" },
   { tag: t.comment, color: "#8a8a8a", fontStyle: "italic" },
   { tag: t.number, color: "#6897bb" },
-  { tag: t.function(t.variableName), color: "#ffc66d" },
+  { tag: [t.function(t.variableName), t.macroName], color: "#ffc66d" },
   { tag: [t.propertyName, t.special(t.variableName)], color: "#a782bb" },
   { tag: [t.tagName, t.angleBracket], color: "#e8bf6a" },
   { tag: t.attributeName, color: "#bababa" },
   { tag: t.meta, color: "#bbb529" },
+  // Righe aggiunte e tolte dei diff, come nella vista Modifiche.
+  { tag: t.inserted, color: "#73a763" },
+  { tag: t.deleted, color: "#d1605c" },
   // Markdown
   { tag: t.heading, color: "#cc7832", fontWeight: "bold" },
   { tag: t.strong, fontWeight: "bold" },

@@ -16,7 +16,7 @@ Nasce per chi trova Rider troppo pesante quando deve solo consultare il codice, 
 - Modifica dei file in schede, con salvataggio automatico, più cursori, cerca e sostituisci; codifica e fine riga restano quelli originali
 - Se un file cambia su disco mentre lo si modifica, Fantino chiede quale versione tenere
 - Ricerca in tutti i file con `Ctrl+Shift+F`, anche di blocchi su più righe, con anteprima; ricerca dei file per nome con `Ctrl+Shift+N`
-- Colorazione di C#, Razor, XML, JSON, HTML, CSS, JavaScript, PowerShell, YAML e Markdown, tema scuro
+- Colorazione di C#, Razor, XML, JSON, HTML, CSS, JavaScript, TypeScript, Python, Rust, Go, C e C++, Java, PHP, SQL, shell e molti altri linguaggi, ognuno caricato solo quando serve; tema scuro
 - Anteprima dei file Markdown
 - Elenco dei file modificati rispetto all'ultimo commit, con righe aggiunte e tolte e confronto; stessi colori e numeri nell'albero
 - Blame di Git accanto alle righe
