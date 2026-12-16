@@ -41,7 +41,7 @@ export class ProjectMenu {
     };
     const now = list.filter((p) => p.path === this.current());
     const others = list.filter((p) => p.path !== this.current());
-    this.menu.replaceChildren(pick("Apri soluzione...", "pick_solution"), pick("Apri cartella...", "pick_folder"), span("section", "Progetto aperto"), ...now.map(item), span("section", "Recenti"), ...others.map(item));
+    this.menu.replaceChildren(pick("Apri soluzione...", "pick_solution"), pick("Apri cartella...", "pick_folder"), span("section", "Progetto aperto"), ...now.map(item), ...(others.length ? [span("section", "Recenti")] : []), ...others.map(item));
     this.menu.style.left = `${Math.min(el("btn-project").offsetLeft, innerWidth - 460)}px`;
     this.menu.showPopover();
   }

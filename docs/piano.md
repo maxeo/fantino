@@ -138,7 +138,7 @@ Dopo l'ottimizzazione, nelle stesse prove: memoria privata tra 105 e 150 MB, cam
 | Colorazione Razor imprecisa | Risolto nella fase 0 con un colorante scritto da noi. Il parser pronto (`tree-sitter-razor`) falliva sul 79% dei file |
 | Utilizzi imprecisi per metodi con lo stesso nome | L'indice leggero riconosce i nomi, non i tipi: i casi dubbi sono segnalati come "possibili". Se non basta, si valuta Roslyn da accendere a richiesta |
 | `netcoredbg` non compatibile con la versione di .NET in uso | Provato su una piccola app .NET 10: breakpoint con condizione, passo, variabili ed espressioni funzionano. Da riprovare con SkySd |
-| Differenze su Linux e Mac | Non ancora provato. Su Linux la pagina usa WebKitGTK invece di WebView2: colori, memoria e scorciatoie vanno verificati. Le app WinForms si avviano solo su Windows |
+| Differenze su Linux e Mac | Su Ubuntu (WSL, desktop XFCE) il prototipo funziona: schede, ricerca, recenti, pulsanti della finestra, finestra di scelta cartella. Avvio 0,35-0,38 s, circa 410 MB in totale (PSS). Le icone vanno disegnate in SVG, perché le emoji possono mancare. Mac non provato. Le app WinForms si avviano solo su Windows |
 | Il progetto cresce fino a diventare un altro Rider | Ciò che è fuori dal capitolo 3 richiede una decisione esplicita |
 
 ## 7. Esclusioni
