@@ -1,10 +1,10 @@
-// Misura tempi, RAM e CPU su sky-sd-net e salva le schermate della ricerca.
-// Uso: node tools/misura.mjs <repo> <cartella schermate> [opzioni WebView2]
+// Misura tempi, RAM e CPU su una repo e salva le schermate della ricerca.
+// Uso: node tools/misura.mjs <repo> <cartella schermate> <file.cs> <file.razor> [opzioni WebView2]
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pilota, sleep } from "./pilota.mjs";
 
-const [repo, out, args] = process.argv.slice(2);
+const [repo, out, cs, razor, args] = process.argv.slice(2);
 await pilota({ repo, out, args }, async ({ js, until, shot, text, ram }) => {
   const search = async (query, mask = "") => {
     await js(`{ if (!document.getElementById("search").open) document.getElementById("btn-search").click();
@@ -23,14 +23,14 @@ await pilota({ repo, out, args }, async ({ js, until, shot, text, ram }) => {
   };
   await sleep(4000);
   console.log("a vuoto:", ram());
-  await search("propri");
-  await search("class DocumentoProvider", "DocumentoProvider.cs");
+  await search("string");
+  await search("class", basename(cs));
   await openFirst();
   await shot("csharp");
-  await search("@foreach", "LottiTab.razor");
+  await search("</", basename(razor));
   await openFirst();
   await shot("razor");
-  const blocco = readFileSync(join(repo, "src/SkySdApp/Business/Entities/Barcode.cs"), "utf8").replace(/\r\n/g, "\n").split("\n").slice(47, 54).join("\n").trim();
+  const blocco = readFileSync(join(repo, cs), "utf8").replace(/\r\n/g, "\n").split("\n").slice(0, 7).join("\n").trim();
   await search(blocco);
   await sleep(400);
   await shot("blocco");

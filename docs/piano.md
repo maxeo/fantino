@@ -1,10 +1,10 @@
 # Fantino - piano dell'IDE leggero per progetti .NET
 
-Cartella: `D:\fantino`. Stato: **fase 0 conclusa**, in attesa del via per la fase 1. 16/12/2026.
+Stato: **fase 0 conclusa**, in attesa del via per la fase 1. 16/12/2026.
 
 ## 1. Obiettivo
 
-Un programma Windows leggero per il lavoro quotidiano sui progetti .NET: leggere il codice, cercare, navigare, fare piccole modifiche, gestire Git e NuGet, compilare e avviare. Rider resta installato per refactoring e analisi avanzata.
+Un programma leggero per il lavoro quotidiano sui progetti .NET: leggere il codice, cercare, navigare, fare piccole modifiche, gestire Git e NuGet, compilare e avviare. Rider resta installato per refactoring e analisi avanzata.
 
 Il codice è scritto in buona parte da agenti, quindi contano soprattutto la lettura, la revisione delle modifiche e la possibilità per un agente di mostrare qualcosa nella finestra aperta.
 
@@ -13,7 +13,7 @@ Il codice è scritto in buona parte da agenti, quindi contano soprattutto la let
 | Tema | Decisione |
 |---|---|
 | Tecnologia | Logica in Rust, interfaccia Tauri + CodeMirror |
-| Utenti | Uso personale su più PC, forse in seguito i colleghi |
+| Utenti | Uso personale su più PC, forse in seguito altre persone |
 | Finestra | Una sola, con cambio rapido di repo |
 | Piattaforme | Windows, Linux e, in seguito, Mac |
 | Tema | Darcula Solid, con i colori presi dal tema di Rider |
@@ -65,7 +65,7 @@ Il codice è scritto in buona parte da agenti, quindi contano soprattutto la let
 ### Build, avvio e debug
 - Pulsanti Compila, Avvia, Avvia con debugger e Ferma, con output ed errori cliccabili.
 - Configurazioni di avvio con argomenti e variabili d'ambiente.
-- Stesse regole di `sky-debug`: app avviata con `netcoredbg`, cartella WebView2 separata, chiusura della sola app interessata prima di ricompilare.
+- App avviata con `netcoredbg`, cartella WebView2 separata, chiusura della sola app interessata prima di ricompilare.
 - L'utente da impersonare si chiede a ogni avvio e non viene riproposto in automatico.
 - In una fase successiva: breakpoint, passo passo, stack e variabili.
 
@@ -91,19 +91,19 @@ Il codice è scritto in buona parte da agenti, quindi contano soprattutto la let
 
 | Fase | Contenuto | È conclusa quando |
 |---|---|---|
-| **0. Prototipo** | Albero, un file aperto, ricerca; prova di `netcoredbg` con SkySd | Sono misurati RAM, avvio e ricerca, la colorazione Razor è accettabile e si decide se proseguire |
-| **1. Leggere e cercare** | Doppia vista, schede, colorazione, ricerca, cambio repo, apertura da CLI | Si può consultare `sky-sd-net` senza Rider |
+| **0. Prototipo** | Albero, un file aperto, ricerca; prova di `netcoredbg` | Sono misurati RAM, avvio e ricerca, la colorazione Razor è accettabile e si decide se proseguire |
+| **1. Leggere e cercare** | Doppia vista, schede, colorazione, ricerca, cambio repo, apertura da CLI | Si può consultare un progetto reale senza Rider |
 | **2. Modificare e Git** | Modifica, salvataggio, diff, commit, fetch, pull, push, branch, cronologia, blame | Un ciclo modifica-commit-push si fa tutto da qui |
-| **3. Avviare e agenti** | Build, avvio, debugger attaccato, MCP, percorso a tappe, installer | SkySd parte col debugger su un PC senza la cartella `tools` |
-| **4. NuGet** | Gestione pacchetti, poi aggiornamento su più repo | Un pacchetto Skynet si aggiorna in più repo con esito per ognuna |
-| **5. Navigazione** | Indice, definizione, utilizzi, classe madre e derivate | I salti sono corretti su un campione di casi reali di `sky-sd-net` |
-| **6. Breakpoint** | Breakpoint, passo passo, stack, variabili | Si ferma e si ispeziona un metodo di SkySd |
+| **3. Avviare e agenti** | Build, avvio, debugger attaccato, MCP, percorso a tappe, installer | Un'app reale parte col debugger su un PC appena installato |
+| **4. NuGet** | Gestione pacchetti, poi aggiornamento su più repo | Un pacchetto interno si aggiorna in più repo con esito per ognuna |
+| **5. Navigazione** | Indice, definizione, utilizzi, classe madre e derivate | I salti sono corretti su un campione di casi reali |
+| **6. Breakpoint** | Breakpoint, passo passo, stack, variabili | Si ferma e si ispeziona un metodo di un'app reale |
 
 Ogni fase produce una versione utilizzabile.
 
 ## 5. Obiettivi di leggerezza
 
-Valori proposti, da confermare con le misure della fase 0 su `sky-sd-net` (circa 3.400 file, 560 mila righe tra C# e Razor).
+Valori proposti, da confermare con le misure della fase 0 su un progetto reale (circa 3.400 file, 560 mila righe tra C# e Razor).
 
 | Misura | Obiettivo |
 |---|---|
@@ -115,7 +115,7 @@ Come riferimento, `git grep` sull'intero repo ha impiegato 0,3 secondi.
 
 ### Risultati della fase 0
 
-Misure su questo PC con `sky-sd-net`, il 16/12/2026.
+Misure su un PC Windows con lo stesso progetto, il 16/12/2026.
 
 | Misura | Obiettivo | Risultato |
 |---|---|---|
@@ -137,7 +137,7 @@ Dopo l'ottimizzazione, nelle stesse prove: memoria privata tra 105 e 150 MB, cam
 | WebView2 consuma troppo | Misurato nella fase 0, vedi capitolo 5. La logica è separata, quindi l'interfaccia si può cambiare |
 | Colorazione Razor imprecisa | Risolto nella fase 0 con un colorante scritto da noi. Il parser pronto (`tree-sitter-razor`) falliva sul 79% dei file |
 | Utilizzi imprecisi per metodi con lo stesso nome | L'indice leggero riconosce i nomi, non i tipi: i casi dubbi sono segnalati come "possibili". Se non basta, si valuta Roslyn da accendere a richiesta |
-| `netcoredbg` non compatibile con la versione di .NET in uso | Provato su una piccola app .NET 10: breakpoint con condizione, passo, variabili ed espressioni funzionano. Da riprovare con SkySd |
+| `netcoredbg` non compatibile con la versione di .NET in uso | Provato su una piccola app .NET 10: breakpoint con condizione, passo, variabili ed espressioni funzionano. Da riprovare con un'app grande |
 | Differenze su Linux e Mac | Su Ubuntu (WSL, desktop XFCE) il prototipo funziona: schede, ricerca, recenti, pulsanti della finestra, finestra di scelta cartella. Avvio 0,35-0,38 s, circa 410 MB in totale (PSS). Le icone vanno disegnate in SVG, perché le emoji possono mancare. Mac non provato. Le app WinForms si avviano solo su Windows |
 | Il progetto cresce fino a diventare un altro Rider | Ciò che è fuori dal capitolo 3 richiede una decisione esplicita |
 
