@@ -202,14 +202,18 @@ export class Tree {
     return true;
   }
 
+  private pathKey(path: string): string {
+    return this.nodes.repo.project.root.includes("\\") ? path.toLowerCase() : path;
+  }
+
   /** Colora i file modificati e nuovi e mostra le righe cambiate, anche nei file già visibili. */
   mark(changes: Change[]): void {
-    this.changes = new Map(changes.map((c) => [c.path, c]));
+    this.changes = new Map(changes.map((c) => [this.pathKey(c.path), c]));
     // Le somme delle cartelle si preparano qui, una volta: ogni riga disegnata ne legge una sola.
     this.sums = new Map();
     for (const c of changes) {
       if (!counted(c) || !(c.added! + c.removed!)) continue;
-      for (let dir = c.path; dir; ) {
+      for (let dir = this.pathKey(c.path); dir; ) {
         dir = dir.slice(0, Math.max(dir.lastIndexOf("/"), 0));
         const s = this.sums.get(dir) ?? [0, 0];
         this.sums.set(dir, [s[0] + c.added!, s[1] + c.removed!]);
@@ -324,11 +328,11 @@ export class Tree {
     }
     row.append(arrow, icon(node.icon, node.name), name);
     if (node.note) row.append(span("note", node.note));
-    const change = node.path ? this.changes.get(node.path) : undefined;
+    const change = node.path ? this.changes.get(this.pathKey(node.path)) : undefined;
     if (node.path) row.dataset.path = node.path;
     if (change) row.classList.add(change.kind);
     // REQ-182: cartelle, progetti .NET e file principali chiusi mostrano la somma di ciò che contengono.
-    const sum = l.open ? undefined : node.group ? this.total([node.path!, ...node.group]) : node.sum !== undefined ? this.sums.get(node.sum) : undefined;
+    const sum = l.open ? undefined : node.group ? this.total([node.path!, ...node.group]) : node.sum !== undefined ? this.sums.get(this.pathKey(node.sum)) : undefined;
     const shown = sum ? counts(sum[0], sum[1]) : change ? counts(change.added, change.removed) : undefined;
     if (shown) {
       // Con la colonna stretta si accorcia il nome, non i numeri.
@@ -345,7 +349,7 @@ export class Tree {
   private total(paths: string[]): [number, number] | undefined {
     let added = 0, removed = 0;
     for (const p of paths) {
-      const c = this.changes.get(p);
+      const c = this.changes.get(this.pathKey(p));
       if (c && counted(c)) {
         added += c.added!;
         removed += c.removed!;

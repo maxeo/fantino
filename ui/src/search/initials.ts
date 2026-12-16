@@ -10,7 +10,7 @@ function kind(c: string): number {
     if (u >= 48 && u <= 57) return DIGIT;
     return u === 46 || u === 45 || u === 95 || u === 32 ? SEPARATOR : OTHER;
   }
-  return /\p{Lu}|\p{Lt}/u.test(c) ? UPPER : /\p{L}/u.test(c) ? LETTER : OTHER;
+  return /\p{Lu}|\p{Lt}/u.test(c) ? UPPER : /\p{L}/u.test(c) ? LETTER : /\p{Nd}/u.test(c) ? DIGIT : OTHER;
 }
 
 /** Vero se le lettere di `query` compaiono in `lower` nello stesso ordine: scarta subito quasi tutti i nomi. */
@@ -29,11 +29,10 @@ export function initials(name: string, query: string, lower = name.toLowerCase()
   if (!query || !subsequence(lower, query)) return undefined;
   // Testo in minuscolo, inizio delle parole in quel testo e, se le posizioni non coincidono, carattere del nome per
   // ogni sua unità: «İ» in minuscolo diventa due unità, che rimandano entrambe allo stesso carattere.
-  let text = lower;
+  const text = lower;
   let from: number[] | undefined;
   const words: number[] = [];
   if (lower.length !== name.length) {
-    text = "";
     from = [];
   }
   let prev = OTHER;
@@ -41,7 +40,7 @@ export function initials(name: string, query: string, lower = name.toLowerCase()
     const wide = name.charCodeAt(i) >= 0xd800 && name.charCodeAt(i) < 0xdc00;
     const c = wide ? name.slice(i, i + 2) : name[i];
     const k = kind(c);
-    const start = from ? text.length : i;
+    const start = from ? from.length : i;
     // Comincia una parola: maiuscola, cifra dopo una lettera, qualsiasi carattere dopo `.`, `-`, `_` e spazio.
     if (i === 0 || k === UPPER || (k === DIGIT && (prev === UPPER || prev === LETTER)) || (prev === SEPARATOR && k !== SEPARATOR)) {
       words.push(start);
@@ -49,7 +48,6 @@ export function initials(name: string, query: string, lower = name.toLowerCase()
     if (from) {
       const l = c.toLowerCase();
       for (let n = 0; n < l.length; n++) from.push(i);
-      text += l;
     }
     prev = k;
     i += c.length;

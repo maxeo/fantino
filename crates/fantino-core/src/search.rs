@@ -66,7 +66,7 @@ pub(crate) fn excerpt(block: &str, found: Option<std::ops::Range<usize>>) -> (St
     let chars = |byte: usize| line[..byte].chars().count();
     let part = found
         .map(|f| (f.start.clamp(start, start + line.len()) - start, f.end.clamp(start, start + line.len()) - start))
-        .filter(|(a, b)| a < b)
+        .filter(|&(a, b)| a < b && line.is_char_boundary(a) && line.is_char_boundary(b))
         .map(|(a, b)| (chars(a), chars(b)));
     let skip = match part {
         Some((a, b)) if b > MAX_TEXT && a > CONTEXT => a - CONTEXT,
@@ -222,6 +222,7 @@ pub fn run(
         .case_insensitive(!q.case_sensitive)
         .word(q.word)
         .multi_line(true)
+        .crlf(true)
         .line_terminator((!multi_line).then_some(b'\n'))
         .build(&pattern)
         .map_err(|_| invalid_regex(&pattern))?;
@@ -412,6 +413,7 @@ mod tests {
         assert_eq!(at("    foo(bar)\r\n", "bar"), ("foo(bar)".to_string(), Some([4, 7])));
         assert_eq!(at("\t😀 x = città;\n", "città"), ("😀 x = città;".to_string(), Some([7, 12])));
         assert_eq!(at("\n  \n  primo\nsecondo\n", "\n  \n  primo\nsec"), ("primo".to_string(), Some([0, 5])));
+        assert_eq!(excerpt("è", Some(0..1)).1, None);
         assert_eq!(excerpt("  solo testo\n", None), ("solo testo".to_string(), None));
         let long = format!("{}TROVA fine", "a".repeat(400));
         assert_eq!(at(&long, "TROVA"), (format!("…{}TROVA fine", "a".repeat(CONTEXT)), Some([CONTEXT + 1, CONTEXT + 6])));
@@ -441,6 +443,15 @@ mod tests {
         assert_eq!(hits(Query { text: "CONTA".into(), ..Default::default() }), ["conta"]);
         assert!(hits(Query { text: "CONTA".into(), case_sensitive: true, ..Default::default() }).is_empty());
         assert_eq!(hits(Query { text: r"=\s*\w+\(".into(), regex: true, ..Default::default() }), ["= conta("]);
+        write(&dir, "a.cs", "prima\r\ncittà\r\nfine\r\n");
+        let regex = |t: &str| hits(Query { text: t.into(), regex: true, ..Default::default() });
+        assert_eq!(regex(r"^(città)$"), ["città"]);
+        assert_eq!(regex("^città$\n^fine$"), ["città"]);
+        std::fs::write(dir.join("a.cs"), b"citt\xe0\r\n").unwrap();
+        assert_eq!(regex(r"\bcittà$"), ["città"]);
+        let utf16 = "\u{feff}città\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+        std::fs::write(dir.join("a.cs"), utf16).unwrap();
+        assert_eq!(regex(r"\bcittà$"), ["città"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

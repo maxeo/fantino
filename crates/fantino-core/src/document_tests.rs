@@ -286,6 +286,9 @@ fn traduce_gli_errori_di_sistema() {
     assert_eq!(message(&Error::from(ErrorKind::IsADirectory)), "è una cartella");
     assert_eq!(message(&Error::new(ErrorKind::PermissionDenied, "percorso fuori dalla repo")), "percorso fuori dalla repo");
     assert_eq!(message(&Error::from_raw_os_error(if cfg!(windows) { 32 } else { 2 })), if cfg!(windows) { "file bloccato da un altro programma" } else { "file o cartella non trovati" });
+    assert_eq!(message(&Error::from(ErrorKind::NetworkUnreachable)), "rete non raggiungibile");
+    #[cfg(target_os = "linux")]
+    assert_eq!(message(&Error::from_raw_os_error(113)), "computer non raggiungibile");
     assert!(message(&Error::from(ErrorKind::Other)).starts_with("errore del sistema"));
     let d = dir("cartella-letta");
     assert_eq!(fs::read(&d).map_err(|e| message(&e)).unwrap_err(), if cfg!(windows) { "permessi mancanti" } else { "è una cartella" });

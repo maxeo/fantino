@@ -18,6 +18,7 @@ const files = {
   "bin/Debug/OrdiniService.xml": "<x/>\n",
   "obj/Vecchio.cs": "class Vecchio {}\n",
   ".interno/Segreto.cs": "class Segreto {}\n",
+  "Riepilogo٢.pdf": "",
   "Leggimi.md": "# Bottega\n",
   "İßProva.txt": "testo",
   "src/Presenze/GestionePresenze.cs": "class GestionePresenze {}\n",
@@ -73,7 +74,7 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   check("REQ-157 indice aggiornato a casella aperta", await js(`found().includes("Prova2.txt|")`));
   // Iniziali delle parole, in ordine e da una parola qualsiasi; prima chi inizia con il testo, poi chi lo contiene.
   const marked = () => js(`[...document.querySelectorAll("#names-list .nrow")].map((r) => r.querySelector(".name").textContent + ":" + [...r.querySelectorAll("mark")].map((m) => m.textContent).join("+")).join()`);
-  for (const [q, want] of [["GP", "GestionePresenze.cs:G+P"], ["gp", "GestionePresenze.cs:G+P"], ["gespre", "GestionePresenze.cs:Ges+Pre"], ["prescs", "GestionePresenze.cs:Pres+cs"], ["ip", "İßProva.txt:İ+P"]]) {
+  for (const [q, want] of [["r٢", "Riepilogo٢.pdf:R+٢"], ["GP", "GestionePresenze.cs:G+P"], ["gp", "GestionePresenze.cs:G+P"], ["gespre", "GestionePresenze.cs:Ges+Pre"], ["prescs", "GestionePresenze.cs:Pres+cs"], ["ip", "İßProva.txt:İ+P"]]) {
     await js(`search(${JSON.stringify(q)})`);
     check(`REQ-157 "${q}" per iniziali, con le lettere evidenziate`, (await marked()) === want, await marked());
   }

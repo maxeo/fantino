@@ -1,4 +1,4 @@
-import { type Recent, copyPath, showInFolder, span } from "../api";
+import { type Recent, copyPath, filesExist, showInFolder, span } from "../api";
 import { type MenuItem, addMenu } from "../menu/context";
 import { avatar } from "./menu";
 
@@ -39,9 +39,9 @@ export class Tabs {
   }
 
   /** Scheda del progetto con questo percorso, del file della soluzione o della cartella. */
-  find(path: string): Recent | undefined {
+  find(path: string, keep: (path: string) => boolean): Recent | undefined {
     const same = (a: string) => a === path || (a.includes("\\") && a.toLowerCase() === path.toLowerCase());
-    return this.list.find((t) => same(t.path) || same(t.root));
+    return this.list.find((t) => (same(t.path) || same(t.root)) && keep(t.path));
   }
 
   setBranch(branch: string): void {
@@ -83,7 +83,7 @@ export class Tabs {
     const fail = (e: unknown) => this.on.status(String(e));
     return [
       { label: "Copia percorso", run: () => void copyPath(t.root, rel).catch(fail) },
-      { label: "Mostra nella cartella", run: () => void showInFolder(t.root, rel).catch(fail) },
+      { label: "Mostra nella cartella", disabled: this.gone && t.path === this.active, run: () => void showInFolder(t.root, rel).catch(fail) },
       { label: "Chiudi le altre", separator: true, disabled: this.list.length < 2, run: () => void this.on.closing(() => this.closeOthers(t.path)) },
     ];
   }
@@ -104,7 +104,12 @@ export class Tabs {
         x.onclick = (e) => { e.stopPropagation(); void this.on.closing(() => this.close(t.path)); };
         tab.append(x);
       }
-      tab.onclick = () => { if (!on || this.gone) void this.on.open(t.path); };
+      tab.onclick = async () => {
+        if (!on || this.gone) return void this.on.open(t.path);
+        const rel = t.path.slice(t.root.length).replace(/^[\\/]+/, "");
+        const [exists] = await filesExist(t.root, [rel]).catch(() => [true]);
+        if (!exists && tab.isConnected) void this.on.open(t.path);
+      };
       tab.onauxclick = (e) => { if (e.button === 1) void this.on.closing(() => this.close(t.path)); };
       this.tabOf.set(tab, t);
       return tab;

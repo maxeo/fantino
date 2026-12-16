@@ -39,7 +39,7 @@ export class Saver {
     clearTimeout(tab.timer);
     const choice = tab.problem;
     return this.run(tab, async () => {
-      if (!tab.loaded || tab.readonly) return !this.dirty(tab);
+      if (!tab.loaded || tab.readonly || tab.missing) return !this.dirty(tab);
       const p = tab.problem;
       if (mode !== "auto" && p !== choice) return false;
       if (!this.dirty(tab) && mode === "auto") {
@@ -79,7 +79,10 @@ export class Saver {
       }
       if (now === tab.version) {
         // Il disco è tornato alla versione della scheda.
-        if (p?.kind === "changed" || p?.kind === "deleted") this.set(tab, undefined);
+        if (!tab.missing && (p?.kind === "changed" || p?.kind === "deleted")) {
+          this.set(tab, undefined);
+          if (this.dirty(tab)) this.schedule(tab);
+        }
         return;
       }
       if (p?.kind === "changed" && p.version === now && this.dirty(tab)) return;
@@ -101,7 +104,7 @@ export class Saver {
     const d = await readDoc(tab.root, tab.path, tab.readonly && !!tab.note).catch(() => undefined);
     if (!d) return;
     // Nel frattempo si può aver digitato o cambiato scheda: in quel caso non si tocca il testo.
-    if (!tab.live) return;
+    if (!tab.live || tab.missing) return;
     if (requested && requested !== this.doc(tab)) return;
     if (!requested && this.dirty(tab)) {
       this.set(tab, { kind: "changed", version: d.version });

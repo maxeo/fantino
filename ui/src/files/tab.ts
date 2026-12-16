@@ -18,6 +18,8 @@ export interface FileTab extends Common {
   kind: "file";
   /** Falso finché il file non è stato letto: le schede ritrovate all'avvio si leggono quando si mostrano. */
   loaded: boolean;
+  /** REQ-30: testo conservato finché non si riapre il progetto. */
+  missing?: boolean;
   /** Vero se il testo sta nell'editor montato; altrimenti sta in `stash`. */
   live: boolean;
   stash?: Stash;

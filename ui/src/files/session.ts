@@ -34,6 +34,8 @@ export class Files {
   /** Ultima scheda chiesta: le letture arrivate dopo un altro clic si ignorano. */
   private wanted?: Tab;
   private request = 0;
+  private visit = 0;
+  private missing = false;
   private diffRequest = 0;
   private loading = new WeakMap<FileTab, Promise<boolean>>();
   /** Testi del confronto mostrato, per ridisegnarlo solo se cambiano. */
@@ -53,6 +55,7 @@ export class Files {
   /** Passa alle schede di un altro progetto; quelle del progetto lasciato restano in memoria.
    * `missing`: il progetto non esiste più su disco e restano solo le schede con testo non salvato (REQ-30). */
   async enter(project: Recent, missing = false): Promise<void> {
+    ++this.visit;
     ++this.request;
     this.capture();
     void this.saveCurrent();
@@ -68,6 +71,8 @@ export class Files {
       s.tabs = s.tabs.filter((t) => t.kind === "file" && this.saver.dirty(t));
       if (!s.tabs.includes(s.active!)) s.active = s.tabs[0];
     }
+    this.missing = missing;
+    for (const t of fileTabs(s)) t.missing = missing;
     this.s = s;
     this.mounted = undefined;
     this.editor.clear();
@@ -84,14 +89,15 @@ export class Files {
   /** Apre un file del progetto attivo, o ne attiva la scheda. */
   async open(path: string, line?: number, endLine?: number): Promise<void> {
     const s = this.s;
-    if (!s) return;
+    if (!s || this.missing) return;
+    const visit = this.visit;
     const request = ++this.request;
     const started = performance.now();
     const find = () => fileTabs(s).find((t) => t.path === path);
     let t = find();
     if (!t) {
       const n = newFile(s.project.root, path);
-      if (!(await this.load(n)) || s !== this.s) return;
+      if (!(await this.load(n)) || visit !== this.visit) return;
       t = find() ?? n;
       if (t === n) s.tabs.push(n);
       if (request !== this.request) {
@@ -109,7 +115,7 @@ export class Files {
   /** Confronto con l'ultimo commit: c'è al massimo una scheda «(modifiche)» per progetto. */
   async openDiff(root: string, change: Change, project?: string): Promise<void> {
     const s = this.s;
-    if (!s) return;
+    if (!s || this.missing) return;
     let t = s.tabs.find((x): x is DiffTab => x.kind === "diff");
     if (t) Object.assign(t, { root, path: change.path, change, project, scroll: 0 });
     else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, scroll: 0 }));
@@ -143,7 +149,7 @@ export class Files {
         return;
       }
       if (this.mounted === t || this.wanted !== t || this.s !== s || !s.tabs.includes(t)) return;
-      this.editor.showFile(t.path, t.stash!, t.readonly, t.scroll, t.left);
+      this.editor.showFile(t.path, t.stash!, t.readonly || !!t.missing, t.scroll, t.left);
       Object.assign(t, { live: true, stash: undefined });
       this.mounted = t;
       if (line) this.editor.goTo(line, endLine);
@@ -414,7 +420,7 @@ export class Files {
     const gone = t.kind === "file" ? t.problem?.kind === "deleted" : t.change.kind === "deleted";
     return [
       { label: "Copia percorso", run: () => void copyPath(t.root, t.path).catch((e) => this.on.status(String(e))) },
-      { label: "Mostra nella cartella", disabled: gone, run: () => void showInFolder(t.root, t.path).catch((e) => this.on.status(String(e))) },
+      { label: "Mostra nella cartella", disabled: gone || this.missing, run: () => void showInFolder(t.root, t.path).catch((e) => this.on.status(String(e))) },
       { label: "Chiudi", keys: "Ctrl+F4", separator: true, run: () => void closing(() => this.close(t)) },
       { label: "Chiudi le altre", disabled: this.s.tabs.length < 2, run: () => void closing(() => this.closeOthers(t)) },
     ];

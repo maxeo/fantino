@@ -33,5 +33,6 @@ export function drawNotice(host: HTMLElement, tab: FileTab | undefined, dirty: b
     text.textContent = "Il file è stato eliminato dal disco";
     host.replaceChildren(text, button("Ricrea il file", on.recreate));
   }
+  if (tab?.missing) host.replaceChildren(text);
   host.hidden = false;
 }

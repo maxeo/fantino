@@ -16,7 +16,9 @@ const write = (p, t) => {
 };
 const lines = (n, word = "riga") => Array.from({ length: n }, (_, i) => `${word} ${i + 1}\n`).join("");
 const committed = {
-  "Bottega.slnx": `<Solution><Project Path="App/App.csproj" /><Project Path="Lib/Lib.csproj" /></Solution>`,
+  "Bottega.slnx": `<Solution><Project Path="app/App.csproj" /><Project Path="Lib/Lib.csproj" /><Project Path="Tutto.csproj" /><Project Path="App/Servizi/Interno.csproj" /></Solution>`,
+  "Tutto.csproj": "<Project/>",
+  "App/Servizi/Interno.csproj": "<Project/>",
   "App/App.csproj": "<Project>\n</Project>\n",
   "App/Pagine/Ordini.razor": lines(3),
   "App/Pagine/Ordini.razor.cs": lines(2),
@@ -62,6 +64,7 @@ await pilota({ repo: at("Bottega.slnx"), out: process.env.FANTINO_SHOTS ?? base,
   check("REQ-182 progetto .NET chiuso: somma di tutti i suoi file, anche nascosti, senza eliminati e binari", (await js(`counts("App")`)) === "+10 -2", await js(`counts("App")`));
   check("REQ-182 progetto senza righe cambiate: nessun numero", (await js(`counts("Lib")`)) === "");
   check("REQ-182 la radice della soluzione non mostra numeri", (await js(`counts("Bottega")`)) === "");
+  check("REQ-182 progetto nella radice e progetto annidato", await js(`counts("Tutto") === "+11 -2" && counts("Interno") === "+1 -1"`));
   await js(`toggle("App")`);
   await until(`!!row("Pagine")`);
   check("REQ-182 aperto, il progetto non mostra numeri", (await js(`counts("App")`)) === "");
@@ -75,6 +78,13 @@ await pilota({ repo: at("Bottega.slnx"), out: process.env.FANTINO_SHOTS ?? base,
   await until(`!!row("Ordini.razor.cs")`);
   check("REQ-182 file principale aperto: solo i suoi numeri", (await js(`counts("Ordini.razor")`)) === "+2 -1" && (await js(`counts("Ordini.razor.cs")`)) === "+3 -0" && (await js(`counts("Ordini.razor.css")`)) === "");
   await shot("righe-soluzione");
+  await js(`qs("#btn-filter").click(); qs("#filter-text").value = ".css"; qs("#filter-text").dispatchEvent(new Event("input"))`);
+  await until(`!!row("Ordini.razor.css") && !row("Ordini.razor.cs")`);
+  await js(`toggle("Ordini.razor")`);
+  await until(`!row("Ordini.razor.css")`);
+  check("REQ-182 il gruppo chiuso include i collegati esclusi dal filtro", await js(`counts("Ordini.razor") === "+5 -1"`));
+  await js(`qs("#filter-close").click()`);
+  await until(`!!row("Ordini.razor.cs")`);
 
   // Vista Cartelle: radice e cartelle chiuse.
   await js(`qs('[data-view="folders"]').click()`);

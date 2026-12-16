@@ -63,8 +63,8 @@ let openedInFilter = false;
 
 /** Percorso del file mostrato nella barra di stato. */
 async function shown(t: Tab | undefined, restoring = false): Promise<void> {
-  markdownShown(t);
-  blameShown(t);
+  markdownShown(missing ? undefined : t);
+  blameShown(missing ? undefined : t);
   el<HTMLButtonElement>("btn-locate").disabled = missing || !t || t.root !== repo.project.root;
   if (!t) {
     el("file").textContent = "";
@@ -370,7 +370,7 @@ async function readProject(path: string): Promise<Opened | undefined> {
     const kept = files.keeps(path);
     if (kept) return { project: kept, files: [], solution: null, gone: String(e) };
     // Il progetto attivo resta, anche se non esiste più: un'altra scheda lo sostituirà chiudendolo.
-    if (!missing || path !== repo.project.path) tabs.drop(path);
+    if (path !== repo?.project.path) tabs.drop(path);
     status(String(e));
     return;
   }
@@ -417,7 +417,7 @@ el("strip-changes").onclick = () => stripClick(false);
 el("st-changes").onclick = () => void openColumn("changes");
 // REQ-77: tastiera nell'albero e nella vista Modifiche; Esc torna al file senza chiudere la colonna.
 el("tree").addEventListener("keydown", (e) => {
-  if (e.target !== el("tree") || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (missing || e.target !== el("tree") || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === "Escape") files.focus();
   else if (!(view === "changes" ? list.key(e.key) : tree.key(e.key))) return;
   e.preventDefault();
@@ -490,8 +490,8 @@ if (start.warning) status(start.warning);
 // REQ-39: progetti indicati da lanci successivi, nella stessa finestra.
 await setupRequests(async (l) => {
   // REQ-30: il percorso non esiste più, ma la sua scheda ha testo non salvato da poter ancora leggere.
-  const kept = !l.path && l.asked ? tabs.find(l.asked) : undefined;
-  if (kept && files.keeps(kept.path)) return openProject(kept.path);
+  const kept = !l.path && l.asked ? tabs.find(l.asked, (p) => !!files.keeps(p)) : undefined;
+  if (kept) return openProject(kept.path);
   if (l.path) await openProject(l.path);
   if (l.warning) status(l.warning);
 });

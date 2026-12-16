@@ -280,8 +280,16 @@ pub fn message(e: &io::Error) -> String {
     use io::ErrorKind::*;
     match (e.raw_os_error(), e.kind()) {
         (None, _) if e.get_ref().is_some() => e.to_string(),
+        #[cfg(windows)]
         (Some(32 | 33), _) => "file bloccato da un altro programma".into(),
-        (Some(39 | 112), _) | (_, StorageFull | QuotaExceeded) => "disco pieno".into(),
+        #[cfg(windows)]
+        (Some(39 | 112), _) => "disco pieno".into(),
+        (_, StorageFull) => "disco pieno".into(),
+        (_, QuotaExceeded) => "quota di spazio esaurita".into(),
+        (_, NetworkUnreachable | NetworkDown) => "rete non raggiungibile".into(),
+        (_, HostUnreachable) => "computer non raggiungibile".into(),
+        (_, BrokenPipe) => "comunicazione interrotta".into(),
+        (_, DirectoryNotEmpty) => "cartella non vuota".into(),
         (_, NotFound) => "file o cartella non trovati".into(),
         (_, PermissionDenied) => "permessi mancanti".into(),
         (_, ReadOnlyFilesystem) => "disco in sola lettura".into(),

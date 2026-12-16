@@ -16,8 +16,10 @@ const scorte = join(base, "Scorte");
 const files = {
   "Officina/a.txt": "primo\n",
   "Officina/b.txt": "secondo\n",
+  "Officina/lento.txt": "lettura in corso\n",
   "Officina/src/c.cs": "class C {}\n",
   "Magazzino/m.txt": "magazzino\n",
+  "Magazzino/note.md": "# Note\n",
   "Scorte/s.txt": "scorte\n",
 };
 for (const [p, t] of Object.entries(files)) {
@@ -98,6 +100,14 @@ await pilota({ repo: magazzino, out: base, data, recent: [magazzino, scorte] }, 
   check("REQ-86 tre schede, due con il segno di avviso", (await js(`ftabs().join()`)) === "a.txt,b.txt,c.cs" && (await js(`document.querySelectorAll(".ftab .warn").length`)) === 2);
 
   // Si passa a Magazzino e Officina viene spostata.
+  await js(`const original = window.fetch;
+    window.fetch = async (url, init) => {
+      const result = await original(url, init);
+      if (String(url).endsWith("/read_doc")) await new Promise((ok) => { window.release = ok; });
+      return result;
+    };
+    openRow("lento.txt")`);
+  await until(`!!window.release`);
   await js(`tab("Magazzino").click()`);
   await until(`active() === "Magazzino" && !!row("m.txt")`);
   await move(officina, spostata);
@@ -110,6 +120,9 @@ await pilota({ repo: magazzino, out: base, data, recent: [magazzino, scorte] }, 
   check("REQ-30 la scheda del progetto resta ed è attiva", (await js(`tabs().join()`)) === "Magazzino,Officina" && (await js(`active()`)) === "Officina");
   check("REQ-30 albero vuoto", (await js(`rows()`)) === 0, String(await js(`rows()`)));
   check("REQ-30 solo le schede con testo non salvato", (await js(`ftabs().join()`)) === "a.txt,b.txt", await js(`ftabs().join()`));
+  await js(`window.fetch = original; release()`);
+  await sleep(200);
+  check("REQ-30 una lettura tardiva non riapre una scheda salvata", (await js(`ftabs().join()`)) === "a.txt,b.txt");
   await js(`ftab("a.txt").click()`);
   await until(`qs(".ftab.on .name")?.textContent === "a.txt" && text().includes("mio testo")`);
   check("REQ-30 il testo non salvato si legge", (await js(`text()`)).startsWith("mio testo primo"), await js(`text()`));
@@ -131,9 +144,8 @@ await pilota({ repo: magazzino, out: base, data, recent: [magazzino, scorte] }, 
   await sleep(200);
   check("REQ-30 niente ricerca su un progetto che non esiste", await js(`!qs("#search").open && qs("#names").hidden`));
 
-  // Ricrea il file non può ricreare la cartella: il testo resta.
-  await js(`[...qs("#notice").querySelectorAll("button")].find((b) => b.textContent === "Ricrea il file")?.click()`);
-  await sleep(500);
+  await key("z", { ctrl: true });
+  check("REQ-30 il recupero non permette di annullare il testo o ricreare il file", await js(`text().includes("mio testo") && !qs("#notice button")`));
   check("REQ-101 «Ricrea il file» non ricrea la cartella del progetto", !existsSync(officina) && (await js(`text()`)).includes("mio testo"));
 
   // Il testo si perde solo con la conferma: chiusura della scheda del file, poi della finestra.
@@ -170,6 +182,9 @@ await pilota({ repo: magazzino, out: base, data, recent: [magazzino, scorte] }, 
   await until(`qs(".ftab.on .name")?.textContent === "a.txt" && notice().includes("cambiato su disco")`);
   check("REQ-30 REQ-99 il testo non salvato c'è ancora e il disco non è stato toccato", (await js(`text()`)).includes("mio testo") && readFileSync(join(officina, "a.txt"), "utf8") === "esterno\n");
   check("REQ-30 comandi del progetto di nuovo attivi", await js(`!qs("#btn-filter").disabled && !qs("#btn-search").disabled`));
+  chmodSync(join(officina, "b.txt"), 0o666);
+  await sleep(3200);
+  check("REQ-94 al ritorno del file identico si salva anche senza cambiare scheda", readFileSync(join(officina, "b.txt"), "utf8").startsWith("altro testo"));
 
   // Il progetto sparisce di nuovo e lo si chiude: «Chiudi senza salvare» perde il testo, come previsto.
   await js(`tab("Magazzino").click()`);
@@ -189,12 +204,48 @@ await pilota({ repo: magazzino, out: base, data, recent: [magazzino, scorte] }, 
   await until(`active() === "Scorte" && !!row("s.txt")`);
   await js(`openRow("s.txt")`);
   await until(`qs(".ftab.on .name")?.textContent === "s.txt"`);
+  const solution = join(scorte, "Prodotti.slnx");
+  writeFileSync(solution, "<Solution/>");
+  await launch([solution]);
+  await until(`active() === "Prodotti"`);
+  await js(`qs('[data-view="folders"]').click()`);
+  await until(`!!row("s.txt")`);
+  await js(`openRow("s.txt")`);
+  await until(`text().includes("scorte")`);
+  await js(`qs("#editor .cm-content").focus()`);
+  await type("rimane ");
+  writeFileSync(join(scorte, "s.txt"), "diverso\n");
+  await until(`notice().includes("cambiato")`);
   await js(`tab("Magazzino").click()`);
   await until(`active() === "Magazzino"`);
   rmSync(scorte, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await launch([scorte]);
+  await until(`active() === "Prodotti" && text().includes("rimane")`);
+  check("REQ-39 tra cartella e soluzione si recupera quella con testo non salvato", await js(`rows() === 0`));
+  await js(`tab("Magazzino").click()`);
+  await until(`active() === "Magazzino"`);
   await js(`tab("Scorte").click()`);
   await until(`!tab("Scorte")`);
   check("REQ-30 senza testo non salvato la scheda sparisce e resta il progetto di prima", (await js(`active()`)) === "Magazzino" && (await text("#status")) === `${scorte} non esiste più`, await text("#status"));
+  await js(`openRow("note.md")`);
+  await until(`text().includes("# Note") && qs("#mdpreview")?.hidden === false`);
+  await js(`qs("#editor .cm-content").focus()`);
+  await type("bozza ");
+  writeFileSync(join(magazzino, "note.md"), "esterno\n");
+  await until(`notice().includes("cambiato")`);
+  await move(magazzino, join(base, "Altrove"));
+  await js(`tab("Magazzino").click()`);
+  await until(`qs("#btn-search").disabled && rows() === 0 && text().includes("bozza")`);
+  await js(`qs("#strip-changes").click(); qs("#file").click();
+    window.dispatchEvent(new KeyboardEvent("keydown", { altKey: true, code: "Digit1" }));
+    qs("#editor .cm-gutters").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))`);
+  check("REQ-30 progetto attivo scomparso, testo visibile senza anteprima, blame o modifiche", await js(`!qs("#editor").hidden && qs("#mdpreview").hidden && !qs("#menu:popover-open") && !rows() && text().includes("bozza")`));
+  await js(`qs("#win-close").click()`);
+  await until(`!!qs("dialog.confirm[open]")`);
+  const both = await text("dialog.confirm .list");
+  check("REQ-31 due progetti mancanti nella stessa conferma", ["Magazzino", "note.md", "Prodotti", "s.txt"].every((s) => both.includes(s)), both);
+  await key("Escape");
+  await until(`!document.body.inert && text().includes("bozza")`);
   check("nessun errore nella pagina", (await js(`errors.length`)) === 0, await js(`errors.join(" | ")`));
 });
 
