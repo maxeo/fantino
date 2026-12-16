@@ -206,7 +206,7 @@ fn main() {
             // La finestra si crea qui per dare all'interfaccia l'accesso agli appunti senza richieste del sistema.
             let config = app.config().app.windows.first().cloned().ok_or("finestra mancante")?;
             let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.enable_clipboard_access().build()?;
-            memory::release_when_minimized(&w);
+            memory::release_when_unused(&w);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

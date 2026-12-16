@@ -99,7 +99,8 @@ dialog::backdrop { background: #0006; }
 #mask { width: 160px; }
 #info { padding: 0 12px 6px; color: var(--muted); font-size: 12px; }
 #hits { flex: 1; overflow: auto; border-block: 1px solid var(--border); }
-.hit { display: flex; gap: 12px; padding: 0 12px; height: 24px; line-height: 24px; }
+#hits .rows { position: relative; }
+.hit { position: absolute; inset-inline: 0; display: flex; gap: 12px; padding: 0 12px; height: 24px; line-height: 24px; }
 .hit.sel { background: var(--sel); box-shadow: inset 2px 0 var(--line); }
 .hit code { flex: 1; overflow: hidden; white-space: pre; text-overflow: ellipsis; font: 12.5px/24px var(--mono); }
 .hit span { color: var(--muted); font-size: 12px; }

@@ -6,6 +6,12 @@ interface Hit { path: string; line: number; endLine: number; text: string }
 
 const LIMIT = 2000;
 const SHOWN = 500;
+/** Altezza di una riga dei risultati, come in style.css. */
+const ROW = 24;
+/** Righe pronte sopra e sotto quelle visibili. */
+const AROUND = 10;
+/** Attesa in millisecondi prima di caricare l'anteprima. */
+const PREVIEW = 60;
 
 export class SearchDialog {
   private dialog = $<HTMLDialogElement>("search");
@@ -13,12 +19,20 @@ export class SearchDialog {
   private list = $("hits");
   /** Creata alla prima ricerca e liberata alla chiusura. */
   private preview?: Viewer;
+  private rows = document.createElement("div");
+  /** Righe presenti nella pagina, per posizione nell'elenco. */
+  private shown = new Map<number, HTMLElement>();
+  private firstLine = "";
   private hits: Hit[] = [];
   private current = -1;
   private run = 0;
   private timer = 0;
 
   constructor(private root: () => string, private open: (path: string, line: number, endLine: number) => void) {
+    this.rows.className = "rows";
+    this.list.append(this.rows);
+    this.list.addEventListener("scroll", () => this.draw());
+    new ResizeObserver(() => this.draw()).observe(this.list);
     for (const id of ["q", "mask", "case", "word", "regex"]) {
       $(id).addEventListener("input", () => {
         // I risultati mostrati non valgono più: Invio non deve aprirli.
@@ -31,8 +45,7 @@ export class SearchDialog {
     }
     this.dialog.addEventListener("close", () => {
       this.run++;
-      this.hits = [];
-      this.list.replaceChildren();
+      this.clear();
       this.preview?.destroy();
       this.preview = undefined;
     });
@@ -80,9 +93,8 @@ export class SearchDialog {
     this.fit();
     const text = this.box.value;
     const on = (id: string) => $<HTMLInputElement>(id).checked;
-    this.hits = [];
-    this.current = -1;
-    this.list.replaceChildren();
+    this.clear();
+    this.list.scrollTop = 0;
     $("info").textContent = "";
     if (text.length < 2) return;
     const started = performance.now();
@@ -101,39 +113,76 @@ export class SearchDialog {
   }
 
   private add(hits: Hit[], text: string): void {
-    const firstLine = text.split("\n").map((l) => l.trim()).find(Boolean) ?? text;
-    for (const h of hits) {
-      const i = this.hits.push(h) - 1;
-      if (i >= SHOWN) continue;
-      const row = document.createElement("div");
-      row.className = "hit";
-      const code = document.createElement("code");
-      const at = h.text.toLowerCase().indexOf(firstLine.toLowerCase());
-      if (at < 0) code.textContent = h.text;
-      else {
-        const mark = document.createElement("mark");
-        mark.textContent = h.text.slice(at, at + firstLine.length);
-        code.append(h.text.slice(0, at), mark, h.text.slice(at + firstLine.length));
-      }
-      const where = document.createElement("span");
-      where.textContent = `${h.path.slice(h.path.lastIndexOf("/") + 1)} ${h.line}`;
-      where.title = h.path;
-      row.append(code, where);
-      row.onclick = () => this.select(i);
-      row.ondblclick = () => this.accept();
-      this.list.append(row);
+    this.firstLine = text.split("\n").map((l) => l.trim()).find(Boolean) ?? text;
+    for (const h of hits) this.hits.push(h);
+    this.draw();
+    if (this.current < 0) void this.select(0);
+  }
+
+  private clear(): void {
+    this.hits = [];
+    this.current = -1;
+    this.shown.clear();
+    this.rows.replaceChildren();
+    this.rows.style.height = "0";
+  }
+
+  /** Nella pagina ci sono solo le righe visibili e poche altre attorno: centinaia di righe per ricerca costano decine di MB. */
+  private draw(): void {
+    const n = Math.min(this.hits.length, SHOWN);
+    this.rows.style.height = `${n * ROW}px`;
+    const { scrollTop, clientHeight } = this.list;
+    const from = Math.max(0, Math.floor(scrollTop / ROW) - AROUND);
+    const to = Math.min(n, Math.ceil((scrollTop + clientHeight) / ROW) + AROUND);
+    for (const [i, row] of this.shown) {
+      if (i >= from && i < to) continue;
+      row.remove();
+      this.shown.delete(i);
     }
-    if (this.current < 0) this.select(0);
+    for (let i = from; i < to; i++) {
+      if (this.shown.has(i)) continue;
+      const row = this.row(i);
+      this.shown.set(i, row);
+      this.rows.append(row);
+    }
+  }
+
+  private row(i: number): HTMLElement {
+    const h = this.hits[i];
+    const row = document.createElement("div");
+    row.className = i === this.current ? "hit sel" : "hit";
+    row.style.top = `${i * ROW}px`;
+    const code = document.createElement("code");
+    const at = h.text.toLowerCase().indexOf(this.firstLine.toLowerCase());
+    if (at < 0) code.textContent = h.text;
+    else {
+      const mark = document.createElement("mark");
+      const end = at + this.firstLine.length;
+      mark.textContent = h.text.slice(at, end);
+      code.append(h.text.slice(0, at), mark, h.text.slice(end));
+    }
+    const where = document.createElement("span");
+    where.textContent = `${h.path.slice(h.path.lastIndexOf("/") + 1)} ${h.line}`;
+    where.title = h.path;
+    row.append(code, where);
+    row.onclick = () => void this.select(i);
+    row.ondblclick = () => this.accept();
+    return row;
   }
 
   private async select(i: number): Promise<void> {
-    const row = this.list.children[i];
-    if (!row) return;
-    this.list.children[this.current]?.classList.remove("sel");
-    this.current = i;
-    row.classList.add("sel");
-    row.scrollIntoView({ block: "nearest" });
     const h = this.hits[i];
+    if (!h || i >= SHOWN) return;
+    this.shown.get(this.current)?.classList.remove("sel");
+    this.current = i;
+    const top = i * ROW;
+    if (top < this.list.scrollTop) this.list.scrollTop = top;
+    else if (top + ROW > this.list.scrollTop + this.list.clientHeight) this.list.scrollTop = top + ROW - this.list.clientHeight;
+    this.draw();
+    this.shown.get(i)?.classList.add("sel");
+    // Scorrendo in fretta si legge solo il file su cui ci si ferma.
+    await new Promise((ok) => setTimeout(ok, PREVIEW));
+    if (this.hits[this.current] !== h) return;
     const text = await readFile(this.root(), h.path).catch(String);
     if (this.hits[this.current] === h) (this.preview ??= new Viewer($("preview"))).show(h.path, text, h.line, h.endLine);
   }
