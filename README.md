@@ -43,3 +43,7 @@ Il programma è in `target/release/fantino`. Si può avviare passando una cartel
 ```sh
 target/release/fantino percorso/del/progetto
 ```
+
+## Licenza
+
+[MIT](LICENSE)
