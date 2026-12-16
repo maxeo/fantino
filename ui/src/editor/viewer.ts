@@ -2,7 +2,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap } from "@codemirror/commands";
 import { unifiedMergeView } from "@codemirror/merge";
-import { common, goTo } from "./setup";
+import { common, goTo, multiCursor } from "./setup";
 
 /** Editor in sola lettura per l'anteprima della ricerca e per i confronti dei commit. */
 export class Viewer {
@@ -22,7 +22,7 @@ export class Viewer {
     this.view.setState(EditorState.create({
       doc: text,
       extensions: [
-        common(path), EditorState.readOnly.of(true), keymap.of(defaultKeymap),
+        common(path), multiCursor, EditorState.readOnly.of(true), keymap.of(defaultKeymap),
         unifiedMergeView({ original: original.replace(/\r\n?/g, "\n"), mergeControls: false, collapseUnchanged: { margin: 4, minSize: 8 } }),
       ],
     }));

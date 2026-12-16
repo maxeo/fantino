@@ -117,3 +117,46 @@ fn legge_il_blame_incrementale() {
     assert_eq!((commits[0].author.as_str(), commits[0].time), ("Dario Blu", 1_700_000_000));
     assert_eq!(lines, [Some(0), Some(0), None, Some(0)]);
 }
+
+#[test]
+fn sottocartella_nome_con_trattino_e_autocrlf() {
+    let d = repo("sotto");
+    run(&d, &["init", "-q"]);
+    run(&d, &["config", "core.autocrlf", "true"]);
+    let root = d.join("src");
+    let name = "-città e note.txt";
+    write(root.join(name), b"citt\xe0\r\ndue\r\n").unwrap();
+    run(&d, &["add", "."]);
+    commit(&d, "A", "Base");
+    let format = Format { encoding: "windows-1252".into(), ..crlf() };
+    let b = blame(&root, name, "città\ndue\n", &format).unwrap();
+    assert_eq!(authors(&b), [Some("A"), Some("A")]);
+    let hash = &b.commits[0].hash;
+    let files = commit_files(&root, hash).unwrap();
+    assert_eq!(files[0].path, name);
+    assert_eq!(commit_texts(&root, hash, &files[0]).unwrap().1, "città\ndue\n");
+    let _ = remove_dir_all(&d);
+}
+
+#[test]
+fn confronto_di_un_merge_rispetto_al_primo_genitore() {
+    let d = repo("merge");
+    run(&d, &["init", "-q"]);
+    run(&d, &["config", "user.name", "A"]);
+    run(&d, &["config", "user.email", "prova@example.invalid"]);
+    write(d.join("base"), "base").unwrap();
+    run(&d, &["add", "."]);
+    commit(&d, "A", "Base");
+    run(&d, &["checkout", "-qb", "ramo"]);
+    write(d.join("src/nuovo"), "uno").unwrap();
+    run(&d, &["add", "."]);
+    commit(&d, "B", "Aggiunta");
+    run(&d, &["checkout", "-q", "-"]);
+    run(&d, &["merge", "--no-ff", "-qm", "Unione", "ramo"]);
+    let id = String::from_utf8(git::git(&d, &["rev-parse", "HEAD"]).unwrap()).unwrap();
+    let files = commit_files(&d, id.trim()).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "src/nuovo");
+    assert_eq!(commit_texts(&d, id.trim(), &files[0]).unwrap(), (String::new(), "uno".into()));
+    let _ = remove_dir_all(&d);
+}

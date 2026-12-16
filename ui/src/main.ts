@@ -12,7 +12,7 @@ import { Files } from "./files/session";
 import type { Tab } from "./files/tab";
 import { setupAppMenu } from "./menu/appmenu";
 import "./menu/clipboard";
-import { markdownDiskChanged, markdownShown, setupMarkdown } from "./markdown/host";
+import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
 import { ProjectMenu } from "./projects/menu";
 import { Tabs } from "./projects/tabs";
 import { SearchDialog } from "./search/dialog";
@@ -395,6 +395,12 @@ window.addEventListener("keydown", (e) => {
   const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
   const modal = !!document.querySelector("dialog[open]");
   const busy = document.body.inert || !!document.querySelector("dialog.confirm[open]");
+  // L'annulla nativo della pagina può cambiare l'ultimo editor anche quando è nascosto.
+  if (ctrl && (e.code === "KeyZ" || e.code === "KeyY") &&
+      !(e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches("input, textarea")))) {
+    e.preventDefault();
+    return;
+  }
   if (e.key === "F5" || (ctrl && e.code === "KeyR" && e.shiftKey)) {
     e.preventDefault();
     return;
@@ -403,7 +409,12 @@ window.addEventListener("keydown", (e) => {
   else if (ctrl && e.shiftKey && e.code === "KeyF") search.show(files.selectedText());
   else if (ctrl && !e.shiftKey && e.code === "KeyS") void files.saveAll().then(status);
   else if (ctrl && !e.shiftKey && e.key === "F4") { if (!modal) void files.closeActive(); }
-  else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) { if (!modal) files.find(e.code === "KeyR"); }
+  else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) {
+    if (!modal) {
+      markdownFind();
+      files.find(e.code === "KeyR");
+    }
+  }
   else if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && e.code === "Digit1") { if (!modal && !busy) void altOne(); }
   else return;
   e.preventDefault();

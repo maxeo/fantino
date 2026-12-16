@@ -23,6 +23,7 @@ export type Saved = { kind: "saved"; version: string } | { kind: "changed"; vers
 
 export const readDoc = (root: string, path: string, large = false) => invoke<Doc>("read_doc", { root, path, large });
 export const fileVersion = (root: string, path: string) => invoke<string | null>("file_version", { root, path });
+export const previewLink = (root: string, paths: string[]) => invoke<string | null>("preview_link", { root, paths });
 export const filesExist = (root: string, paths: string[]) => invoke<boolean[]>("files_exist", { root, paths });
 export const saveFile = (root: string, path: string, text: string, base: string | null, format: Format) =>
   invoke<Saved>("save_file", { root, path, text, base, format });

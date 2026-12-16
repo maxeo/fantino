@@ -1,5 +1,5 @@
 // Selezione a rettangolo da tastiera, come in Visual Studio: Alt+Maiusc e le frecce.
-import { EditorSelection, type EditorState, type Extension, Prec, StateEffect, StateField, countColumn, findColumn } from "@codemirror/state";
+import { EditorSelection, type EditorState, type Extension, Prec, StateEffect, StateField, countColumn, findClusterBreak, findColumn } from "@codemirror/state";
 import { type Command, keymap } from "@codemirror/view";
 
 /** Angolo del rettangolo: riga e colonna visibile, anche oltre la fine di una riga corta. */
@@ -56,8 +56,8 @@ const extend = (lines: number, cols: number): Command => (view) => {
     }
     const own = state.doc.line(line).text;
     if (countColumn(own, state.tabSize) >= col + Math.max(cols, 0)) text = own;
-    const at = findColumn(text, col, state.tabSize) + cols;
-    col = at < 0 ? 0 : countColumn(text, state.tabSize, Math.min(at, text.length));
+    const at = findClusterBreak(text, findColumn(text, col, state.tabSize), cols > 0);
+    col = countColumn(text, state.tabSize, at);
   }
   const next = { anchor, head: { line, col } };
   view.dispatch({ selection: select(state, next), effects: setBox.of(next), scrollIntoView: true, userEvent: "select" });

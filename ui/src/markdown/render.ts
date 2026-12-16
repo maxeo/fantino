@@ -25,6 +25,7 @@ const unquote = (s: string) => (s.length >= 2 ? s.slice(1, -1) : s);
 const destination = (s: string) => s.replace(/^<(.*)>$/s, "$1").replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
 class Renderer {
+  private expanded = 0;
   private refs = new Map<string, Ref>();
 
   constructor(private src: string) {}
@@ -110,8 +111,22 @@ class Renderer {
         return t.startsWith(":") && t.endsWith(":") ? "center" : t.endsWith(":") ? "right" : t.startsWith(":") ? "left" : "";
       })
       : [];
-    const row = (r: SyntaxNode, tag: string) => `<tr>${r.getChildren("TableCell").map((c, i) =>
-      `<${tag}${aligns[i] ? ` align="${aligns[i]}"` : ""}>${this.inline(c, c.from, c.to)}</${tag}>`).join("")}</tr>`;
+    const row = (r: SyntaxNode, tag: string) => {
+      // Il parser omette le celle vuote. I separatori conservano la colonna di ogni valore.
+      const cells: string[] = [];
+      let value = "";
+      for (const c of children(r)) {
+        if (c.name === "TableCell") value = this.inline(c, c.from, c.to);
+        else if (c.name === "TableDelimiter" && c.from !== r.from) {
+          cells.push(value);
+          value = "";
+        }
+      }
+      if (value) cells.push(value);
+      if ((this.expanded += aligns.length * 10) > 2_000_000) throw new RangeError();
+      return `<tr>${aligns.map((a, i) =>
+        `<${tag}${a ? ` align="${a}"` : ""}>${cells[i] ?? ""}</${tag}>`).join("")}</tr>`;
+    };
     const head = n.getChild("TableHeader");
     const rows = n.getChildren("TableRow");
     return `<table>${head ? `<thead>${row(head, "th")}</thead>` : ""}${rows.length ? `<tbody>${rows.map((r) => row(r, "td")).join("")}</tbody>` : ""}</table>`;
@@ -141,7 +156,8 @@ class Renderer {
       case "InlineCode": {
         const marks = n.getChildren("CodeMark");
         let code = this.text(marks[0]?.to ?? n.from, marks[1]?.from ?? n.to).replace(/\r?\n/g, " ");
-        if (/^ .*[^ ].* $/s.test(code)) code = code.slice(1, -1);
+        if (n.parent?.name === "TableCell") code = code.replace(/\\\|/g, "|");
+        if (code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code)) code = code.slice(1, -1);
         return `<code>${escape(code)}</code>`;
       }
       case "Link":
@@ -182,6 +198,8 @@ class Renderer {
     }
     // Riferimento non definito: resta il testo scritto.
     if (!ref) return escape(this.text(n.from, n.to));
+    this.expanded += ref.url.length + ref.title.length;
+    if (this.expanded > 2_000_000) throw new RangeError();
     const t = ref.title ? ` title="${escape(ref.title)}"` : "";
     if (n.name === "Image") {
       const alt = this.text(open.to, close.from).replace(/[*_`~[\]]/g, "");

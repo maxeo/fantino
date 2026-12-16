@@ -2,10 +2,11 @@
 import "./preview.css";
 import type { EditorView } from "@codemirror/view";
 import { highlightCode } from "@lezer/highlight";
-import { type ImageError, el, filesExist, openUrl, readImage } from "../api";
+import { type ImageError, el, previewLink, openUrl, readImage } from "../api";
 import { codeLanguage, colors } from "../editor/setup";
 import type { FileTab } from "../files/tab";
 import type { PreviewEvents } from "./host";
+import { excessive } from "./limits";
 import { local, slug } from "./paths";
 import { type Found, sanitize } from "./sanitize";
 import { toHtml } from "./render";
@@ -45,9 +46,13 @@ export class Preview {
   /** Testo cambiato mentre l'anteprima non era visibile. */
   private stale = true;
   private timer = 0;
+  private linkRequest = 0;
   /** Immagini già lette, per non rileggerle a ogni aggiornamento. */
   private images = new Map<string, Promise<Loaded>>();
   private urls: string[] = [];
+  private loading = Promise.resolve();
+  private bytes = 0;
+  private imagesChanged = false;
   private headings = new Map<string, HTMLElement>();
 
   constructor(private on: PreviewEvents) {
@@ -107,6 +112,8 @@ export class Preview {
   detach(view: EditorView): void {
     if (this.view !== view) return;
     clearTimeout(this.timer);
+    this.finding = false;
+    this.linkRequest++;
     this.view = undefined;
   }
 
@@ -119,19 +126,36 @@ export class Preview {
     this.timer = window.setTimeout(() => this.render(), Math.min(900, 150 + view.state.doc.length / 2000));
   }
 
-  forgetImages(): void {
+  invalidateImages(): void {
+    this.imagesChanged = true;
+  }
+
+  private forgetImages(): void {
+    this.imagesChanged = false;
     for (const u of this.urls) URL.revokeObjectURL(u);
     this.urls = [];
+    this.bytes = 0;
     this.images.clear();
   }
 
+  private finding = false;
+
+  find(open: boolean): void {
+    if (!this.view || (open ? this.mode() !== "preview" : !this.finding)) return;
+    this.finding = open;
+    this.apply();
+    if (!open) this.pane.focus({ preventScroll: true });
+  }
+
   private mode(): Mode {
+    if (this.finding) return "split";
     return (this.tab && this.modes.get(this.tab)) ?? "split";
   }
 
   private setMode(m: Mode): void {
     if (!this.tab) return;
     this.keep();
+    this.finding = false;
     this.modes.set(this.tab, m);
     this.apply();
     if (m !== "preview") this.view?.focus();
@@ -147,6 +171,7 @@ export class Preview {
     for (const b of this.buttons.children) b.classList.toggle("on", (b as HTMLElement).dataset.mode === m);
     // Con il solo testo l'anteprima non occupa memoria: si ridisegna tornando visibile.
     if (m === "text" && this.body.firstChild) {
+      this.forgetImages();
       this.body.replaceChildren();
       this.headings.clear();
       this.stale = true;
@@ -196,6 +221,7 @@ export class Preview {
     if (!t || !view || this.mode() === "text") return;
     this.stale = false;
     const top = this.anchor() ?? this.scrolls.get(t);
+    if (this.imagesChanged) this.forgetImages();
     const text = view.state.doc.toString();
     this.headings.clear();
     if (!text.trim()) {
@@ -205,9 +231,16 @@ export class Preview {
       this.body.replaceChildren(empty);
       return;
     }
-    const { fragment, found } = sanitize(toHtml(text));
-    this.complete(found, t);
-    this.body.replaceChildren(fragment);
+    try {
+      if (excessive(text)) throw new RangeError();
+      const { fragment, found } = sanitize(toHtml(text));
+      this.complete(found, t);
+      this.body.replaceChildren(fragment);
+    } catch (e) {
+      this.forgetImages();
+      this.body.textContent = e instanceof RangeError ? "Documento troppo complesso per l'anteprima" : "Anteprima non disponibile";
+      return;
+    }
     const used = new Map<string, number>();
     for (const h of this.body.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
       const base = slug(h.textContent ?? "");
@@ -224,6 +257,7 @@ export class Preview {
       const l = codeLanguage(lang);
       if (!l) continue;
       const text = code.textContent ?? "";
+      if (text.length > 100_000) continue;
       code.replaceChildren();
       code.classList.add("md-lang");
       highlightCode(text, l.parser.parse(text), colors, (s, cls) => {
@@ -239,16 +273,23 @@ export class Preview {
 
   private image(box: HTMLElement, src: string, alt: string, t: FileTab): void {
     // REQ-124: niente da Internet né da altri schemi; si mostra solo il riquadro con l'indirizzo.
-    if (!src || /^[a-z][a-z0-9+.-]+:|^\/\//i.test(src)) return this.missing(box, alt, src || "immagine senza indirizzo");
+    if (!src || /^[a-z][a-z0-9+.-]+:|^\/\//i.test(src)) return this.missing(box, alt, src.length > 200 ? `${src.slice(0, 200)}...` : src || "immagine senza indirizzo");
     const paths = local(t.path, src);
     if (!paths.length) return this.missing(box, alt, `Immagine non trovata: ${src}`);
-    const key = `${t.root}|${paths.join("|")}`;
+    const key = JSON.stringify([t.root, paths]);
     let loaded = this.images.get(key);
-    if (!loaded) this.images.set(key, (loaded = this.load(t.root, paths)));
+    if (!loaded) {
+      if (this.images.size >= 256) return this.missing(box, alt, "Troppe immagini");
+      const batch = this.urls;
+      loaded = this.loading.then(() => this.load(t.root, paths, batch));
+      this.loading = loaded.then(() => {});
+      this.images.set(key, loaded);
+    }
     void loaded.then((r) => {
       if (!box.isConnected) return;
       if ("url" in r) {
         const img = document.createElement("img");
+        img.loading = "lazy";
         img.src = r.url;
         img.alt = alt;
         img.draggable = false;
@@ -259,10 +300,15 @@ export class Preview {
     });
   }
 
-  private async load(root: string, paths: string[]): Promise<Loaded> {
+  private async load(root: string, paths: string[], batch: string[]): Promise<Loaded> {
     for (const p of paths) {
       try {
+        if (batch !== this.urls) break;
+        if (this.bytes >= 24 * 1024 * 1024) return { error: { kind: "refused", message: "troppe immagini" } };
         const bytes = new Uint8Array(await readImage(root, p));
+        if (batch !== this.urls) break;
+        this.bytes += bytes.byteLength;
+        if (this.bytes > 24 * 1024 * 1024) return { error: { kind: "refused", message: "troppe immagini" } };
         const url = URL.createObjectURL(new Blob([bytes], { type: imageType(bytes) }));
         this.urls.push(url);
         return { url };
@@ -311,9 +357,10 @@ export class Preview {
       return openUrl(url).catch((e) => this.on.status(String(e)));
     }
     const paths = local(t.path, href);
-    const exist = paths.length ? await filesExist(t.root, paths).catch(() => [] as boolean[]) : [];
-    const found = paths.find((_, i) => exist[i]);
-    if (this.tab !== t) return;
+    const mounted = this.view;
+    const request = ++this.linkRequest;
+    const found = paths.length ? await previewLink(t.root, paths).catch(() => null) : null;
+    if (request !== this.linkRequest || !mounted || this.tab !== t || this.view !== mounted || this.pane.hidden) return;
     if (found) this.on.open(found);
     else this.on.status(`File non trovato: ${href.split(/[?#]/)[0]}`);
   }

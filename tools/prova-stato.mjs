@@ -191,7 +191,7 @@ async function steps({ js, click, until, key, type, cdp }) {
   assert.equal(readFileSync(file, "utf8"), "esterno");
   console.log("OK REQ-27/31/178/180 chiusure concorrenti, Annulla e testo sospeso");
 
-  rmSync(other, { recursive: true });
+  rmSync(other, { recursive: true, maxRetries: 10, retryDelay: 200 });
   await js('menu("Chiudi progetto")');
   await until('!!qs("dialog.confirm[open]")');
   await click("dialog.confirm button", "Chiudi senza salvare");

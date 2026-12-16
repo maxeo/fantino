@@ -36,7 +36,7 @@ function pasted(s: EditorState, t: string): TransactionSpec {
 
 function editor(view: EditorView): MenuItem[] {
   const s = view.state;
-  const current = () => view.state.doc === s.doc && view.state.selection.eq(s.selection) && !view.state.readOnly && !document.body.inert;
+  const current = () => view.dom.isConnected && !view.dom.closest("[hidden]") && view.state.doc === s.doc && view.state.selection.eq(s.selection) && !view.state.readOnly && !document.body.inert;
   const text = () => s.selection.ranges.map((r) => s.sliceDoc(r.from, r.to)).join(s.lineBreak);
   return items({
     selected: s.selection.ranges.some((r) => !r.empty),

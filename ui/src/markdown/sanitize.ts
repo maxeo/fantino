@@ -26,6 +26,7 @@ const number = (v: string | null, max: number, percent = false) => {
 };
 
 class Cleaner {
+  private cells = 0;
   readonly found: Found = { images: [], code: [] };
 
   /** Copia l'elemento `from` del documento inerte nel nuovo elemento, con i soli attributi ammessi. */
@@ -47,15 +48,18 @@ class Cleaner {
       const href = from.getAttribute("href")?.trim();
       // Nessun href nella pagina: un clic, un trascinamento o il tasto centrale non possono far navigare la finestra.
       if (href) {
-        to.dataset.href = href.slice(0, 4096);
+        if (href.length > 4096) return this.children(from, to, depth);
+        to.dataset.href = href;
         to.title = title ? `${title.slice(0, 1000)}\n${href}` : href;
         to.className = "md-link";
       }
     } else if (tag === "td" || tag === "th") {
+      let area = 1;
       for (const a of ["colspan", "rowspan"]) {
         const v = number(from.getAttribute(a), 1000);
-        if (v) to.setAttribute(a, v);
+        if (v) { area *= Number(v); to.setAttribute(a, v); }
       }
+      if ((this.cells += area) > 30_000) throw new RangeError();
     } else if (tag === "ol") {
       const start = number(from.getAttribute("start"), 1e5);
       if (start) to.setAttribute("start", start);
@@ -107,9 +111,10 @@ class Cleaner {
 
 /** Contenuto pulito, pronto per la pagina, e le parti da completare. */
 export function sanitize(html: string): { fragment: DocumentFragment; found: Found } {
-  // DOMParser crea un documento senza finestra: gli script non partono e nessuna risorsa viene caricata.
-  const inert = new DOMParser().parseFromString(`<!doctype html><body>${html}`, "text/html");
+  // Il contenuto di template resta inerte anche nei motori che caricano risorse durante il parsing.
+  const inert = document.createElement("template");
+  inert.innerHTML = html;
   const c = new Cleaner();
-  const fragment = c.children(inert.body, document.createDocumentFragment(), 0);
+  const fragment = c.children(inert.content, document.createDocumentFragment(), 0);
   return { fragment, found: c.found };
 }

@@ -125,7 +125,8 @@ export class Editor {
   }
 
   focus(): void {
-    this.view.focus();
+    if (this.view.dom.parentElement?.hidden) document.getElementById("mdpreview")?.focus({ preventScroll: true });
+    else this.view.focus();
   }
 
   private scrollTo(top: number, left = 0): void {

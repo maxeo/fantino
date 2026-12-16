@@ -37,7 +37,10 @@ function create(ext: string): Extension {
 export function language(path: string): Extension {
   const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
   let l = languages.get(ext);
-  if (!l) languages.set(ext, (l = create(ext)));
+  if (!l) {
+    l = create(ext);
+    if (!Array.isArray(l) || l.length) languages.set(ext, l);
+  }
   return l;
 }
 
@@ -64,7 +67,7 @@ let sh: Language | undefined;
 /** Linguaggio di un blocco di codice dal testo dopo i tre apici; `undefined` se non è riconosciuto. */
 export function codeLanguage(info: string): Language | undefined {
   const name = info.trim().split(/[\s{,]/)[0].toLowerCase();
-  const ext = ALIASES[name] ?? name;
+  const ext = Object.hasOwn(ALIASES, name) ? ALIASES[name] : name;
   // I file .sh restano senza colori: la shell serve solo nei blocchi di codice.
   if (ext === "sh") return (sh ??= StreamLanguage.define(shell));
   if (!ext || ext === "md") return undefined;

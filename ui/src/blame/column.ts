@@ -44,9 +44,12 @@ const loading = new (class extends Mark {
 
 /** Annotazioni del testo `doc`; lo sfondo è più intenso per i commit più recenti, in cinque gradazioni. */
 export function makeInfo(b: Blame, doc: Text): Info {
-  const times = b.commits.map((c) => c.time);
-  const min = Math.min(...times);
-  const span = Math.max(...times) - min || 1;
+  let min = Infinity, max = -Infinity;
+  for (const c of b.commits) {
+    min = Math.min(min, c.time);
+    max = Math.max(max, c.time);
+  }
+  const span = max - min || 1;
   const marks = new Map(b.commits.map((c) => [c, new Mark(`${day(c)} ${c.author}`, Math.round(((c.time - min) / span) * 4))]));
   const lines: Line[] = new Array(doc.lines).fill(undefined);
   b.lines.forEach((i, n) => { if (n < doc.lines) lines[n] = i === null ? null : b.commits[i]; });
@@ -72,12 +75,14 @@ function remap(lines: readonly Line[], tr: Transaction): Line[] {
     while (next < a1) out.push(lines[next++ - 1]);
     const before = a2 - a1 + 1;
     const after = b2 - b1 + 1;
+    let used = -1;
     for (let i = 0; i < after; i++) {
       const text = b.line(b1 + i).text;
       const tail = before - (after - i);
-      if (i < before && a.line(a1 + i).text === text) out.push(lines[a1 + i - 1]);
-      else if (tail >= 0 && a.line(a1 + tail).text === text) out.push(lines[a1 + tail - 1]);
-      else out.push(null);
+      const source = i < before && i > used && a.line(a1 + i).text === text ? i
+        : tail > used && a.line(a1 + tail).text === text ? tail : -1;
+      if (source >= 0) used = source;
+      out.push(source < 0 ? null : lines[a1 + source - 1]);
     }
     next = a2 + 1;
   }

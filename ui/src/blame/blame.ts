@@ -25,6 +25,7 @@ interface TabBlame {
 }
 
 const tabs = new WeakMap<FileTab, TabBlame>();
+const checks = new WeakMap<FileTab, number>();
 const states = new WeakMap<FileTab, BlameState>();
 const slot = new Compartment();
 /** Editor del file mostrato, con il suo percorso; non c'è nel confronto. */
@@ -49,7 +50,8 @@ addFileExtension((path) => [blameField, slot.of([]), ViewPlugin.define((view) =>
   return {
     update(u) {
       const st = current && tabs.get(current);
-      if (u.docChanged && st?.retry && current) {
+      if (u.docChanged && st?.on && current && (st.retry || u.transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo")))) {
+        st.gen = -1;
         const t = current;
         clearTimeout(st.retry);
         st.retry = window.setTimeout(() => load(t, view, true), RETRY);
@@ -60,6 +62,7 @@ addFileExtension((path) => [blameField, slot.of([]), ViewPlugin.define((view) =>
       // La scheda lasciata ricorda le annotazioni del suo testo.
       const st = current && current.path === path ? tabs.get(current) : undefined;
       if (st) {
+        st.request++;
         clearTimeout(st.retry);
         st.retry = 0;
         if (st.on) Object.assign(st, { info: view.state.field(blameField), doc: view.state.doc });
@@ -98,13 +101,17 @@ export function blameChanged(): void {
 }
 
 function refreshState(t: FileTab): void {
-  blameState(t.root, t.path).then((s) => states.set(t, s), () => states.delete(t));
+  const id = (checks.get(t) ?? 0) + 1;
+  checks.set(t, id);
+  blameState(t.root, t.path).then((s) => {
+    if (checks.get(t) === id) states.set(t, s);
+  }, () => { if (checks.get(t) === id) states.delete(t); });
 }
 
 /** Chiede il blame del testo attuale; `quiet`: le annotazioni presenti restano finché non arrivano le nuove. */
 function load(t: FileTab, view: EditorView, quiet: boolean): void {
   const st = tabs.get(t);
-  if (!st?.on) return;
+  if (!st?.on || current !== t || mounted?.view !== view) return;
   clearTimeout(st.retry);
   st.retry = 0;
   const id = ++st.request;
@@ -112,17 +119,19 @@ function load(t: FileTab, view: EditorView, quiet: boolean): void {
   const gen = generation;
   const now = view.state.field(blameField);
   if (!now.on || !quiet) view.dispatch({ effects: [slot.reconfigure(column), setInfo.of({ ...now, on: true, loading: !quiet || !now.lines.length })] });
+  const relevant = () => {
+    if (id !== st.request || !st.on || current !== t || mounted?.view !== view) return false;
+    if (view.state.doc === doc) return true;
+    st.gen = -1;
+    st.retry = window.setTimeout(() => load(t, view, true), RETRY);
+    return false;
+  };
   blameFile(t.root, t.path, doc.toString(), t.format).then((b) => {
-    // La scheda non è più mostrata o il blame è stato tolto: tornando si chiederà di nuovo.
-    if (id !== st.request || !st.on || current !== t || mounted?.view !== view) return;
-    if (view.state.doc !== doc) {
-      st.retry = window.setTimeout(() => load(t, view, true), RETRY);
-      return;
-    }
+    if (!relevant()) return;
     st.gen = gen;
     view.dispatch({ effects: setInfo.of(makeInfo(b, doc)) });
   }, (e) => {
-    if (id !== st.request || !st.on) return;
+    if (!relevant()) return;
     // REQ-135: se il blame non riesce la colonna sparisce e la barra di stato dice il motivo.
     off(t);
     status(`Blame non riuscito: ${e}`);
@@ -155,5 +164,5 @@ addMenu((target) => {
   if (tabs.get(t)?.on) return [{ label: "Nascondi blame", run: () => off(t) }];
   const state = states.get(t);
   const why = state === "untracked" ? " (file non in Git)" : state === "notRepo" || state === "missing" ? " (progetto non sotto Git)" : "";
-  return [{ label: `Mostra blame${why}`, disabled: !!why, run: () => { if (shownTab()?.view === view) on(t, view); } }];
+  return [{ label: `Mostra blame${why}`, disabled: !!why, run: () => { if (current === t && shownTab()?.view === view) on(t, view); } }];
 });

@@ -72,6 +72,10 @@ await pilota({ repo, out: base, data: join(base, "dati") }, async ({ js, until, 
   await keyboard(["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowUp", "ArrowUp"]);
   await type("+");
   check("REQ-179 le righe corte non accorciano il rettangolo", (await js(`text()`)) === "+ef\n+\n+kl", await js(`text()`));
+  await write("😀ab\n😀cd");
+  await keyboard(["ArrowUp", "ArrowRight", "ArrowLeft"]);
+  await type("+");
+  check("REQ-179 sinistra attraversa un carattere composto", (await js(`text()`)) === "+😀ab\n+😀cd", await js(`text()`));
   await write("abcd\nefgh\nijkl");
   await drag(await point(0, 1), await point(1, 2), 1);
   await keyboard(["ArrowDown", "ArrowRight"]);

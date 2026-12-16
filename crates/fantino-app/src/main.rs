@@ -198,6 +198,13 @@ fn commit_texts(app: State<App>, root: PathBuf, hash: &str, change: Change) -> R
     blame::commit_texts(&app.known(&root)?, hash, &change)
 }
 
+/// I collegamenti Markdown possono aprire solo file del progetto.
+#[tauri::command(async)]
+fn preview_link(app: State<App>, root: PathBuf, paths: Vec<String>) -> Result<Option<String>, String> {
+    let root = app.known(&root)?;
+    Ok(paths.into_iter().find(|p| preview::project_file(&root, p).is_ok()))
+}
+
 /// Immagine del progetto per l'anteprima Markdown, come byte (REQ-123).
 #[tauri::command(async)]
 fn read_image(app: State<App>, root: PathBuf, path: &str) -> Result<tauri::ipc::Response, ImageError> {
@@ -264,7 +271,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start_path, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search,
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
-            read_image, open_url
+            preview_link, read_image, open_url
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

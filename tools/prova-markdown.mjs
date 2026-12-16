@@ -1,7 +1,7 @@
 // Prova dal vivo colori di TypeScript, Python e Markdown e l'anteprima Markdown, con un documento malevolo,
 // su un progetto finto creato in una cartella temporanea (solo Windows). Il browser non si apre: la pagina lo simula.
 // Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-markdown.mjs
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pilota, sleep } from "./pilota.mjs";
@@ -22,6 +22,22 @@ const files = {
   "docs/guida.md": "# Guida\n\n![Logo relativo](../img/logo.png)\n\n[Torna](../README.md)\n",
   "img/logo.png": PNG,
   "vuoto.md": "",
+  "casi.md": [
+    "| A | B | C |", "|---|---|---|", "| | a\\|b | `c\\|d` |", "",
+    "- voce", "  - figlia", "", "  ```cs", "  int x;", "  int y;", "  ```", "",
+    "[Esterno](uscita/privato.txt) [Guida][id] e <b>testo</b>  ", "su due righe", "", "[id]: docs/guida.md",
+  ].join("\n"),
+  "righe.md": "- voce\n".repeat(40000),
+  "tabella.md": "|A|B|\n|-|-|\n" + "|1|2|\n".repeat(16000),
+  "url.md": "https://example.com/" + ")".repeat(20000),
+  "largo.md": `# Larga\n\n|Nome|Descrizione|\n|----|${"-".repeat(700)}|\n|Uno|Due|\n\n![incorporata](data:image/png;base64,${"iVBOR+/w".repeat(8000)})\n`,
+  "profondo.md": "> ".repeat(12000) + "fondo",
+  "esteso.md": "<table><tr><td colspan=1000 rowspan=1000>x</td></tr></table>",
+  "manuale.md": Array.from({ length: 250 }, (_, i) => [
+    `## Capitolo ${i}`, "", "Per configurare il servizio, aprire **Impostazioni** e scegliere il profilo.",
+    "Verificare il percorso indicato nella sezione [Guida](docs/guida.md).", "",
+    "- Scegliere la cartella", "- Salvare le modifiche", "", "```cs", `int totale = ${i};`, "```", "",
+  ].join("\n")).join("\n"),
   // REQ-115: un blocco per ogni linguaggio elencato, con una parola che il linguaggio colora.
   "linguaggi.md": [
     ["csharp", "public class A {}"], ["cs", "public class B {}"], ["razor", "@code { int x; }"], ["json", '{ "a": 1 }'], ["xml", "<a b=\"c\"/>"],
@@ -54,6 +70,10 @@ for (const [p, t] of Object.entries(files)) {
   writeFileSync(join(repo, p), t);
 }
 writeFileSync(join(base, "segreto.png"), PNG);
+const outsideDir = join(base, "esterno");
+mkdirSync(outsideDir);
+writeFileSync(join(outsideDir, "privato.txt"), "esterno");
+symlinkSync(outsideDir, join(repo, "uscita"), "junction");
 
 let failed = 0;
 function check(name, ok, detail = "") {
@@ -103,6 +123,9 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
       body: () => document.querySelector("#mdpreview .md-body"),
       link: (text) => [...document.querySelectorAll("#mdpreview .md-link")].find((a) => a.textContent === text),
     };`);
+  // Verifica il percorso IPC con un valore non apribile prima di simulare i clic.
+  await js(`window.__TAURI_INTERNALS__.invoke("open_url", { url: "prova" })`);
+  if (!(await js(`window.__opened.length === 1 && window.__opened.pop() === "prova"`))) throw new Error("Simulazione non attiva");
   const active = (name) => `document.querySelector(".ftab.on .name")?.textContent === ${JSON.stringify(name)}`;
   const ORANGE = "rgb(204, 120, 50)";
 
@@ -200,12 +223,36 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   await sleep(100);
   check("REQ-129 Copia copia il testo selezionato", (await js(`window.__copied`)) === "Titolo principale", await js(`window.__copied`));
   check("REQ-129 l'anteprima non si modifica", await js(`!document.querySelector("#mdpreview [contenteditable]") && !document.getElementById("mdpreview").isContentEditable`));
-  await js(`delete navigator.clipboard`);
+  await js(`Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+    readText: () => new Promise(resolve => { window.completePaste = resolve; })
+  } });
+  const content = document.querySelector("#editor .cm-content");
+  content.focus();
+  content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 550, clientY: 300 }));
+  document.querySelectorAll("#menu button")[2].click()`);
 
   // REQ-119, REQ-120: modalità per scheda
   await js(`document.querySelector("#mdmodes button[data-mode=preview]").click()`);
   check("REQ-119 «Solo anteprima» nasconde il testo", await js(`document.getElementById("editor").hidden && !document.getElementById("mdpreview").hidden`));
+  await js(`window.completePaste("INCOLLA TARDIVO"); delete navigator.clipboard`);
+  await sleep(350);
+  check("REQ-129 incolla in ritardo ignorato con editor nascosto", await js(`!t.body().textContent.includes("INCOLLA TARDIVO")`));
   await shot("markdown-solo-anteprima");
+  await key("a", { ctrl: true });
+  check("REQ-129 Ctrl+A seleziona solo l'anteprima", await js(`getSelection().containsNode(t.body().querySelector("h1"), true) && !getSelection().containsNode(document.querySelector("footer"), true)`));
+  await type("NON SCRIVERE");
+  await key("z", { ctrl: true });
+  await key("s", { ctrl: true });
+  await sleep(350);
+  const saved = readFileSync(join(repo, "README.md"), "utf8");
+  check("REQ-94 Ctrl+S salva il testo lasciato nell’editor", saved.includes("Riga aggiunta") && !saved.includes("NON SCRIVERE"));
+  check("REQ-129 la digitazione e Ctrl+Z non modificano il testo nascosto", await js(`!t.body().textContent.includes("NON SCRIVERE") && t.body().textContent.includes("Riga aggiunta")`));
+  await key("f", { ctrl: true });
+  await until(`document.querySelector(".cm-find input")?.offsetWidth > 0`);
+  await key("Escape");
+  await until(`!document.querySelector(".cm-find")`);
+  check("REQ-109 Ctrl+F mostra la ricerca ed Esc ripristina la modalità", await js(`document.getElementById("editor").hidden && document.activeElement.id === "mdpreview"`));
+  await js(`document.querySelector("#mdmodes button[data-mode=preview]").click()`);
   await js(`t.link("Apri guida").click()`);
   await until(active("guida.md"));
   check("REQ-125 il collegamento apre il file in una scheda", true);
@@ -214,7 +261,11 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   check("REQ-120 l'altro file si apre in «Testo e anteprima»", await js(`document.querySelector("#mdmodes button.on").dataset.mode === "split"`));
   await until(`!!t.body()?.querySelector(".md-img img")`);
   check("REQ-123 immagine relativa al documento (../img)", true);
-  await js(`document.querySelector("#mdmodes button[data-mode=text]").click()`);
+  await js(`window.revoked = []; const revoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = url => { window.revoked.push(url); revoke.call(URL, url); };
+    window.imageUrl = t.body().querySelector("img").src;
+    document.querySelector("#mdmodes button[data-mode=text]").click()`);
+  check("REQ-119 Solo testo libera le immagini", await js(`window.revoked.includes(window.imageUrl) && !t.body().firstChild`));
   check("REQ-119 «Solo testo» nasconde l'anteprima", await js(`!document.getElementById("editor").hidden && document.getElementById("mdpreview").hidden`));
   await js(`[...document.querySelectorAll(".ftab")].find((e) => e.textContent.includes("README.md")).click()`);
   await until(active("README.md"));
@@ -280,6 +331,28 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   await sleep(1000);
   check("la finestra non naviga e non apre finestre", await js(`location.hostname === "tauri.localhost" && !!document.getElementById("status")`).catch(() => false));
 
+  await js(`t.open("casi.md")`);
+  await until(`!!t.body().querySelector("td")`);
+  check("REQ-122 celle vuote e barre protette", await js(`[...t.body().querySelectorAll("td")].map(c => c.textContent).join(";") === ";a|b;c|d"`));
+  check("REQ-122 elenchi annidati, codice, riferimenti, HTML e a capo", await js(`!!t.body().querySelector("li li") && t.body().querySelector("li pre")?.textContent === "int x;\\nint y;" && t.link("Guida")?.dataset.href === "docs/guida.md" && !!t.body().querySelector("p b + br")`));
+  await js(`t.link("Esterno").click()`);
+  await until(`document.getElementById("status").textContent === "File non trovato: uscita/privato.txt"`);
+  check("REQ-125 un collegamento non esce dal progetto", await js(active("casi.md")));
+  await js(`t.open("manuale.md")`);
+  await until(`t.body().querySelectorAll("h2").length === 250`);
+  await sleep(2000);
+  console.log("     manuale 3000 righe:", ram());
+  await js(`document.querySelector("#mdmodes button[data-mode=text]").click()`);
+  await sleep(3000);
+  console.log("     manuale solo testo:", ram());
+  await key("F4", { ctrl: true });
+  await until(`!(document.querySelector(".ftab.on .name")?.textContent === "manuale.md")`);
+  await sleep(3000);
+  console.log("     manuale chiuso:", ram());
+  await cdp("HeapProfiler.collectGarbage");
+  await sleep(1200);
+  console.log("     manuale chiuso dopo raccolta:", ram());
+
   // Documento lungo: la scrittura non aspetta l'anteprima.
   await js(`t.open("lungo.md")`);
   await until(active("lungo.md"));
@@ -294,6 +367,16 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   check("REQ-121 nel documento lungo la scrittura resta fluida", typing >= 0 && typing < 50, String(typing));
   console.log("     memoria prima del Markdown:", before);
   console.log("     memoria dopo l'anteprima:", await ram());
+  for (const p of ["profondo.md", "esteso.md", "righe.md", "tabella.md", "url.md"]) {
+    await js(`t.open(${JSON.stringify(p)})`);
+    await until(active(p));
+    await until(`t.body().textContent.includes("troppo complesso")`);
+    check("Limite di complessità " + p, true);
+  }
+  await js(`t.open("largo.md")`);
+  await until(active("largo.md"));
+  await until(`!!t.body().querySelector("td")`);
+  check("Tabella larga e immagine incorporata non sono troppo complesse", await js(`t.body().querySelector("h1").textContent === "Larga" && t.body().querySelector(".md-img.missing").textContent.length < 300 && !!document.querySelector("#editor .cm-line span")`));
 });
 await sleep(500);
 rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

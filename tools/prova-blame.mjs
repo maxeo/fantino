@@ -156,6 +156,11 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   // REQ-133: le annotazioni seguono le righe mentre si scrive
   await js(`document.querySelector("#editor .cm-content").focus()`);
   await key("Home", { ctrl: true });
+  await type("x");
+  await until(`t.ann(1) === ""`);
+  await key("z", { ctrl: true });
+  await until(`t.ann(1).startsWith("10/01/2023 ")`);
+  check("REQ-133 annullando torna l'autore della riga", true);
   await type("// nuova riga\n");
   await sleep(50);
   check("REQ-133 la riga scritta ha l'annotazione vuota", (await js(`t.ann(1)`)) === "", await js(`t.ann(1)`));
@@ -209,6 +214,28 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   await until(active("Perché ordini.cs"));
   await sleep(200);
   check("REQ-136 chiusa e riaperta la scheda, il blame non c'è più", !(await visible()));
+
+  // Un errore in ritardo non deve togliere il blame della scheda lasciata.
+  await js(`(() => {
+    const original = window.fetch;
+    window.fetch = (url, init) => {
+      if (!String(url).endsWith("/blame_file")) return original(url, init);
+      window.fetch = original;
+      return new Promise(resolve => { window.failLate = () => resolve(new Response('"risposta tardiva"', {
+        headers: { "Tauri-Response": "error", "Content-Type": "application/json" }
+      })); });
+    };
+    t.menu(); t.pick("Mostra blame");
+  })()`);
+  await until(`!!window.failLate`);
+  await js(`t.open("note.txt")`);
+  await until(active("note.txt"));
+  await js(`window.failLate()`);
+  await sleep(150);
+  check("REQ-136 errore tardivo ignorato", !(await text("#status")).includes("risposta tardiva"));
+  await js(`t.open(${JSON.stringify(FILE)})`);
+  await until(`t.ann(1).startsWith("04/03/2026 ")`);
+  check("REQ-136 tornando si ripete il blame interrotto", true);
 
   // REQ-134
   const disabled = async (path, name) => {
