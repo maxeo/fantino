@@ -22,7 +22,7 @@ function create(ext: string): Extension {
   if (ext === "razor" || ext === "cshtml") return razor;
   if (ext === "cs") return csharp;
   if (ext === "css") return StreamLanguage.define(css);
-  if (ext === "js") return StreamLanguage.define(javascript);
+  if (ext === "js" || ext === "mjs" || ext === "cjs") return StreamLanguage.define(javascript);
   if (ext === "ts") return StreamLanguage.define(typescript);
   if (ext === "py") return StreamLanguage.define(python);
   if (ext === "md") return lazy(ext, () => import("../markdown/language").then((m) => m.markdown));
@@ -131,11 +131,28 @@ const target = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+/** Frasi di CodeMirror che compaiono nei suggerimenti o si leggono con un lettore dello schermo (REQ-6). */
+const phrases = EditorState.phrases.of({
+  "$ unchanged lines": "$ righe invariate",
+  "Fold line": "Ripiega il blocco",
+  "Unfold line": "Riapri il blocco",
+  unfold: "riapri",
+  "folded code": "codice ripiegato",
+  "Folded lines": "Righe ripiegate",
+  "Unfolded lines": "Righe riaperte",
+  to: "-",
+  "Control character": "Carattere di controllo",
+  "current match": "corrispondenza attuale",
+  "on line": "alla riga",
+  "replaced match on line $": "sostituita la corrispondenza alla riga $",
+  "replaced $ matches": "sostituite $ corrispondenze",
+});
+
 /** Aspetto comune: numeri di riga, ripiegamento, riga del cursore, colori. */
 export function common(path: string): Extension {
   return [
     lineNumbers(), foldGutter(), highlightSpecialChars(), drawSelection({ cursorBlinkRate: 0 }), highlightActiveLine(), highlightActiveLineGutter(),
-    EditorState.phrases.of({ "$ unchanged lines": "$ righe invariate" }), language(path), syntaxHighlighting(colors), theme, target,
+    phrases, language(path), syntaxHighlighting(colors), theme, target,
   ];
 }
 

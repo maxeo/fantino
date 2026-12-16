@@ -43,7 +43,7 @@ pub fn state(root: &Path, rel: &str) -> State {
 
 /// Percorso del file nell'ultimo commit: quello attuale o, se è rinominato e non ancora committato, il vecchio.
 fn source(root: &Path, rel: &str) -> Result<Option<String>, GitError> {
-    crate::files::resolve(root, rel).map_err(|e| GitError::Failed(e.to_string()))?;
+    crate::files::resolve(root, rel).map_err(|e| GitError::Failed(crate::document::message(&e)))?;
     // I nomi sono percorsi letterali, mai modelli: `*` o `[` non devono trovare altri file.
     if !git::git(root, &["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", rel])?.is_empty() {
         return Ok(Some(rel.into()));

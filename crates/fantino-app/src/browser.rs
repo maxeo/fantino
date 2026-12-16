@@ -37,7 +37,7 @@ fn system_open(url: &str) -> Result<(), String> {
 
 #[cfg(not(windows))]
 fn system_open(url: &str) -> Result<(), String> {
-    let mut child = std::process::Command::new("xdg-open").arg(url).spawn().map_err(|e| format!("il browser non si è aperto: {e}"))?;
+    let mut child = std::process::Command::new("xdg-open").arg(url).spawn().map_err(|e| format!("il browser non si è aperto: {}", fantino_core::document::message(&e)))?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }

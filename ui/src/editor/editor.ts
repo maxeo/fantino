@@ -18,11 +18,14 @@ export function addFileExtension(make: (path: string) => Extension): void {
 
 /** Cambio arrivato dal disco, non dalla tastiera. */
 const external = Annotation.define<boolean>();
+/** Scorciatoie di CodeMirror che in Rider fanno altro (REQ-7): per esempio Ctrl+Shift+K è Push, non cancella la riga.
+ * Mod-g porta con sé Shift+Mod-g; Ctrl+F è della ricerca nel file di Fantino. */
+const FOREIGN = ["Mod-f", "Mod-d", "Mod-g", "Mod-Alt-g", "Shift-Mod-k", "Ctrl-m"];
 // Annulla e ripeti come in Rider su tutti i sistemi: Ctrl+Z e Ctrl+Shift+Z.
 const keys = keymap.of([
   { key: "Mod-z", run: undo, preventDefault: true },
   { key: "Mod-Shift-z", run: redo, preventDefault: true },
-  ...defaultKeymap, ...searchKeymap.filter((k) => k.key !== "Mod-f"),
+  ...[...defaultKeymap, ...searchKeymap].filter((k) => !FOREIGN.includes(k.key!)),
 ]);
 
 export class Editor {

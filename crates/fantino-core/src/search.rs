@@ -15,6 +15,8 @@ use std::{
 };
 
 const MAX_TEXT: usize = 300;
+/// Caratteri lasciati prima della parte trovata quando la riga va tagliata per mostrarla.
+const CONTEXT: usize = 30;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -41,6 +43,48 @@ pub struct Hit {
     pub end_line: u64,
     /// Prima riga del risultato, senza spazi ai lati.
     pub text: String,
+    /// Parte trovata dentro `text`, in unità UTF-16 come le stringhe dell'interfaccia (REQ-145).
+    pub mark: Option<[usize; 2]>,
+}
+
+/// Prima riga non vuota di `block`, senza spazi ai lati, e parte trovata `found` (byte di `block`) dentro di essa.
+/// Una riga lunga si taglia a `MAX_TEXT` caratteri; se la parte trovata resterebbe fuori, la riga mostrata parte poco
+/// prima di essa, preceduta da «…».
+pub(crate) fn excerpt(block: &str, found: Option<std::ops::Range<usize>>) -> (String, Option<[usize; 2]>) {
+    let mut offset = 0;
+    let mut first = ("", 0);
+    for line in block.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            first = (trimmed, offset + line.len() - line.trim_start().len());
+            break;
+        }
+        offset += line.len();
+    }
+    let (line, start) = first;
+    // Parte trovata in caratteri della riga, se cade almeno in parte su di essa.
+    let chars = |byte: usize| line[..byte].chars().count();
+    let part = found
+        .map(|f| (f.start.clamp(start, start + line.len()) - start, f.end.clamp(start, start + line.len()) - start))
+        .filter(|(a, b)| a < b)
+        .map(|(a, b)| (chars(a), chars(b)));
+    let skip = match part {
+        Some((a, b)) if b > MAX_TEXT && a > CONTEXT => a - CONTEXT,
+        _ => 0,
+    };
+    let mut text = String::new();
+    if skip > 0 {
+        text.push('…');
+    }
+    let room = MAX_TEXT - usize::from(skip > 0);
+    text.extend(line.chars().skip(skip).take(room));
+    let mark = part.and_then(|(a, b)| {
+        let shift = usize::from(skip > 0);
+        let (a, b) = (a - skip + shift, (b - skip).min(room) + shift);
+        let utf16 = |n: usize| text.chars().take(n).map(char::len_utf16).sum::<usize>();
+        (a < b).then(|| [utf16(a), utf16(b)])
+    });
+    (text, mark)
 }
 
 /// Pattern da cercare e se può occupare più righe. Un a capo nel testo trova sia CRLF sia LF.
@@ -58,9 +102,67 @@ fn mask(root: &Path, mask: &str) -> Result<Option<Override>, String> {
     }
     let mut o = OverrideBuilder::new(root);
     for m in mask.split([',', ';']).map(str::trim).filter(|m| !m.is_empty()) {
-        o.add(m).map_err(|e| e.to_string())?;
+        o.add(m).map_err(|e| invalid_mask(m, &e))?;
     }
-    o.build().map(Some).map_err(|e| e.to_string())
+    o.build().map(Some).map_err(|e| invalid_mask(mask, &e))
+}
+
+/// Motivo in italiano di un modello non valido nel filtro (REQ-6, REQ-151): l'errore arriva solo come testo inglese.
+fn invalid_mask(mask: &str, e: &ignore::Error) -> String {
+    const REASONS: [(&str, &str); 9] = [
+        ("invalid use of **", "** deve essere un elemento intero del percorso"),
+        ("unclosed character class", "classe di caratteri non chiusa"),
+        ("invalid range", "intervallo di caratteri non valido"),
+        ("invalid character range", "intervallo di caratteri non valido"),
+        ("unopened alternate group", "manca la { che apre le alternative"),
+        ("unclosed alternate group", "manca la } che chiude le alternative"),
+        ("nested alternate groups are not allowed", "alternative una dentro l'altra non ammesse"),
+        ("nested too deeply", "alternative annidate troppo in profondità"),
+        ("dangling", "barra rovesciata alla fine"),
+    ];
+    let text = e.to_string();
+    match REASONS.iter().find(|(en, _)| text.contains(en)) {
+        Some((_, reason)) => format!("Filtro non valido «{mask}»: {reason}"),
+        None => format!("Filtro non valido «{mask}»"),
+    }
+}
+
+/// Motivo in italiano di un'espressione regolare non valida, come nella ricerca nel file (REQ-6, REQ-150).
+fn invalid_regex(pattern: &str) -> String {
+    use regex_syntax::{Error, ast::ErrorKind as A, hir::ErrorKind as H};
+    let reason = match regex_syntax::Parser::new().parse(pattern) {
+        Err(Error::Parse(e)) => match e.kind() {
+            A::GroupUnclosed => Some("gruppo non chiuso"),
+            A::GroupUnopened => Some("parentesi chiusa senza quella aperta"),
+            A::ClassUnclosed => Some("classe di caratteri non chiusa"),
+            A::RepetitionMissing => Some("quantificatore senza niente da ripetere"),
+            A::EscapeUnexpectedEof => Some("barra rovesciata alla fine"),
+            A::RepetitionCountInvalid => Some("quantificatore con i numeri invertiti"),
+            A::RepetitionCountUnclosed | A::RepetitionCountDecimalEmpty | A::DecimalEmpty | A::DecimalInvalid => Some("quantificatore non valido"),
+            A::EscapeUnrecognized | A::ClassEscapeInvalid => Some("sequenza di escape non valida"),
+            A::EscapeHexEmpty | A::EscapeHexInvalid | A::EscapeHexInvalidDigit => Some("codice esadecimale non valido"),
+            A::ClassRangeInvalid | A::ClassRangeLiteral => Some("intervallo di caratteri non valido"),
+            A::GroupNameDuplicate { .. } | A::GroupNameEmpty | A::GroupNameInvalid | A::GroupNameUnexpectedEof => Some("nome di gruppo non valido"),
+            A::FlagUnrecognized | A::FlagDuplicate { .. } | A::FlagDanglingNegation | A::FlagRepeatedNegation { .. } | A::FlagUnexpectedEof => {
+                Some("opzione non valida")
+            }
+            A::UnsupportedLookAround => Some("ricerca in avanti o all'indietro non supportata"),
+            A::UnsupportedBackreference => Some("riferimenti all'indietro non supportati"),
+            A::NestLimitExceeded(_) | A::CaptureLimitExceeded => Some("espressione troppo annidata"),
+            A::UnicodeClassInvalid => Some("classe Unicode non valida"),
+            _ => None,
+        },
+        Err(Error::Translate(e)) => match e.kind() {
+            H::UnicodePropertyNotFound | H::UnicodePropertyValueNotFound | H::UnicodePerlClassNotFound => Some("classe Unicode sconosciuta"),
+            _ => None,
+        },
+        // Valida per la sintassi, ma rifiutata dal motore: per esempio troppo grande.
+        _ => Some("espressione troppo grande o non ammessa"),
+    };
+    match reason {
+        Some(r) => format!("Espressione regolare non valida: {r}"),
+        None => "Espressione regolare non valida".into(),
+    }
 }
 
 fn masked(mask: &Option<Override>, path: &Path) -> bool {
@@ -114,7 +216,7 @@ pub fn run(
     cancelled: impl Fn() -> bool + Sync,
     on_hits: impl Fn(Vec<Hit>) + Sync,
 ) -> Result<usize, String> {
-    resolve(root, &q.scope).map_err(|e| e.to_string())?;
+    resolve(root, &q.scope).map_err(|e| crate::document::message(&e))?;
     let (pattern, multi_line) = pattern(q);
     let matcher = RegexMatcherBuilder::new()
         .case_insensitive(!q.case_sensitive)
@@ -122,7 +224,7 @@ pub fn run(
         .multi_line(true)
         .line_terminator((!multi_line).then_some(b'\n'))
         .build(&pattern)
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| invalid_regex(&pattern))?;
     if matcher.is_match(b"").unwrap_or(false) {
         return Err("la ricerca corrisponde a qualsiasi riga".into());
     }
@@ -155,9 +257,10 @@ pub fn run(
                     return Ok(false);
                 }
                 let end_line = line + text.lines().count().saturating_sub(1) as u64;
-                let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-                let text = first.chars().take(MAX_TEXT).collect();
-                hits.push(Hit { path: path.clone(), line, end_line, text });
+                // Solo per le righe trovate: si cerca di nuovo dentro di esse la parte da evidenziare.
+                let found = matcher.find(text.as_bytes()).ok().flatten().map(|m| m.start()..m.end());
+                let (text, mark) = excerpt(text, found);
+                hits.push(Hit { path: path.clone(), line, end_line, text, mark });
                 Ok(true)
             });
             // Per i file normali valgono le stesse codifiche e lo stesso controllo dei binari dell'editor.
@@ -296,6 +399,69 @@ mod tests {
         assert_eq!(found(&dir, Query { scope: "App/Pagine".into(), all: true, ..q.clone() }), ["App/Pagine/Ordini.razor"]);
         assert!(run(&dir, &Query { scope: "../altro".into(), limit: 10, ..q }, || false, |_| {}).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// REQ-145: la parte trovata, in unità UTF-16, tiene conto degli spazi tolti, dei caratteri fuori dal piano base,
+    /// delle righe vuote prima del blocco e del taglio delle righe lunghe.
+    #[test]
+    fn indica_la_parte_trovata_nella_riga_mostrata() {
+        let at = |block: &str, part: &str| {
+            let start = block.find(part).unwrap();
+            excerpt(block, Some(start..start + part.len()))
+        };
+        assert_eq!(at("    foo(bar)\r\n", "bar"), ("foo(bar)".to_string(), Some([4, 7])));
+        assert_eq!(at("\t😀 x = città;\n", "città"), ("😀 x = città;".to_string(), Some([7, 12])));
+        assert_eq!(at("\n  \n  primo\nsecondo\n", "\n  \n  primo\nsec"), ("primo".to_string(), Some([0, 5])));
+        assert_eq!(excerpt("  solo testo\n", None), ("solo testo".to_string(), None));
+        let long = format!("{}TROVA fine", "a".repeat(400));
+        assert_eq!(at(&long, "TROVA"), (format!("…{}TROVA fine", "a".repeat(CONTEXT)), Some([CONTEXT + 1, CONTEXT + 6])));
+        let longer = format!("{long}{}", "c".repeat(400));
+        let (text, mark) = at(&longer, "TROVA");
+        assert_eq!((text.chars().count(), mark), (MAX_TEXT, Some([CONTEXT + 1, CONTEXT + 6])));
+        // Vicino all'inizio la riga resta com'era, tagliata dove serve.
+        let (text, mark) = at(&format!("TROVA{}", "b".repeat(400)), "TROVA");
+        assert_eq!((text.chars().count(), mark), (MAX_TEXT, Some([0, 5])));
+    }
+
+    /// REQ-145: con espressioni regolari, maiuscole e parola intera la parte evidenziata è quella trovata davvero.
+    #[test]
+    fn evidenzia_con_espressioni_maiuscole_e_parola_intera() {
+        let dir = project("evidenza");
+        write(&dir, "a.cs", "    int contatore = conta(Ordini.Count);\n");
+        let hits = |q: Query| {
+            let v = Mutex::new(vec![]);
+            run(&dir, &Query { limit: 10, ..q }, || false, |h| v.lock().unwrap().extend(h)).unwrap();
+            v.into_inner().unwrap().into_iter().map(|h| {
+                let [a, b] = h.mark.unwrap();
+                String::from_utf16(&h.text.encode_utf16().collect::<Vec<_>>()[a..b]).unwrap()
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(hits(Query { text: r"\bOrd\w+".into(), regex: true, ..Default::default() }), ["Ordini"]);
+        assert_eq!(hits(Query { text: "conta".into(), word: true, ..Default::default() }), ["conta"]);
+        assert_eq!(hits(Query { text: "CONTA".into(), ..Default::default() }), ["conta"]);
+        assert!(hits(Query { text: "CONTA".into(), case_sensitive: true, ..Default::default() }).is_empty());
+        assert_eq!(hits(Query { text: r"=\s*\w+\(".into(), regex: true, ..Default::default() }), ["= conta("]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// REQ-6, REQ-150, REQ-151: errori dell'espressione regolare e del filtro in italiano.
+    #[test]
+    fn spiega_in_italiano_espressioni_e_filtri_non_validi() {
+        let dir = project("errori");
+        write(&dir, "a.cs", "x\n");
+        let err = |q: Query| run(&dir, &Query { limit: 10, ..q }, || false, |_| {}).unwrap_err();
+        let regex = |t: &str| err(Query { text: t.into(), regex: true, ..Default::default() });
+        assert_eq!(regex("(abc"), "Espressione regolare non valida: gruppo non chiuso");
+        assert_eq!(regex("abc)"), "Espressione regolare non valida: parentesi chiusa senza quella aperta");
+        assert_eq!(regex("[abc"), "Espressione regolare non valida: classe di caratteri non chiusa");
+        assert_eq!(regex("*abc"), "Espressione regolare non valida: quantificatore senza niente da ripetere");
+        assert_eq!(regex("a{3,1}"), "Espressione regolare non valida: quantificatore con i numeri invertiti");
+        assert_eq!(regex("(?=a)b"), "Espressione regolare non valida: ricerca in avanti o all'indietro non supportata");
+        assert_eq!(regex(r"\p{Nessuna}"), "Espressione regolare non valida: classe Unicode sconosciuta");
+        let mask = |m: &str| err(Query { text: "x".into(), mask: m.into(), ..Default::default() });
+        assert_eq!(mask("*.cs, *.{razor"), "Filtro non valido «*.{razor»: manca la } che chiude le alternative");
+        assert_eq!(mask("[ab"), "Filtro non valido «[ab»: classe di caratteri non chiusa");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// La ricerca non esce dalla cartella del progetto attraverso collegamenti simbolici o junction.

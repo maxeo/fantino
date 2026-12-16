@@ -99,6 +99,14 @@ fn open_project(handle: AppHandle, app: State<App>, path: PathBuf) -> Result<Rep
     Ok(describe(project))
 }
 
+/// Progetto che non esiste più su disco, mostrato solo per il suo testo non salvato (REQ-30): non si sorveglia più nulla.
+#[tauri::command]
+fn leave_project(app: State<App>) {
+    *app.watcher.lock().unwrap() = None;
+    *app.current.lock().unwrap() = None;
+    app.search_id.fetch_add(1, Ordering::SeqCst);
+}
+
 #[tauri::command(async)]
 fn recents(app: State<App>) -> Vec<Recent> {
     app.recent.lock().unwrap().iter().filter(|r| startup::check(&r.path).is_ok()).cloned().collect()
@@ -116,7 +124,7 @@ fn pick_solution() -> Option<PathBuf> {
 
 #[tauri::command(async)]
 fn list_dir(app: State<App>, root: PathBuf, path: &str) -> Result<Vec<Entry>, String> {
-    files::list_dir(&app.known(&root)?, path).map_err(|e| e.to_string())
+    files::list_dir(&app.known(&root)?, path).map_err(|e| document::message(&e))
 }
 
 #[tauri::command(async)]
@@ -131,7 +139,7 @@ fn committed_text(app: State<App>, root: PathBuf, path: &str) -> Result<String, 
 
 #[tauri::command(async)]
 fn read_file(app: State<App>, root: PathBuf, path: &str) -> Result<String, String> {
-    files::read_text(&app.known(&root)?, path).map_err(|e| e.to_string())
+    files::read_text(&app.known(&root)?, path).map_err(|e| document::message(&e))
 }
 
 #[tauri::command(async)]
@@ -162,7 +170,7 @@ fn save_file(app: State<App>, root: PathBuf, path: &str, text: &str, base: Optio
 fn show_in_folder(app: State<App>, root: PathBuf, path: &str) -> Result<(), String> {
     let root = app.known(&root)?;
     // Percorso vuoto: la cartella del progetto stessa, senza separatore finale.
-    let target = if path.is_empty() { root } else { files::resolve(&root, path).map_err(|e| e.to_string())? };
+    let target = if path.is_empty() { root } else { files::resolve(&root, path).map_err(|e| document::message(&e))? };
     let mut c;
     #[cfg(windows)]
     {
@@ -175,7 +183,7 @@ fn show_in_folder(app: State<App>, root: PathBuf, path: &str) -> Result<(), Stri
         c = std::process::Command::new("xdg-open");
         c.arg(target.parent().unwrap_or(&target));
     }
-    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    let mut child = c.spawn().map_err(|e| document::message(&e))?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }
@@ -288,7 +296,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            start, instance::take_requests, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search, cancel_search,
+            start, instance::take_requests, current, open_project, leave_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search, cancel_search,
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
             preview_link, read_image, open_url
         ])

@@ -65,7 +65,7 @@ fn run(program: &str, root: &Path, args: &[&str], input: Option<&[u8]>) -> Resul
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
     let not_found = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::NotFound => GitError::Missing,
-        _ => GitError::Failed(format!("git non disponibile: {e}")),
+        _ => GitError::Failed(format!("git non disponibile: {}", crate::document::message(&e))),
     };
     let mut child = c.spawn().map_err(not_found)?;
     // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
@@ -191,7 +191,7 @@ pub fn committed_text(root: &Path, rel: &str) -> Result<String, String> {
 
 /// Testo di un file nella versione `rev`, che il chiamante ha già verificato.
 pub(crate) fn text_at(root: &Path, rev: &str, rel: &str) -> Result<String, String> {
-    crate::files::resolve(root, rel).map_err(|e| e.to_string())?;
+    crate::files::resolve(root, rel).map_err(|e| crate::document::message(&e))?;
     let bytes = git(root, &["show", "--no-textconv", &format!("{rev}:./{rel}")]).map_err(String::from)?;
     crate::files::decoded(&bytes).ok_or_else(|| "file binario".into())
 }

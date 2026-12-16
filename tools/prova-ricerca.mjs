@@ -11,6 +11,7 @@ const base = mkdtempSync(join(tmpdir(), "fantino-ricerca-"));
 const repo = join(base, "Negozio");
 mkdirSync(repo);
 writeFileSync(join(repo, "elenco.txt"), Array.from({ length: 700 }, (_, i) => `articolo numero ${i + 1}`).join("\n"));
+writeFileSync(join(repo, "evidenza.cs"), `    int contatore = conta(Ordini.Count);\n\t😀 la CITTÀ trovata\n${"x".repeat(500)} LONTANO\n`);
 let failed = 0;
 function check(name, ok, detail = "") {
   console.log(`${ok ? "OK  " : "NO  "} ${name}${ok || !detail ? "" : `: ${detail}`}`);
@@ -47,6 +48,33 @@ await pilota({ repo, out: base, data: join(base, "dati") }, async ({ js, until, 
   await js(`document.querySelector("#q").dispatchEvent(new Event("input")); document.querySelector("#search").close()`);
   await sleep(400);
   check("REQ-154 la ricerca in attesa non riparte dopo la chiusura", (await rows()) === 0 && await js(`!document.querySelector("#preview .cm-editor")`));
+
+  // REQ-145: la parte evidenziata è quella trovata, anche con espressioni regolari, maiuscole e parola intera.
+  const marks = async (q, { regex = false, word = false, caseSensitive = false } = {}) => {
+    await js(`(() => {
+      if (!document.getElementById("search").open) document.getElementById("btn-search").click();
+      for (const [id, on] of [["regex", ${regex}], ["word", ${word}], ["case", ${caseSensitive}]]) document.getElementById(id).checked = on;
+      document.getElementById("info").textContent = "";
+      const q = document.getElementById("q");
+      q.value = ${JSON.stringify(q)};
+      q.dispatchEvent(new Event("input"));
+    })()`);
+    await until(`document.getElementById("info").textContent.includes("risultati")`);
+    return js(`[...document.querySelectorAll(".hit")].map((h) => (h.querySelector("mark")?.textContent ?? "") + "|" + h.querySelector("code").textContent.slice(0, 12)).join()`);
+  };
+  let m = await marks("\\bOrd\\w+", { regex: true });
+  check("REQ-145 espressione regolare: evidenziata la parte trovata", m === "Ordini|int contator", m);
+  m = await marks("conta", { word: true });
+  check("REQ-145 parola intera: evidenziata la parola, non l'inizio di un'altra", m === "conta|int contator", m);
+  m = await marks("città");
+  check("REQ-145 senza maiuscole: evidenziato il testo com'è nel file, dopo un carattere doppio", m === "CITTÀ|😀 la CITTÀ ", m);
+  m = await marks("Città", { caseSensitive: true });
+  check("REQ-145 con le maiuscole il testo diverso non si trova", m === "", m);
+  m = await marks("LONTANO");
+  check("REQ-145 riga lunga: la parte trovata resta visibile", m === "LONTANO|…xxxxxxxxxxx", m);
+  m = await marks("=\\s*\\w+\\(", { regex: true });
+  check("REQ-145 espressione con spazi e simboli", m === "= conta(|int contator", m);
+  await js(`for (const id of ["regex", "word", "case"]) document.getElementById(id).checked = false; document.getElementById("search").close()`);
 });
 
 // Ambiti, file fuori indice, nessun risultato e testo non salvato, su una soluzione finta.

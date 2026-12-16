@@ -9,6 +9,9 @@ import { Rows } from "./rows";
 /** Altezza di una riga, come in style.css. */
 const ROW = 22;
 
+/** File eliminati e binari non entrano nelle somme (REQ-182). */
+const counted = (c: Change) => c.kind !== "deleted" && c.added !== null && c.removed !== null;
+
 interface Line { node: Node; depth: number; open: boolean }
 
 export interface TreeState { expanded: string[]; selected: string; top: number }
@@ -27,6 +30,8 @@ export class Tree {
   private expanded = new Set<string>();
   /** Modifiche dei file, già lette per la vista Modifiche: colori e righe cambiate. */
   private changes = new Map<string, Change>();
+  /** Righe aggiunte e tolte in ogni cartella, a qualsiasi livello; "" è la root (REQ-182). */
+  private sums = new Map<string, [number, number]>();
   /** Figli già letti dei nodi aperti; si rileggono a ogni ridisegno completo. */
   private kids = new Map<string, Node[]>();
   private filter = "";
@@ -56,6 +61,7 @@ export class Tree {
       this.expanded = new Set(["sln", "root"]);
       this.selected = "";
       this.changes.clear();
+      this.sums.clear();
       this.restoreTop = 0;
       this.rows.set([], 0);
     } else this.checkSelection();
@@ -199,6 +205,16 @@ export class Tree {
   /** Colora i file modificati e nuovi e mostra le righe cambiate, anche nei file già visibili. */
   mark(changes: Change[]): void {
     this.changes = new Map(changes.map((c) => [c.path, c]));
+    // Le somme delle cartelle si preparano qui, una volta: ogni riga disegnata ne legge una sola.
+    this.sums = new Map();
+    for (const c of changes) {
+      if (!counted(c) || !(c.added! + c.removed!)) continue;
+      for (let dir = c.path; dir; ) {
+        dir = dir.slice(0, Math.max(dir.lastIndexOf("/"), 0));
+        const s = this.sums.get(dir) ?? [0, 0];
+        this.sums.set(dir, [s[0] + c.added!, s[1] + c.removed!]);
+      }
+    }
     if (this.rows.attached) this.rows.redraw();
   }
 
@@ -308,19 +324,34 @@ export class Tree {
     }
     row.append(arrow, icon(node.icon, node.name), name);
     if (node.note) row.append(span("note", node.note));
-    if (node.path) {
-      row.dataset.path = node.path;
-      const change = this.changes.get(node.path);
-      if (change) {
-        // REQ-182: con la colonna stretta si accorcia il nome, non i numeri.
-        row.classList.add(change.kind, "counted");
-        const n = span("counts", "");
-        n.append(...counts(change.added, change.removed));
-        row.append(n);
-      }
+    const change = node.path ? this.changes.get(node.path) : undefined;
+    if (node.path) row.dataset.path = node.path;
+    if (change) row.classList.add(change.kind);
+    // REQ-182: cartelle, progetti .NET e file principali chiusi mostrano la somma di ciò che contengono.
+    const sum = l.open ? undefined : node.group ? this.total([node.path!, ...node.group]) : node.sum !== undefined ? this.sums.get(node.sum) : undefined;
+    const shown = sum ? counts(sum[0], sum[1]) : change ? counts(change.added, change.removed) : undefined;
+    if (shown) {
+      // Con la colonna stretta si accorcia il nome, non i numeri.
+      row.classList.add("counted");
+      const n = span("counts", "");
+      n.append(...shown);
+      row.append(n);
     }
     this.lineOf.set(row, l);
     return row;
+  }
+
+  /** Righe cambiate di un gruppo di file collegati; `undefined` se nessuno ne ha. */
+  private total(paths: string[]): [number, number] | undefined {
+    let added = 0, removed = 0;
+    for (const p of paths) {
+      const c = this.changes.get(p);
+      if (c && counted(c)) {
+        added += c.added!;
+        removed += c.removed!;
+      }
+    }
+    return added + removed ? [added, removed] : undefined;
   }
 
   /** REQ-176: «Copia percorso» e «Mostra nella cartella»; le cartelle di soluzione non hanno menu. */

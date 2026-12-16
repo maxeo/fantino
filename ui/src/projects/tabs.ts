@@ -16,6 +16,8 @@ export interface TabsEvents {
 export class Tabs {
   private list: Recent[] = JSON.parse(localStorage.getItem(KEY) ?? "[]");
   private active = "";
+  /** Il progetto attivo non esiste più su disco: un clic sulla sua scheda prova a riaprirlo (REQ-30). */
+  private gone = false;
   private branch = "";
   private tabOf = new WeakMap<Element, Recent>();
 
@@ -28,11 +30,18 @@ export class Tabs {
     return !!this.active && this.list.length > 1;
   }
 
-  activate(p: Recent): void {
+  activate(p: Recent, gone = false): void {
     if (!this.list.some((t) => t.path === p.path)) this.list.push(p);
     this.active = p.path;
+    this.gone = gone;
     this.branch = "";
     this.draw();
+  }
+
+  /** Scheda del progetto con questo percorso, del file della soluzione o della cartella. */
+  find(path: string): Recent | undefined {
+    const same = (a: string) => a === path || (a.includes("\\") && a.toLowerCase() === path.toLowerCase());
+    return this.list.find((t) => same(t.path) || same(t.root));
   }
 
   setBranch(branch: string): void {
@@ -95,7 +104,7 @@ export class Tabs {
         x.onclick = (e) => { e.stopPropagation(); void this.on.closing(() => this.close(t.path)); };
         tab.append(x);
       }
-      tab.onclick = () => { if (!on) void this.on.open(t.path); };
+      tab.onclick = () => { if (!on || this.gone) void this.on.open(t.path); };
       tab.onauxclick = (e) => { if (e.button === 1) void this.on.closing(() => this.close(t.path)); };
       this.tabOf.set(tab, t);
       return tab;

@@ -3,8 +3,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-/** Progetto da aprire, o messaggio per la barra di stato (REQ-37, REQ-38); vale anche per l'avvio. */
-export interface Launch { path: string | null; warning: string | null }
+/** Progetto da aprire, o messaggio per la barra di stato (REQ-37, REQ-38); vale anche per l'avvio.
+ * `asked`: percorso chiesto che non si può aprire, la cui scheda può avere testo non salvato (REQ-30). */
+export interface Launch { path: string | null; warning: string | null; asked: string | null }
 
 const busy = () => document.body.inert || !!document.querySelector("dialog.confirm[open]");
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));

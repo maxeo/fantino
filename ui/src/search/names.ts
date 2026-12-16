@@ -2,6 +2,7 @@
 import { el, span } from "../api";
 import { icon } from "../explorer/icons";
 import { Rows } from "../explorer/rows";
+import { initials } from "./initials";
 
 /** Altezza di una riga, come in style.css. */
 const ROW = 24;
@@ -9,7 +10,16 @@ const ROW = 24;
 const VISIBLE = 14;
 const collator = new Intl.Collator("it", { sensitivity: "base" });
 
-interface Found { path: string; name: string; at: number }
+/** `kind`: 0 il nome inizia con il testo, 1 lo contiene in `at`, 2 lo ha come iniziali delle parole (REQ-157). */
+interface Found { path: string; name: string; at: number; kind: number }
+
+/** Come il nome corrisponde al testo in minuscolo, o -1; la posizione trovata va in `f.at`. */
+function match(f: Found, text: string): number {
+  const lower = f.name.toLowerCase();
+  f.at = lower.indexOf(text);
+  if (f.at >= 0) return f.at ? 1 : 0;
+  return initials(f.name, text, lower) ? 2 : -1;
+}
 
 export class NameSearch {
   private box = el("names");
@@ -62,29 +72,31 @@ export class NameSearch {
     this.rows.set([], 0);
   }
 
-  /** I file il cui nome contiene il testo, senza distinguere maiuscole e minuscole: prima quelli che iniziano così. */
+  /** I file il cui nome inizia con il testo, poi quelli che lo contengono, poi quelli che lo hanno come iniziali. */
   refresh(typing = false): void {
     const text = this.input.value.toLowerCase();
     const found: Found[] = [];
-    // Aggiungendo lettere bastano i risultati già ordinati. Se cambia l'indice si riparte da tutti i file.
+    // Aggiungendo lettere bastano i risultati già trovati: chi corrisponde al testo più lungo, per contenuto o per
+    // iniziali, corrisponde anche al più corto. Il gruppo può cambiare, e allora si riordina. Se cambia l'indice si
+    // riparte da tutti i file.
     const narrow = typing && !!this.query && text.startsWith(this.query);
     let sort = !narrow;
     if (narrow) {
       for (const f of this.found) {
-        const at = f.name.toLowerCase().indexOf(text);
-        if (at < 0) continue;
-        if (!f.at && at) sort = true;
-        f.at = at;
+        const kind = match(f, text);
+        if (kind < 0) continue;
+        if (kind !== f.kind) sort = true;
+        f.kind = kind;
         found.push(f);
       }
     } else if (text) {
       for (const path of this.files()) {
-        const name = path.slice(path.lastIndexOf("/") + 1);
-        const at = name.toLowerCase().indexOf(text);
-        if (at >= 0) found.push({ path, name, at });
+        const f: Found = { path, name: path.slice(path.lastIndexOf("/") + 1), at: -1, kind: -1 };
+        f.kind = match(f, text);
+        if (f.kind >= 0) found.push(f);
       }
     }
-    if (sort) found.sort((a, b) => Number(a.at > 0) - Number(b.at > 0) || collator.compare(a.name, b.name) || collator.compare(a.path, b.path));
+    if (sort) found.sort((a, b) => a.kind - b.kind || collator.compare(a.name, b.name) || collator.compare(a.path, b.path));
     this.found = found;
     this.query = text;
     this.current = 0;
@@ -93,13 +105,11 @@ export class NameSearch {
     this.rows.set(found, 0, text && !found.length ? span("empty", "Nessun file trovato") : undefined);
   }
 
-  private row(f: Found, i: number): HTMLElement {
-    const row = document.createElement("div");
-    row.className = i === this.current ? "nrow sel" : "nrow";
-    const name = span("name", "");
-    const mark = document.createElement("mark");
+  /** Parti del nome da evidenziare, come coppie inizio e fine. Si calcolano solo per le righe visibili. */
+  private marks(f: Found): number[] {
+    if (f.kind === 2) return initials(f.name, this.query) ?? [];
     let start = f.at, end = start + this.query.length;
-    // Una lettera come İ occupa due posizioni in minuscolo. Si convertono solo le righe visibili.
+    // Una lettera come İ occupa due posizioni in minuscolo.
     if (f.name.toLowerCase().length !== f.name.length) {
       let original = 0, lower = 0;
       for (const c of f.name) {
@@ -109,8 +119,22 @@ export class NameSearch {
         if (lower >= f.at + this.query.length) { end = original; break; }
       }
     }
-    mark.textContent = f.name.slice(start, end);
-    name.append(f.name.slice(0, start), mark, f.name.slice(end));
+    return [start, end];
+  }
+
+  private row(f: Found, i: number): HTMLElement {
+    const row = document.createElement("div");
+    row.className = i === this.current ? "nrow sel" : "nrow";
+    const name = span("name", "");
+    let done = 0;
+    const marks = this.marks(f);
+    for (let k = 0; k < marks.length; k += 2) {
+      const mark = document.createElement("mark");
+      mark.textContent = f.name.slice(marks[k], marks[k + 1]);
+      name.append(f.name.slice(done, marks[k]), mark);
+      done = marks[k + 1];
+    }
+    name.append(f.name.slice(done));
     const dir = span("dir", f.path.slice(0, Math.max(f.path.lastIndexOf("/"), 0)));
     row.title = f.path;
     row.append(icon("file", f.name), name, dir);

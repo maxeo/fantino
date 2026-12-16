@@ -20,6 +20,9 @@ const files = {
   ".interno/Segreto.cs": "class Segreto {}\n",
   "Leggimi.md": "# Bottega\n",
   "İßProva.txt": "testo",
+  "src/Presenze/GestionePresenze.cs": "class GestionePresenze {}\n",
+  "src/Stato/OsservaStato.cs": "class OsservaStato {}\n",
+  "src/Colori/Rosso.cs": "class Rosso {}\n",
 };
 for (const [p, t] of Object.entries(files)) {
   mkdirSync(join(repo, p, ".."), { recursive: true });
@@ -64,9 +67,29 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
 
   await js(`search("prova")`);
   check("REQ-157 evidenzia dopo İ e ß", await js(`qs("#names-list mark").textContent === "Prova"`));
+
   writeFileSync(join(repo, "Prova2.txt"), "testo");
   await until(`found().length === 2`);
   check("REQ-157 indice aggiornato a casella aperta", await js(`found().includes("Prova2.txt|")`));
+  // Iniziali delle parole, in ordine e da una parola qualsiasi; prima chi inizia con il testo, poi chi lo contiene.
+  const marked = () => js(`[...document.querySelectorAll("#names-list .nrow")].map((r) => r.querySelector(".name").textContent + ":" + [...r.querySelectorAll("mark")].map((m) => m.textContent).join("+")).join()`);
+  for (const [q, want] of [["GP", "GestionePresenze.cs:G+P"], ["gp", "GestionePresenze.cs:G+P"], ["gespre", "GestionePresenze.cs:Ges+Pre"], ["prescs", "GestionePresenze.cs:Pres+cs"], ["ip", "İßProva.txt:İ+P"]]) {
+    await js(`search(${JSON.stringify(q)})`);
+    check(`REQ-157 "${q}" per iniziali, con le lettere evidenziate`, (await marked()) === want, await marked());
+  }
+  await js(`search("gs")`);
+  check("REQ-157 le parole delle iniziali sono consecutive", (await js(`found().length`)) === 0, await marked());
+  await js(`search("os")`);
+  check("REQ-157 prima chi inizia con il testo, poi chi lo contiene, poi le iniziali", (await marked()) === "OsservaStato.cs:Os,Rosso.cs:os,OrdiniService.cs:O+S", await marked());
+  // Digitando lettera per lettera si riusano i risultati: stesso elenco e stesso ordine della ricerca diretta.
+  for (const q of ["os", "gesp", "ordser", "ip"]) {
+    await js(`search("")`);
+    await js(`qs("#names-text").focus()`);
+    for (const c of q) await type(c);
+    const typed = await marked();
+    await js(`search(""); search(${JSON.stringify(q)})`);
+    check(`REQ-157 "${q}" digitato lettera per lettera come la ricerca diretta`, typed === (await marked()) && typed !== "", typed);
+  }
 
   // Frecce e clic scelgono, Invio apre e l'albero si apre sul file.
   await js(`search("index")`);
@@ -112,6 +135,33 @@ await pilota({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base, "d
   for (const t of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type: t, ...out, button: "left", clickCount: 1 });
   await sleep(100);
   check("REQ-159 un clic fuori chiude senza aprire nulla", (await js(`qs("#names").hidden`)) && (await js(`document.querySelectorAll(".ftab").length`)) === tabs);
+});
+
+// REQ-157 con decine di migliaia di file: ogni lettera deve restare fluida, iniziali comprese.
+const big = join(base, "Grande");
+const words = ["Gestione", "Presenze", "Ordini", "Servizio", "Cliente", "Fattura", "Magazzino", "Riga", "Stato", "Pannello"];
+for (let d = 0; d < 300; d++) {
+  const dir = join(big, `Modulo${d}`);
+  mkdirSync(dir, { recursive: true });
+  for (let f = 0; f < 100; f++) writeFileSync(join(dir, `${words[(d + f) % 10]}${words[(f * 7 + d) % 10]}${words[(f * 3) % 10]}${f}.cs`), "");
+}
+await pilota({ repo: big, out: base, data: join(base, "dati-grande") }, async ({ js, until, key }) => {
+  await until(`document.getElementById("status").textContent.includes("pronto")`);
+  await key("n", { ctrl: true, shift: true });
+  await until(`!document.getElementById("names").hidden`);
+  const times = await js(`(() => {
+    const input = document.getElementById("names-text"), out = [];
+    for (const q of ["g", "gp", "gpo", "gpos", "", "s", "se", "ser", "serv", "", "r", "rs", "rsc", "", "m", "ma", "mag", "magr", "magri"]) {
+      const t = performance.now();
+      input.value = q;
+      input.dispatchEvent(new Event("input"));
+      out.push(Math.round(performance.now() - t));
+    }
+    return out;
+  })()`);
+  const files = await js(`document.getElementById("status").textContent`);
+  console.log(`tempi per lettera (ms): ${times.join(" ")} - ${files}`);
+  check("REQ-157 30.000 file: ogni lettera in meno di 100 ms", Math.max(...times) < 100, times.join(" "));
 });
 
 await sleep(500);

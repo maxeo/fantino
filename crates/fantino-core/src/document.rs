@@ -274,16 +274,28 @@ fn replace(path: &Path, tmp: &Path) -> io::Result<()> {
     fs::rename(tmp, path)
 }
 
-/// Motivo dell'errore in italiano, per la barra della scheda.
+/// Motivo dell'errore in italiano, per la barra della scheda e per ogni errore di sistema mostrato (REQ-6).
+/// I messaggi scritti da Fantino restano com'erano; quelli del sistema, in inglese su Linux, diventano italiani.
 pub fn message(e: &io::Error) -> String {
     use io::ErrorKind::*;
     match (e.raw_os_error(), e.kind()) {
+        (None, _) if e.get_ref().is_some() => e.to_string(),
         (Some(32 | 33), _) => "file bloccato da un altro programma".into(),
-        (Some(39 | 112), _) | (_, StorageFull) => "disco pieno".into(),
+        (Some(39 | 112), _) | (_, StorageFull | QuotaExceeded) => "disco pieno".into(),
         (_, NotFound) => "file o cartella non trovati".into(),
         (_, PermissionDenied) => "permessi mancanti".into(),
         (_, ReadOnlyFilesystem) => "disco in sola lettura".into(),
-        _ => e.to_string(),
+        (_, IsADirectory) => "è una cartella".into(),
+        (_, NotADirectory) => "un elemento del percorso non è una cartella".into(),
+        (_, AlreadyExists) => "esiste già".into(),
+        (_, InvalidFilename) => "nome non valido".into(),
+        (_, FileTooLarge) => "file troppo grande".into(),
+        (_, ResourceBusy | ExecutableFileBusy) => "file in uso da un altro programma".into(),
+        (_, TimedOut) => "tempo scaduto".into(),
+        (_, OutOfMemory) => "memoria esaurita".into(),
+        (_, UnexpectedEof) => "file interrotto prima della fine".into(),
+        (Some(code), _) => format!("errore del sistema {code}"),
+        _ => "errore del sistema".into(),
     }
 }
 

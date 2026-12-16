@@ -1,7 +1,7 @@
 // Riga delle schede dei file: nomi, segni, scorrimento ed elenco di tutti i file aperti.
 import { span } from "../api";
 import { icon } from "../explorer/icons";
-import { type Tab, fileName, reason } from "./tab";
+import { type Tab, fileName, readonlyReason, reason } from "./tab";
 
 export interface TabEvents {
   activate: (t: Tab) => void;
@@ -68,7 +68,11 @@ export class TabBar {
       el.append(icon("file", t.path), span("name", label(t)));
       const dir = dirs.get(t);
       if (dir) el.append(span("dir", dir));
-      if (t.kind === "file" && t.readonly) el.append(span("lock", ""));
+      if (t.kind === "file" && t.readonly) {
+        const lock = span("lock", "");
+        lock.title = readonlyReason(t);
+        el.append(lock);
+      }
       if (problem && dirty(t)) el.append(span("warn", "!"));
       const x = document.createElement("button");
       x.className = "x";

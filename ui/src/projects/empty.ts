@@ -17,3 +17,8 @@ export function hideEmpty(): void {
   for (const b of controls()) b.disabled = false;
   el("welcome").hidden = true;
 }
+
+/** REQ-30: il progetto attivo non esiste più e l'albero è vuoto, quindi i suoi comandi restano disattivati. */
+export function lockControls(locked: boolean): void {
+  for (const b of controls()) b.disabled = locked;
+}

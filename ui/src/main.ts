@@ -13,7 +13,7 @@ import type { Tab } from "./files/tab";
 import { setupAppMenu } from "./menu/appmenu";
 import "./menu/clipboard";
 import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
-import { hideEmpty, showEmpty } from "./projects/empty";
+import { hideEmpty, lockControls, showEmpty } from "./projects/empty";
 import { ProjectMenu } from "./projects/menu";
 import { type Launch, setupRequests } from "./projects/requests";
 import { Tabs } from "./projects/tabs";
@@ -34,6 +34,10 @@ const status = (text: string) => { el("status").textContent = text; };
 const files = new Files({ shown: (t, restoring) => void shown(t, restoring), status });
 /** Assente finché non si apre un progetto (REQ-36). */
 let repo!: Repo;
+/** REQ-30: il progetto attivo non esiste più su disco e resta aperto solo per il testo non salvato. */
+let missing = false;
+/** Progetto letto, o che non esiste più ma ha testo non salvato: `gone` è il messaggio per la barra di stato. */
+type Opened = Repo & { gone?: string };
 let git = NO_STATUS;
 /** Perché lo stato Git non si legge, da mostrare nella vista Modifiche. */
 let gitProblem: string | undefined;
@@ -61,7 +65,7 @@ let openedInFilter = false;
 async function shown(t: Tab | undefined, restoring = false): Promise<void> {
   markdownShown(t);
   blameShown(t);
-  el<HTMLButtonElement>("btn-locate").disabled = !t || t.root !== repo.project.root;
+  el<HTMLButtonElement>("btn-locate").disabled = missing || !t || t.root !== repo.project.root;
   if (!t) {
     el("file").textContent = "";
     return;
@@ -75,7 +79,7 @@ async function shown(t: Tab | undefined, restoring = false): Promise<void> {
 /** Mostra nell'albero il file aperto; in Modifiche o a colonna chiusa lo farà tornando all'albero. */
 async function reveal(): Promise<void> {
   const t = files.active;
-  if (t && view !== "changes" && columnOpen() && t.root === repo.project.root) await tree.reveal(t.path, view, all);
+  if (t && !missing && view !== "changes" && columnOpen() && t.root === repo.project.root) await tree.reveal(t.path, view, all);
 }
 
 const openFile = (path: string, line?: number, endLine?: number) => void files.open(path, line, endLine);
@@ -98,7 +102,7 @@ const search = new SearchDialog(() => repo.project.root, openFile, () => scopesO
 const names = new NameSearch(() => repo?.files ?? [], openFile, () => files.focus());
 /** Ctrl+Shift+F e «Cerca nei file»: senza progetto non c'è nulla da cercare. */
 function openSearch(): void {
-  if (!repo) return;
+  if (!repo || missing) return;
   names.close();
   search.show(files.selectedText());
 }
@@ -157,7 +161,7 @@ function setView(v: string): void {
 
 const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-view]")];
 async function draw(locate = false): Promise<void> {
-  if (!repo) return paintStrip();
+  if (!repo || missing) return paintStrip();
   for (const b of buttons) b.classList.toggle("on", b.dataset.view === view);
   el("btn-all").classList.toggle("on", all);
   el("btn-all").hidden = el("btn-locate").hidden = view === "changes";
@@ -278,6 +282,7 @@ async function reloadStatus(): Promise<void> {
 }
 
 async function onChanged(structure: boolean): Promise<void> {
+  if (missing) return;
   if (!repo || document.hidden) {
     pending = pending || structure;
     return;
@@ -304,7 +309,7 @@ async function onChanged(structure: boolean): Promise<void> {
   blameChanged();
 }
 
-function enter(next: Repo): void {
+function enter(next: Opened): void {
   // Le azioni dei menu e il confronto del commit appartengono al progetto lasciato.
   for (const menu of document.querySelectorAll<HTMLElement>(":popover-open")) menu.hidePopover();
   document.querySelector<HTMLDialogElement>("dialog.commit[open]")?.close();
@@ -324,13 +329,16 @@ function enter(next: Repo): void {
   expandOthers = undefined;
   readingStatus = true;
   pending = undefined;
+  missing = !!next.gone;
   search.reset();
-  tabs.activate(repo.project);
+  tabs.activate(repo.project, missing);
   el("file").textContent = "";
   el("n-changes").replaceChildren();
   el("st-changes").replaceChildren();
+  lockControls(missing);
   buttons[0].disabled = !repo.solution;
-  const before = left.get(repo.project.path);
+  // L'albero vuoto non cambia come si era lasciato il progetto: tornando a esistere lo si ritrova.
+  const before = missing ? undefined : left.get(repo.project.path);
   const start = repo.solution ? "solution" : "folders";
   view = before?.view ?? start;
   projectView = before?.projectView ?? start;
@@ -354,21 +362,32 @@ async function switchProject(path: string): Promise<void> {
   if (next) await showProject(next, started);
 }
 
-async function readProject(path: string): Promise<Repo | undefined> {
+async function readProject(path: string): Promise<Opened | undefined> {
   try {
     return await invoke<Repo>("open_project", { path });
   } catch (e) {
-    tabs.drop(path);
+    // REQ-30: con testo non salvato la scheda resta e il progetto si apre vuoto, per leggere e copiare quel testo.
+    const kept = files.keeps(path);
+    if (kept) return { project: kept, files: [], solution: null, gone: String(e) };
+    // Il progetto attivo resta, anche se non esiste più: un'altra scheda lo sostituirà chiudendolo.
+    if (!missing || path !== repo.project.path) tabs.drop(path);
     status(String(e));
     return;
   }
 }
 
-async function showProject(next: Repo, started: number): Promise<void> {
+async function showProject(next: Opened, started: number): Promise<void> {
   // Cambiando progetto il filtro si chiude e l'albero lasciato torna com'era prima del filtro.
   if (filter.hide()) endFilter();
-  if (repo) left.set(repo.project.path, { view, projectView, all, tree: tree.snapshot(), list: list.snapshot() });
+  if (repo && !missing) left.set(repo.project.path, { view, projectView, all, tree: tree.snapshot(), list: list.snapshot() });
   enter(next);
+  if (next.gone) {
+    await invoke("leave_project");
+    paintStrip();
+    await files.enter(repo.project, true);
+    status(next.gone);
+    return;
+  }
   await Promise.all([draw(), files.enter(repo.project)]);
   status(`${repo.files.length} file, pronto in ${Math.round(performance.now() - started)} ms`);
   void reloadStatus();
@@ -408,7 +427,7 @@ setupAppMenu({
   pickFolder: () => void projects.pick("pick_folder"),
   recents: () => void projects.show(el("btn-menu")),
   search: openSearch,
-  searchable: () => !!repo,
+  searchable: () => !!repo && !missing,
   closable: () => tabs.closable,
   closeProject: () => void tabs.closeActive(),
   exit: () => void getCurrentWindow().close(),
@@ -430,7 +449,7 @@ window.addEventListener("keydown", (e) => {
   if (busy && ctrl && ["KeyS", "KeyF", "KeyR", "F4"].includes(e.code)) e.preventDefault();
   else if (ctrl && e.shiftKey && e.code === "KeyF") openSearch();
   // REQ-156: ricerca dei file per nome.
-  else if (ctrl && e.shiftKey && e.code === "KeyN") { if (repo && !modal && !busy) names.show(); }
+  else if (ctrl && e.shiftKey && e.code === "KeyN") { if (repo && !missing && !modal && !busy) names.show(); }
   else if (ctrl && !e.shiftKey && e.code === "KeyS") void files.saveAll().then(status);
   else if (ctrl && !e.shiftKey && e.key === "F4") { if (!modal) void files.closeActive(); }
   else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) {
@@ -470,6 +489,9 @@ if (!repo) showEmpty({ pickSolution: () => void projects.pick("pick_solution"), 
 if (start.warning) status(start.warning);
 // REQ-39: progetti indicati da lanci successivi, nella stessa finestra.
 await setupRequests(async (l) => {
+  // REQ-30: il percorso non esiste più, ma la sua scheda ha testo non salvato da poter ancora leggere.
+  const kept = !l.path && l.asked ? tabs.find(l.asked) : undefined;
+  if (kept && files.keeps(kept.path)) return openProject(kept.path);
   if (l.path) await openProject(l.path);
   if (l.warning) status(l.warning);
 });

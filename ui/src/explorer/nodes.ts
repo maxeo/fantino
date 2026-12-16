@@ -19,6 +19,10 @@ export interface Node {
   target?: string;
   /** Posizione del testo filtrato nel nome. */
   match?: number;
+  /** Cartella su disco di cui sommare le righe cambiate quando il nodo è chiuso (REQ-182). */
+  sum?: string;
+  /** File collegati, a qualsiasi livello, di un file principale: chiuso ne somma le righe cambiate. */
+  group?: string[];
   children?: () => Node[] | Promise<Node[]>;
 }
 
@@ -133,7 +137,7 @@ export class Nodes {
 
   private folder(children: (dir: string) => Promise<Node[]>): Node {
     const name = this.repo.project.root.split(/[\\/]/).filter(Boolean).pop() ?? "";
-    return { key: "root", name, icon: "folder", target: "", children: () => children("") };
+    return { key: "root", name, icon: "folder", target: "", sum: "", children: () => children("") };
   }
 
   private solution(sln: Solution, all: boolean, keep?: Keep): Node {
@@ -147,7 +151,7 @@ export class Nodes {
           return { key: `sln:${at.join("/")}`, name, icon: "folder", note: count(inside.length), children: () => level(inside, at) };
         }),
         ...projects.filter((p) => p.folders.length === depth).sort((a, b) => byName(a.name, b.name))
-          .map((p): Node => ({ key: `project:${p.dir}/${p.name}`, name: p.name, icon: "project", target: p.file, children: () => this.content(p.dir, all, sln, keep) })),
+          .map((p): Node => ({ key: `project:${p.dir}/${p.name}`, name: p.name, icon: "project", target: p.file, sum: p.dir, children: () => this.content(p.dir, all, sln, keep) })),
       ];
     };
     const children = async () => [...level(sln.projects, []), ...(all && !sln.projects.some((p) => !p.dir) ? await this.content("", true, sln) : [])];
@@ -177,6 +181,9 @@ export class Nodes {
     else if (sln && !all) files = files.filter((f) => !this.projectFiles.has(join(dir, f).toLowerCase()));
     const linked = sln ? nest(files) : new Map<string, string[]>();
     const hidden = new Set([...linked.values()].flat());
+    // Con il filtro alcuni collegati non si vedono, ma la somma li comprende.
+    const nested = sln && keep ? nest([...indexed]) : linked;
+    const group = (name: string): string[] => (nested.get(name) ?? []).flatMap((c) => [join(dir, c), ...group(c)]);
     const file = (name: string): Node => {
       const path = join(dir, name);
       const inside = linked.get(name);
@@ -184,14 +191,14 @@ export class Nodes {
       const match = keep ? name.toLowerCase().indexOf(keep.text) : -1;
       return {
         key: `file:${path}`, name, icon: "file", path, target: path, off, match: match >= 0 ? match : undefined,
-        children: inside && (() => inside.sort(byName).map(file)),
+        children: inside && (() => inside.sort(byName).map(file)), group: inside && group(name),
       };
     };
     return [
       ...dirs.sort(byName).map((name): Node => {
         const path = join(dir, name);
         const off = !known?.dirs.has(name) || (!!sln && !this.dirInProject(sln, path));
-        return { key: `dir:${path}`, name, icon: "folder", off, target: path, note: off ? "fuori indice" : undefined, children: () => this.content(path, all, sln, keep) };
+        return { key: `dir:${path}`, name, icon: "folder", off, target: path, sum: path, note: off ? "fuori indice" : undefined, children: () => this.content(path, all, sln, keep) };
       }),
       ...files.filter((f) => !hidden.has(f)).sort(byName).map(file),
     ];

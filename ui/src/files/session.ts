@@ -6,7 +6,7 @@ import { type MenuItem, addMenu } from "../menu/context";
 import { drawNotice } from "./notice";
 import { Saver } from "./saver";
 import { TabBar } from "./tabbar";
-import { type DiffTab, type FileTab, type Tab, fileName, newFile, reason } from "./tab";
+import { type DiffTab, type FileTab, type Tab, fileName, newFile, readonlyReason, reason } from "./tab";
 
 /** Schede ritrovate alla riapertura di Fantino. */
 const KEY = "schede-file";
@@ -40,7 +40,7 @@ export class Files {
   private diffShown = { text: "", original: "" };
 
   constructor(private on: FilesEvents) {
-    this.editor = new Editor(el("editor"), () => this.typed(), () => on.status("File in sola lettura"));
+    this.editor = new Editor(el("editor"), () => this.typed(), () => on.status(this.mounted?.kind === "file" ? readonlyReason(this.mounted) : "File in sola lettura"));
     this.saver = new Saver(this.editor, (t) => { if (this.s?.tabs.includes(t)) this.draw(); }, (t) => this.drop(t));
     this.bar = new TabBar(el("filetabs"), { activate: (t) => void this.activate(t).then(() => { if (this.mounted === t) this.editor.focus(); }), close: (t) => void closing(() => this.close(t)) });
     addMenu((target) => this.menu(target));
@@ -50,8 +50,9 @@ export class Files {
     return this.s?.active;
   }
 
-  /** Passa alle schede di un altro progetto; quelle del progetto lasciato restano in memoria. */
-  async enter(project: Recent): Promise<void> {
+  /** Passa alle schede di un altro progetto; quelle del progetto lasciato restano in memoria.
+   * `missing`: il progetto non esiste più su disco e restano solo le schede con testo non salvato (REQ-30). */
+  async enter(project: Recent, missing = false): Promise<void> {
     ++this.request;
     this.capture();
     void this.saveCurrent();
@@ -61,6 +62,11 @@ export class Files {
       const tabs = (st?.files ?? []).map((p) => newFile(project.root, p));
       s = { project, tabs, active: tabs.find((t) => t.path === st?.active) ?? tabs[0] };
       this.sessions.set(project.path, s);
+    }
+    if (missing) {
+      for (const t of fileTabs(s)) if (!this.saver.dirty(t)) clearTimeout(t.timer);
+      s.tabs = s.tabs.filter((t) => t.kind === "file" && this.saver.dirty(t));
+      if (!s.tabs.includes(s.active!)) s.active = s.tabs[0];
     }
     this.s = s;
     this.mounted = undefined;
@@ -185,6 +191,12 @@ export class Files {
     if (!failed) return done;
     const fail = failed === 1 ? "1 file non salvato" : `${failed} file non salvati`;
     return saved ? `${done}, ${fail}` : fail;
+  }
+
+  /** Progetto di cui una scheda ha testo non salvato, anche se il progetto non esiste più su disco (REQ-30). */
+  keeps(path: string): Recent | undefined {
+    const s = this.sessions.get(path);
+    return s && fileTabs(s).some((t) => this.saver.dirty(t)) ? s.project : undefined;
   }
 
   /** Chiusura del progetto: vero se si può chiudere. */

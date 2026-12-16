@@ -51,6 +51,9 @@ export function newFile(root: string, path: string): FileTab {
   return { kind: "file", root, path, scroll: 0, loaded: false, live: false, version: "", format: { encoding: "utf-8", bom: false, eol: "\n" }, readonly: false, queue: Promise.resolve(), timer: 0 };
 }
 
+/** Perché il file non si può modificare (REQ-102), con il motivo se non dipende dal disco. */
+export const readonlyReason = (t: FileTab) => (t.note ? `File in sola lettura: ${t.note}` : "File in sola lettura");
+
 /** Motivo da mostrare nel suggerimento e nelle conferme. */
 export function reason(p: Problem | undefined): string {
   if (p?.kind === "changed") return "il file è cambiato su disco";

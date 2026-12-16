@@ -3,7 +3,8 @@ import { el as $, fullPath, readFile } from "../api";
 import { Viewer } from "../editor/viewer";
 import type { Scopes } from "./scope";
 
-interface Hit { path: string; line: number; endLine: number; text: string }
+/** `mark`: parte trovata dentro `text`, calcolata dal core anche con espressioni regolari e parola intera (REQ-145). */
+interface Hit { path: string; line: number; endLine: number; text: string; mark: [number, number] | null }
 
 const LIMIT = 2000;
 const SHOWN = 500;
@@ -23,7 +24,6 @@ export class SearchDialog {
   private rows = document.createElement("div");
   /** Righe presenti nella pagina, per posizione nell'elenco. */
   private shown = new Map<number, HTMLElement>();
-  private firstLine = "";
   private hits: Hit[] = [];
   private current = -1;
   private run = 0;
@@ -153,7 +153,7 @@ export class SearchDialog {
     if (text.length < 2) return this.clearPreview();
     const started = performance.now();
     const channel = new Channel<Hit[]>();
-    channel.onmessage = (hits) => { if (run === this.run) this.add(hits, text); };
+    channel.onmessage = (hits) => { if (run === this.run) this.add(hits); };
     const query = {
       text, mask: $<HTMLInputElement>("mask").value, caseSensitive: on("case"), word: on("word"), regex: on("regex"), limit: LIMIT,
       scope: this.scopeDir(), all: on("offindex"),
@@ -172,8 +172,7 @@ export class SearchDialog {
     }
   }
 
-  private add(hits: Hit[], text: string): void {
-    this.firstLine = text.split("\n").map((l) => l.trim()).find(Boolean) ?? text;
+  private add(hits: Hit[]): void {
     if (this.hits.length >= SHOWN) return;
     this.hits.push(...hits.slice(0, SHOWN - this.hits.length));
     this.draw();
@@ -214,11 +213,10 @@ export class SearchDialog {
     row.className = i === this.current ? "hit sel" : "hit";
     row.style.top = `${i * ROW}px`;
     const code = document.createElement("code");
-    const at = h.text.toLowerCase().indexOf(this.firstLine.toLowerCase());
-    if (at < 0) code.textContent = h.text;
+    if (!h.mark) code.textContent = h.text;
     else {
+      const [at, end] = h.mark;
       const mark = document.createElement("mark");
-      const end = at + this.firstLine.length;
       mark.textContent = h.text.slice(at, end);
       code.append(h.text.slice(0, at), mark, h.text.slice(end));
     }

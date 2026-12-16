@@ -44,7 +44,7 @@ pub fn project_file(root: &Path, rel: &str) -> Result<PathBuf, ImageError> {
     let outside = || ImageError::Refused("percorso fuori dal progetto".into());
     let io = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::NotFound => ImageError::Missing,
-        _ => ImageError::Refused(e.to_string()),
+        _ => ImageError::Refused(crate::document::message(&e)),
     };
     let path = resolve(root, rel).map_err(|_| outside())?;
     #[cfg(windows)]
@@ -70,14 +70,14 @@ pub fn project_file(root: &Path, rel: &str) -> Result<PathBuf, ImageError> {
 pub fn read_image(root: &Path, rel: &str) -> Result<Vec<u8>, ImageError> {
     let refused = |m: &str| ImageError::Refused(m.to_string());
     let real = project_file(root, rel)?;
-    let meta = fs::metadata(&real).map_err(|e| ImageError::Refused(e.to_string()))?;
+    let meta = fs::metadata(&real).map_err(|e| ImageError::Refused(crate::document::message(&e)))?;
     if meta.len() > IMAGE_LIMIT {
         return Err(refused("immagine più grande di 10 MB"));
     }
     let mut bytes = vec![];
     fs::File::open(&real)
         .and_then(|f| f.take(IMAGE_LIMIT + 1).read_to_end(&mut bytes))
-        .map_err(|e| ImageError::Refused(e.to_string()))?;
+        .map_err(|e| ImageError::Refused(crate::document::message(&e)))?;
     if bytes.len() as u64 > IMAGE_LIMIT {
         return Err(refused("immagine più grande di 10 MB"));
     }

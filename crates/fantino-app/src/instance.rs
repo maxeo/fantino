@@ -27,13 +27,15 @@ const PATIENCE: Duration = Duration::from_secs(3);
 pub struct Launch {
     pub path: Option<PathBuf>,
     pub warning: Option<String>,
+    /// Percorso chiesto che non si può aprire: la sua scheda può avere testo non salvato (REQ-30).
+    pub asked: Option<PathBuf>,
 }
 
 impl Launch {
     pub fn new(path: Option<PathBuf>) -> Self {
-        match path.map(|p| startup::check(&p).map(|_| p)) {
-            Some(Ok(p)) => Launch { path: Some(p), warning: None },
-            Some(Err(w)) => Launch { path: None, warning: Some(w) },
+        match path.map(|p| (startup::check(&p), p)) {
+            Some((Ok(()), p)) => Launch { path: Some(p), ..Launch::default() },
+            Some((Err(w), p)) => Launch { path: None, warning: Some(w), asked: Some(p) },
             None => Launch::default(),
         }
     }

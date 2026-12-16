@@ -1,15 +1,40 @@
 //! Icona della finestra secondo la barra del sistema: se è scura, la parte bassa della F è chiara.
+//! La finestra non ha il riquadro bianco dell'eseguibile (REQ-184).
 use tauri::{Manager, WebviewWindow, WindowEvent, image::Image, include_image};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const ON_DARK: Image<'_> = include_image!("icons/icon-scuro.png");
 
+/// Icona su barra chiara: su Windows quella senza riquadro, aggiunta da build.rs, alla misura che Tauri sceglie per
+/// l'icona predefinita; altrove l'icona predefinita, icons/icon.png.
+#[cfg(windows)]
+fn light(window: &WebviewWindow) -> Option<Image<'_>> {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const ICON_WIDTH: i32 = 11;
+    const ICON_HEIGHT: i32 = 12;
+    // SAFETY: nessun argomento da tenere vivo; 0 vuol dire errore.
+    let size = |index| match unsafe { GetSystemMetrics(index) } {
+        n if n > 0 => n as u32,
+        _ => 32,
+    };
+    Image::from_icon_resource(32513, size(ICON_WIDTH), size(ICON_HEIGHT)).ok().or_else(|| window.app_handle().default_window_icon().cloned())
+}
+
+#[cfg(not(windows))]
+fn light(window: &WebviewWindow) -> Option<Image<'_>> {
+    window.app_handle().default_window_icon().cloned()
+}
+
 pub fn follow_theme(window: &WebviewWindow) {
-    let (w, shown_dark) = (window.clone(), AtomicBool::new(false));
+    // 2: ancora nessuna scelta, perché la finestra nasce con l'icona dell'eseguibile.
+    let (w, shown_dark) = (window.clone(), AtomicU8::new(2));
     let update = move || {
         let dark = dark_bar();
-        if shown_dark.swap(dark, Ordering::SeqCst) != dark {
-            let icon = if dark { Some(ON_DARK) } else { w.app_handle().default_window_icon().cloned() };
+        if shown_dark.swap(dark.into(), Ordering::SeqCst) != u8::from(dark) {
+            let icon = if dark { Some(ON_DARK) } else { light(&w) };
             if let Some(icon) = icon {
                 let _ = w.set_icon(icon);
                 set_big(&w);
