@@ -19,8 +19,10 @@ pub(crate) fn relative(root: &Path, path: &Path) -> String {
     if cfg!(windows) { name.replace('\\', "/") } else { name.into_owned() }
 }
 
+/// File dell'indice: senza quelli fuori indice, compresi i nascosti (REQ-45).
 pub fn list(root: &Path) -> Vec<String> {
     let mut out: Vec<String> = walker(root)
+        .hidden(true)
         .build()
         .flatten()
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
@@ -82,6 +84,21 @@ mod tests {
         assert_eq!(voci, [Entry { name: "bin".into(), dir: true }, Entry { name: "a.cs".into(), dir: false }]);
         assert!(list_dir(&dir, "..").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// REQ-45: i file e le cartelle nascosti restano fuori dall'indice, anche se la root stessa è nascosta.
+    #[test]
+    fn lascia_fuori_i_nascosti() {
+        let dir = std::env::temp_dir().join(format!("fantino-nascosti-{}", std::process::id())).join(".progetto");
+        std::fs::create_dir_all(dir.join(".github")).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join(".github/ci.yml"), "x").unwrap();
+        std::fs::write(dir.join(".editorconfig"), "x").unwrap();
+        std::fs::write(dir.join("src/A.cs"), "x").unwrap();
+        assert_eq!(list(&dir), ["src/A.cs"]);
+        // Con «Mostra tutti i file» la cartella li elenca comunque.
+        assert_eq!(list_dir(&dir, "").unwrap().len(), 3);
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[cfg(unix)]

@@ -3,6 +3,7 @@
 <head><meta charset="utf-8"><title>Fantino</title><link rel="stylesheet" href="./src/style.css"></head>
 <body>
   <header data-tauri-drag-region>
+    <button id="btn-menu" title="Menu" aria-label="Menu"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg></button>
     <div id="tabs"></div>
     <button id="btn-project" title="Apri o cambia progetto">+</button>
     <span class="drag" data-tauri-drag-region></span>
@@ -10,14 +11,28 @@
     <div id="window"><button id="win-min" title="Riduci a icona"></button><button id="win-max" title="Ingrandisci"></button><button id="win-close" title="Chiudi"></button></div>
   </header>
   <main>
+    <nav id="strip">
+      <button id="strip-project" title="Progetto (Alt+1)" aria-label="Progetto"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.8 12.6V3.4a1 1 0 0 1 1-1h3.3l1.6 1.7h5.5a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z"/></svg></button>
+      <button id="strip-changes" title="Modifiche" aria-label="Modifiche"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.6"/><path d="M8 1v4.4M8 10.6V15"/></svg></button>
+    </nav>
     <aside>
-      <div class="views"><button data-view="solution">Soluzione</button><button data-view="folders">Cartelle</button><button data-view="changes" title="File modificati rispetto all'ultimo commit">Modifiche<span id="n-changes"></span></button><button id="btn-all" title="Mostra tutti i file" aria-label="Mostra tutti i file"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.9"/></svg></button></div>
-      <div id="tree" role="tree"></div>
+      <div class="toolbar">
+        <div class="views"><button data-view="solution">Soluzione</button><button data-view="folders">Cartelle</button><button data-view="changes" title="File modificati rispetto all'ultimo commit">Modifiche<span id="n-changes"></span></button></div>
+        <div class="tools">
+          <button id="btn-all" title="Mostra tutti i file" aria-label="Mostra tutti i file"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="1.9"/></svg></button>
+          <button id="btn-filter" title="Filtra" aria-label="Filtra"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 2.8h12L9.4 8.4v4.8l-2.8-1.4V8.4Z"/></svg></button>
+          <button id="btn-locate" title="Vai al file aperto" aria-label="Vai al file aperto"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="4.6"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><path d="M8 .8v3M8 12.2v3M.8 8h3M12.2 8h3"/></svg></button>
+          <button id="btn-expand" title="Espandi tutto" aria-label="Espandi tutto"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 1.5v13M4.8 4.6 8 1.5l3.2 3.1M4.8 11.4 8 14.5l3.2-3.1"/></svg></button>
+          <button id="btn-collapse" title="Comprimi tutto" aria-label="Comprimi tutto"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 .8v5M8 10.2v5M4.8 2.9 8 6l3.2-3.1M4.8 13.1 8 10l3.2 3.1M2.5 8h11"/></svg></button>
+        </div>
+      </div>
+      <div id="filter" hidden><input id="filter-text" placeholder="Filtra per nome" spellcheck="false" autocomplete="off"><button id="filter-close" title="Chiudi il filtro" aria-label="Chiudi il filtro">×</button></div>
+      <div id="tree" role="tree" tabindex="0"></div>
     </aside>
     <div id="splitter"></div>
     <section id="files"><div id="filetabs"></div><div id="notice" hidden></div><div id="editor"></div></section>
   </main>
-  <footer><div id="file" title="Mostra nell'albero"></div><span id="status"></span></footer>
+  <footer><div id="file" title="Mostra nell'albero"></div><span id="status"></span><button id="st-changes" title="Modifiche" hidden></button></footer>
   <div id="projects" popover></div>
   <dialog id="search">
     <div class="bar">

@@ -15,13 +15,24 @@ export type MenuProvider = (target: Element, e: MouseEvent) => MenuItem[] | unde
 
 const providers: MenuProvider[] = [];
 let menu: HTMLElement | undefined;
+/** Pulsante che ha aperto il menu: un nuovo clic lo richiude. */
+let owner: Element | undefined;
 
 /** Il primo fornitore che risponde decide il menu; nelle altre zone non compare nulla. */
 export function addMenu(provider: MenuProvider): void {
   providers.push(provider);
 }
 
+/** Menu aperto da un pulsante, per esempio il pulsante menu in alto a sinistra: un nuovo clic sul pulsante lo chiude. */
+export function toggleMenu(button: Element, items: () => MenuItem[]): void {
+  if (owner === button && menu?.matches(":popover-open")) return hide();
+  const r = button.getBoundingClientRect();
+  show(items(), r.left, r.bottom + 2);
+  owner = button;
+}
+
 function show(items: MenuItem[], x: number, y: number): void {
+  owner = undefined;
   if (!menu) {
     menu = document.createElement("div");
     menu.id = "menu";
@@ -58,7 +69,10 @@ function hide(): void {
 }
 
 // Il menu si chiude con un clic fuori, con Esc e quando la finestra non è più attiva.
-document.addEventListener("pointerdown", (e) => { if (!menu?.contains(e.target as Node)) hide(); }, true);
+document.addEventListener("pointerdown", (e) => {
+  const t = e.target as Node;
+  if (!menu?.contains(t) && !owner?.contains(t)) hide();
+}, true);
 window.addEventListener("blur", hide);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !menu?.matches(":popover-open")) return;

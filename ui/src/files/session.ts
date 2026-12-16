@@ -233,6 +233,11 @@ export class Files {
     if (structure) await this.checkGone();
   }
 
+  /** Porta lo stato attivo nel file della scheda attiva. */
+  focus(): void {
+    if (this.mounted) this.editor.focus();
+  }
+
   find(replace: boolean): void {
     if (this.mounted) this.editor.find(replace);
   }

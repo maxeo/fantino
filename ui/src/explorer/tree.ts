@@ -1,59 +1,66 @@
-import { invoke } from "@tauri-apps/api/core";
-import { type Change, type Project, type Repo, type Solution, span } from "../api";
-import { type Icon, icon } from "./icons";
-import { nest } from "./nesting";
+// Albero delle viste Soluzione e Cartelle: righe visibili, cartelle aperte, filtro, tastiera e menu del clic destro.
+import { type Change, type Repo, fullPath, showInFolder, span } from "../api";
+import { counts } from "../changes/list";
+import { type MenuItem, addMenu } from "../menu/context";
+import { icon } from "./icons";
+import { type Node, Nodes } from "./nodes";
+import { Rows } from "./rows";
 
-interface Node {
-  /** Identifica il nodo tra un ridisegno e l'altro, per ricordare cosa era aperto. */
-  key: string;
-  name: string;
-  icon: Icon;
-  /** Testo grigio accanto al nome. */
-  note?: string;
-  /** Fuori dall'indice: nascosto, ignorato da Git o escluso. */
-  off?: boolean;
-  /** File da aprire; assente nelle cartelle. */
-  path?: string;
-  children?: () => Node[] | Promise<Node[]>;
-}
+/** Altezza di una riga, come in style.css. */
+const ROW = 22;
 
-const byName = (a: string, b: string) => a.localeCompare(b, "it", { sensitivity: "base" });
-const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+interface Line { node: Node; depth: number; open: boolean }
 
 export interface TreeState { expanded: string[]; selected: string; top: number }
 
-/** Albero: le righe di una cartella si creano solo quando la si apre. */
+export interface TreeEvents {
+  open: (path: string) => void;
+  status: (text: string) => void;
+}
+
 export class Tree {
-  private repo!: Repo;
+  private nodes!: Nodes;
+  private view = "solution";
+  private all = false;
+  /** Chiave del nodo scelto: resta anche se il nodo non è visibile. */
   private selected = "";
   private expanded = new Set<string>();
-  private kinds = new Map<string, Change["kind"]>();
-  /** Contenuto indicizzato di ogni cartella. */
-  private dirs = new Map<string, { dirs: Set<string>; files: string[] }>();
+  /** Modifiche dei file, già lette per la vista Modifiche: colori e righe cambiate. */
+  private changes = new Map<string, Change>();
+  /** Figli già letti dei nodi aperti; si rileggono a ogni ridisegno completo. */
+  private kids = new Map<string, Node[]>();
+  private filter = "";
+  /** Con il filtro tutto è aperto, tranne ciò che si chiude a mano. */
+  private closedInFilter = new Set<string>();
+  private rows: Rows<Line>;
+  private lineOf = new WeakMap<Element, Line>();
   private drawing = 0;
   private restoreTop?: number;
 
-  constructor(private host: HTMLElement, private open: (path: string) => void) {}
+  constructor(private host: HTMLElement, private on: TreeEvents) {
+    this.rows = new Rows(host, ROW, (l) => this.row(l));
+    host.addEventListener("click", (e) => this.clicked(e));
+    host.addEventListener("dblclick", (e) => {
+      const l = this.lineAt(e.target);
+      if (l?.node.path && !(e.target as Element).closest("i")) this.on.open(l.node.path);
+    });
+    addMenu((target) => this.menu(target));
+  }
 
   /** Cambia elenco dei file; `fresh` se è un altro progetto. */
   load(repo: Repo, fresh: boolean): void {
-    this.repo = repo;
+    this.nodes = new Nodes(repo);
     if (fresh) {
       this.expanded = new Set(["sln", "root"]);
       this.selected = "";
-      this.kinds.clear();
-    }
-    this.dirs.clear();
-    this.dir("");
-    for (const path of repo.files) {
-      const at = path.lastIndexOf("/");
-      this.dir(at < 0 ? "" : path.slice(0, at)).files.push(path.slice(at + 1));
+      this.changes.clear();
+      this.restoreTop = 0;
     }
   }
 
   /** Cosa è aperto e selezionato, per ritrovarlo tornando sul progetto. */
   snapshot(): TreeState {
-    return { expanded: [...this.expanded], selected: this.selected, top: this.host.scrollTop };
+    return { expanded: [...this.expanded], selected: this.selected, top: this.restoreTop ?? this.rows.top };
   }
 
   restore(s: TreeState): void {
@@ -62,20 +69,12 @@ export class Tree {
     this.restoreTop = s.top;
   }
 
-  /** `all`: mostra anche ciò che è fuori dall'indice o dai progetti. */
+  /** Ridisegno completo: le cartelle aperte si rileggono. `all`: mostra anche ciò che è fuori indice. */
   async show(view: string, all: boolean): Promise<void> {
-    const run = ++this.drawing;
-    const sln = view === "solution" ? this.repo.solution : null;
-    const root: Node = sln ? this.solution(sln, all)
-      : { key: "root", name: this.repo.project.root.split(/[\\/]/).filter(Boolean).pop() ?? "", icon: "folder", children: () => this.content("", all, false) };
-    // Si disegna a parte e si sostituisce alla fine, così l'albero non sfarfalla.
-    const body = document.createElement("div");
-    await this.row(body, root, 0);
-    if (run !== this.drawing) return;
-    const top = this.restoreTop ?? this.host.scrollTop;
-    this.restoreTop = undefined;
-    this.host.replaceChildren(body);
-    this.host.scrollTop = top;
+    this.view = view;
+    this.all = all;
+    this.kids.clear();
+    await this.paint();
   }
 
   /** Annulla un disegno in corso, quando il pannello passa ad altro. */
@@ -83,174 +82,216 @@ export class Tree {
     this.drawing++;
   }
 
-  /** Apre le cartelle che portano al file, lo seleziona e lo porta in vista. */
+  /** Filtro per nome; vuoto per la vista completa. Vale dal prossimo `show`. */
+  setFilter(text: string): void {
+    this.filter = text;
+    this.closedInFilter.clear();
+    this.kids.clear();
+  }
+
+  /** Apre le cartelle che portano al file, lo seleziona e, se non è visibile, lo porta al centro. */
   async reveal(path: string, view: string, all: boolean): Promise<void> {
-    this.selected = path;
-    const sln = view === "solution" ? this.repo.solution : null;
-    const parts = path.split("/");
-    const name = parts.pop()!;
-    const dirs = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
-    // Il progetto che contiene il file è quello con la cartella più lunga.
-    const project = sln?.projects.filter((p) => !p.dir || path.startsWith(`${p.dir}/`)).sort((a, b) => b.dir.length - a.dir.length)[0];
-    const keys = [sln ? "sln" : "root"];
-    if (project) {
-      project.folders.forEach((_, i) => keys.push(`sln:${project.folders.slice(0, i + 1).join("/")}`));
-      keys.push(`project:${project.dir}/${project.name}`);
-    }
-    for (const d of dirs) if (!project || d.length > project.dir.length) keys.push(`dir:${d}`);
-    if (sln) {
-      // Risale i file collegati: Form.it.resx -> Form.resx -> Form.cs.
-      const linked = nest(this.dirs.get(parts.join("/"))?.files ?? []);
-      for (let at: string | undefined = name; at; ) {
-        at = [...linked].find(([, inside]) => inside.includes(at!))?.[0];
-        if (at) keys.push(`file:${join(parts.join("/"), at)}`);
-      }
-    }
-    if (keys.some((k) => !this.expanded.has(k)) || !this.find(path)) {
+    this.selected = `file:${path}`;
+    const keys = this.filter ? [] : this.nodes.pathTo(path, view, all) ?? [];
+    if (keys.some((k) => !this.expanded.has(k)) || this.index(this.selected) < 0) {
       for (const k of keys) this.expanded.add(k);
-      await this.show(view, all);
+      this.view = view;
+      this.all = all;
+      await this.paint();
     }
-    this.host.querySelector(".row.sel")?.classList.remove("sel");
-    const row = this.find(path);
-    row?.classList.add("sel");
-    const box = this.host.getBoundingClientRect();
-    const at = row?.getBoundingClientRect();
-    if (at && (at.top < box.top || at.bottom > box.bottom)) row!.scrollIntoView({ block: "center" });
+    const i = this.index(this.selected);
+    if (i >= 0) this.rows.reveal(i, true);
+    this.paintSelection();
   }
 
-  private find(path: string): HTMLElement | undefined {
-    return [...this.host.querySelectorAll<HTMLElement>(".row[data-path]")].find((r) => r.dataset.path === path);
+  /** «Espandi tutto»: tutto tranne le cartelle fuori indice. */
+  async expandAll(): Promise<void> {
+    if (this.filter) {
+      this.closedInFilter.clear();
+      return this.paint();
+    }
+    const seen = new Set<string>();
+    for (let level = [this.root()!]; level.length; ) {
+      const next: Node[] = [];
+      await Promise.all(level.map(async (n) => {
+        if (!n.children || n.off || seen.has(n.key)) return;
+        seen.add(n.key);
+        this.expanded.add(n.key);
+        next.push(...(await this.children(n)));
+      }));
+      level = next;
+    }
+    await this.paint();
   }
 
-  /** Colora i file modificati e nuovi, anche quelli già visibili. */
-  mark(changes: Change[]): void {
-    this.kinds = new Map(changes.map((c) => [c.path, c.kind]));
-    for (const row of this.host.querySelectorAll<HTMLElement>(".row[data-path]")) this.color(row);
-  }
-
-  private color(row: HTMLElement): void {
-    row.classList.remove("modified", "added", "renamed", "conflict", "deleted");
-    const kind = this.kinds.get(row.dataset.path!);
-    if (kind) row.classList.add(kind);
-  }
-
-  private dir(path: string) {
-    let d = this.dirs.get(path);
-    if (!d) {
-      d = { dirs: new Set(), files: [] };
-      this.dirs.set(path, d);
-      if (path) {
-        const at = path.lastIndexOf("/");
-        this.dir(at < 0 ? "" : path.slice(0, at)).dirs.add(path.slice(at + 1));
+  /** «Comprimi tutto»: resta visibile il primo livello sotto la radice. */
+  async collapseAll(): Promise<void> {
+    if (this.filter) {
+      for (let i = 0; i < this.rows.length; i++) {
+        const l = this.rows.item(i)!;
+        if (l.depth > 0 && l.node.children) this.closedInFilter.add(l.node.key);
       }
+    } else this.expanded = new Set(["sln", "root"]);
+    await this.paint();
+  }
+
+  /** Tastiera nell'albero; vero se il tasto è stato usato. */
+  key(key: string): boolean {
+    const n = this.rows.length;
+    const i = this.index(this.selected);
+    const l = this.rows.item(i);
+    if (key === "ArrowDown") this.select(i < 0 ? 0 : Math.min(i + 1, n - 1));
+    else if (key === "ArrowUp") this.select(i < 0 ? 0 : Math.max(i - 1, 0));
+    else if (!l) return key === "ArrowRight" || key === "ArrowLeft" || key === "Enter";
+    else if (key === "ArrowRight") {
+      if (l.node.children && !l.open) this.toggle(l);
+      else if ((this.rows.item(i + 1)?.depth ?? 0) > l.depth) this.select(i + 1);
+    } else if (key === "ArrowLeft") {
+      if (l.open) this.toggle(l);
+      else {
+        let p = i - 1;
+        while (p >= 0 && this.rows.item(p)!.depth >= l.depth) p--;
+        this.select(p);
+      }
+    } else if (key === "Enter") {
+      if (l.node.path) this.on.open(l.node.path);
+      else if (l.node.children) this.toggle(l);
+    } else return false;
+    return true;
+  }
+
+  /** Colora i file modificati e nuovi e mostra le righe cambiate, anche nei file già visibili. */
+  mark(changes: Change[]): void {
+    this.changes = new Map(changes.map((c) => [c.path, c]));
+    if (this.rows.attached) this.rows.redraw();
+  }
+
+  private root(): Node | undefined {
+    return this.filter ? this.nodes.filtered(this.view, this.filter) : this.nodes.root(this.view, this.all);
+  }
+
+  private isOpen(n: Node): boolean {
+    return this.filter ? !this.closedInFilter.has(n.key) : this.expanded.has(n.key);
+  }
+
+  private async children(n: Node): Promise<Node[]> {
+    let c = this.kids.get(n.key);
+    if (!c) {
+      c = await Promise.resolve(n.children!()).catch((e): Node[] => [{ key: `error:${n.key}`, name: String(e), icon: "file", off: true }]);
+      this.kids.set(n.key, c);
     }
-    return d;
+    return c;
   }
 
-  private solution(sln: Solution, all: boolean): Node {
-    const count = (n: number) => (n === 1 ? "1 progetto" : `${n} progetti`);
-    const level = (projects: Project[], prefix: string[]): Node[] => {
-      const depth = prefix.length;
-      const folders = [...new Set(projects.filter((p) => p.folders.length > depth).map((p) => p.folders[depth]))].sort(byName);
-      return [
-        ...folders.map((name): Node => {
-          const inside = projects.filter((p) => p.folders[depth] === name);
-          const at = [...prefix, name];
-          return { key: `sln:${at.join("/")}`, name, icon: "folder", note: count(inside.length), children: () => level(inside, at) };
-        }),
-        ...projects.filter((p) => p.folders.length === depth).sort((a, b) => byName(a.name, b.name))
-          .map((p): Node => ({ key: `project:${p.dir}/${p.name}`, name: p.name, icon: "project", children: () => this.content(p.dir, all, true) })),
-      ];
+  /** Ridisegna con le cartelle già lette, leggendo solo quelle appena aperte. */
+  private async paint(): Promise<void> {
+    const run = ++this.drawing;
+    const root = this.root();
+    const lines: Line[] = [];
+    const walk = async (node: Node, depth: number) => {
+      const open = !!node.children && this.isOpen(node);
+      lines.push({ node, depth, open });
+      if (open) for (const c of await this.children(node)) await walk(c, depth + 1);
     };
-    const children = async () => [...level(sln.projects, []), ...(all ? await this.content("", true, true) : [])];
-    return { key: "sln", name: sln.name, icon: "solution", note: count(sln.projects.length), children };
+    if (root) await walk(root, 0);
+    if (run !== this.drawing) return;
+    const top = this.restoreTop ?? this.rows.top;
+    this.restoreTop = undefined;
+    this.rows.set(lines, top, root ? undefined : span("empty", `Nessun file contiene "${this.filter}"`));
   }
 
-  private async content(dir: string, all: boolean, group: boolean): Promise<Node[]> {
-    const known = this.dirs.get(dir);
-    const indexed = new Set(known?.files);
-    let dirs = [...(known?.dirs ?? [])];
-    let files = [...indexed];
-    if (all) {
-      const entries = await invoke<{ name: string; dir: boolean }[]>("list_dir", { path: dir });
-      dirs = entries.filter((e) => e.dir).map((e) => e.name);
-      files = entries.filter((e) => !e.dir).map((e) => e.name);
+  private index(key: string): number {
+    for (let i = 0; i < this.rows.length; i++) if (this.rows.item(i)!.node.key === key) return i;
+    return -1;
+  }
+
+  private select(i: number): void {
+    const l = this.rows.item(i);
+    if (!l) return;
+    this.selected = l.node.key;
+    this.rows.reveal(i, false);
+    this.paintSelection();
+  }
+
+  /** Segna la riga scelta senza ricreare le righe, così il doppio clic trova la stessa riga. */
+  private paintSelection(): void {
+    for (const row of this.host.querySelectorAll(".rows > .row")) row.classList.toggle("sel", this.lineOf.get(row)?.node.key === this.selected);
+  }
+
+  private toggle(l: Line): void {
+    const set = this.filter ? this.closedInFilter : this.expanded;
+    const add = this.filter ? l.open : !l.open;
+    if (add) set.add(l.node.key);
+    else set.delete(l.node.key);
+    // Una cartella si rilegge ogni volta che la si apre.
+    if (!l.open) this.kids.delete(l.node.key);
+    void this.paint();
+  }
+
+  private lineAt(target: EventTarget | null): Line | undefined {
+    const row = target instanceof Element ? target.closest(".row") : null;
+    return row ? this.lineOf.get(row) : undefined;
+  }
+
+  private clicked(e: MouseEvent): void {
+    const l = this.lineAt(e.target);
+    if (!l) return;
+    this.host.focus({ preventScroll: true });
+    const row = (e.target as Element).closest(".row")!;
+    const arrow = (e.target as Element).closest("i");
+    // Su un file con altri collegati la freccia apre il gruppo, il nome seleziona il file.
+    if (l.node.children && (arrow || !l.node.path)) {
+      if (!arrow) this.selected = l.node.key;
+      // La freccia cambia subito, anche prima che il ridisegno finisca.
+      row.querySelector("i")!.className = l.open ? "closed" : "open";
+      return this.toggle(l);
     }
-    const linked = group ? nest(files) : new Map<string, string[]>();
-    const hidden = new Set([...linked.values()].flat());
-    const file = (name: string): Node => {
-      const path = join(dir, name);
-      const inside = linked.get(name);
-      return { key: `file:${path}`, name, icon: "file", path, off: !indexed.has(name), children: inside && (() => inside.sort(byName).map(file)) };
-    };
-    return [
-      ...dirs.sort(byName).map((name): Node => {
-        const path = join(dir, name);
-        const off = !known?.dirs.has(name);
-        return { key: `dir:${path}`, name, icon: "folder", off, note: off ? "fuori indice" : undefined, children: () => this.content(path, all, group) };
-      }),
-      ...files.filter((f) => !hidden.has(f)).sort(byName).map(file),
-    ];
+    const i = this.index(l.node.key);
+    if (i >= 0) this.select(i);
   }
 
-  private async row(parent: HTMLElement, node: Node, depth: number): Promise<void> {
+  private row(l: Line): HTMLElement {
+    const { node, depth } = l;
     const row = document.createElement("div");
-    row.className = node.off ? "row off" : "row";
+    row.className = `row${node.off ? " off" : ""}${node.key === this.selected ? " sel" : ""}`;
     row.style.paddingLeft = `${6 + depth * 16}px`;
     const arrow = document.createElement("i");
-    row.append(arrow, icon(node.icon, node.name), node.name);
+    if (node.children) arrow.className = l.open ? "open" : "closed";
+    const name = document.createElement("span");
+    name.className = "label";
+    if (node.match === undefined) name.textContent = node.name;
+    else {
+      const mark = document.createElement("mark");
+      const end = node.match + this.filter.length;
+      mark.textContent = node.name.slice(node.match, end);
+      name.append(node.name.slice(0, node.match), mark, node.name.slice(end));
+    }
+    row.append(arrow, icon(node.icon, node.name), name);
     if (node.note) row.append(span("note", node.note));
     if (node.path) {
       row.dataset.path = node.path;
-      row.tabIndex = -1;
-      row.onkeydown = (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          this.open(node.path!);
-        }
-      };
-      row.classList.toggle("sel", node.path === this.selected);
-      this.color(row);
+      const change = this.changes.get(node.path);
+      if (change) {
+        // REQ-182: con la colonna stretta si accorcia il nome, non i numeri.
+        row.classList.add(change.kind, "counted");
+        const n = span("counts", "");
+        n.append(...counts(change.added, change.removed));
+        row.append(n);
+      }
     }
-    parent.append(row);
+    this.lineOf.set(row, l);
+    return row;
+  }
 
-    let body: HTMLElement | undefined;
-    const expand = async () => {
-      if (body) {
-        body.remove();
-        body = undefined;
-        arrow.className = "closed";
-        return;
-      }
-      const b = (body = document.createElement("div"));
-      arrow.className = "open";
-      row.after(b);
-      const children = await Promise.resolve(node.children!()).catch((e): Node[] => [{ key: "", name: String(e), icon: "file", off: true }]);
-      for (const c of children) await this.row(b, c, depth + 1);
-    };
-    const toggle = () => {
-      if (body) this.expanded.delete(node.key);
-      else this.expanded.add(node.key);
-      void expand();
-    };
-    if (node.children) {
-      arrow.className = "closed";
-      // Su un file con altri collegati la freccia apre il gruppo, il nome apre il file.
-      arrow.onclick = (e) => { e.stopPropagation(); toggle(); };
-      arrow.ondblclick = (e) => e.stopPropagation();
-      if (this.expanded.has(node.key)) await expand();
-    }
-    row.onclick = () => {
-      if (!node.path) {
-        if (node.children) toggle();
-        return;
-      }
-      // Un clic seleziona soltanto, il doppio clic apre.
-      this.host.querySelector(".row.sel")?.classList.remove("sel");
-      row.classList.add("sel");
-      row.focus({ preventScroll: true });
-      this.selected = node.path;
-    };
-    if (node.path) row.ondblclick = () => this.open(node.path!);
+  /** REQ-176: «Copia percorso» e «Mostra nella cartella»; le cartelle di soluzione non hanno menu. */
+  private menu(target: Element): MenuItem[] | undefined {
+    const l = this.host.contains(target) ? this.lineAt(target) : undefined;
+    const rel = l?.node.target;
+    if (rel === undefined) return undefined;
+    const root = this.nodes.repo.project.root;
+    return [
+      { label: "Copia percorso", run: () => void navigator.clipboard.writeText(fullPath(root, rel)).catch((e) => this.on.status(String(e))) },
+      { label: "Mostra nella cartella", run: () => void showInFolder(root, rel).catch((e) => this.on.status(String(e))) },
+    ];
   }
 }

@@ -11,38 +11,86 @@ export function avatar(name: string): HTMLElement {
   return a;
 }
 
-/** Menu in alto a sinistra per passare da un progetto all'altro nella stessa finestra. */
+/** Menu dei progetti per passare da un progetto all'altro nella stessa finestra, con la ricerca nei recenti. */
 export class ProjectMenu {
   private menu = el("projects");
+  private find = document.createElement("input");
+  private body = document.createElement("div");
+  private list: Recent[] = [];
+  /** Voci dei progetti mostrate e quella scelta con le frecce. */
+  private items: HTMLButtonElement[] = [];
+  private at = 0;
 
   constructor(private current: () => string, private open: (path: string) => void) {
-    el("btn-project").onclick = () => void this.show();
+    el("btn-project").onclick = () => void this.show(el("btn-project"));
+    this.find.className = "find";
+    this.find.placeholder = "Cerca nei progetti recenti";
+    this.find.spellcheck = false;
+    this.find.oninput = () => this.draw();
+    this.find.onkeydown = (e) => {
+      if (e.key === "ArrowDown") this.choose(this.at + 1);
+      else if (e.key === "ArrowUp") this.choose(this.at - 1);
+      else if (e.key === "Enter") this.items[this.at]?.click();
+      else if (e.key === "Escape") this.menu.hidePopover();
+      else return;
+      e.preventDefault();
+    };
   }
 
-  private async show(): Promise<void> {
-    const list = await recents();
+  /** «Apri soluzione...» e «Apri cartella...»: finestra di scelta del sistema. */
+  async pick(command: "pick_solution" | "pick_folder"): Promise<void> {
+    const path = await invoke<string | null>(command);
+    if (path) this.open(path);
+  }
+
+  /** Apre l'elenco sotto `anchor`, con la casella di ricerca vuota e già attiva. */
+  async show(anchor: HTMLElement): Promise<void> {
+    this.list = await recents();
+    const pick = (text: string, command: "pick_solution" | "pick_folder") => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      b.onclick = () => {
+        this.menu.hidePopover();
+        void this.pick(command);
+      };
+      return b;
+    };
+    this.find.value = "";
+    this.menu.replaceChildren(this.find, pick("Apri soluzione...", "pick_solution"), pick("Apri cartella...", "pick_folder"), this.body);
+    this.draw();
+    this.menu.style.left = `${Math.max(8, Math.min(anchor.getBoundingClientRect().left, innerWidth - 460))}px`;
+    this.menu.showPopover();
+    this.find.focus();
+  }
+
+  /** Restano i progetti che contengono tutte le parole scritte, nel nome o nel percorso. */
+  private draw(): void {
+    const words = this.find.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = this.list.filter((p) => words.every((w) => `${p.name}\n${p.path}`.toLowerCase().includes(w)));
     const item = (p: Recent) => {
       const b = document.createElement("button");
+      b.className = "project";
       const text = document.createElement("div");
       text.append(span("name", p.name), span("dir", p.path));
       b.append(avatar(p.name), text);
       b.onclick = () => { this.menu.hidePopover(); this.open(p.path); };
       return b;
     };
-    const pick = (text: string, command: string) => {
-      const b = document.createElement("button");
-      b.textContent = text;
-      b.onclick = async () => {
-        this.menu.hidePopover();
-        const path = await invoke<string | null>(command);
-        if (path) this.open(path);
-      };
-      return b;
-    };
-    const now = list.filter((p) => p.path === this.current());
-    const others = list.filter((p) => p.path !== this.current());
-    this.menu.replaceChildren(pick("Apri soluzione...", "pick_solution"), pick("Apri cartella...", "pick_folder"), span("section", "Progetto aperto"), ...now.map(item), ...(others.length ? [span("section", "Recenti")] : []), ...others.map(item));
-    this.menu.style.left = `${Math.min(el("btn-project").offsetLeft, innerWidth - 460)}px`;
-    this.menu.showPopover();
+    const now = shown.filter((p) => p.path === this.current()).map(item);
+    const others = shown.filter((p) => p.path !== this.current()).map(item);
+    this.items = [...now, ...others];
+    this.body.replaceChildren(
+      ...(now.length || !words.length ? [span("section", "Progetto aperto"), ...now] : []),
+      ...(others.length ? [span("section", "Recenti"), ...others] : []),
+      ...(shown.length || !words.length ? [] : [span("empty", "Nessun progetto trovato")]),
+    );
+    this.choose(0);
+  }
+
+  private choose(i: number): void {
+    if (!this.items.length) return;
+    this.at = Math.max(0, Math.min(i, this.items.length - 1));
+    this.items.forEach((b, j) => b.classList.toggle("sel", j === this.at));
+    this.items[this.at].scrollIntoView({ block: "nearest" });
   }
 }

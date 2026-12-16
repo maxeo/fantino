@@ -25,14 +25,54 @@ pub struct Change {
     pub removed: Option<usize>,
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut c = Command::new("git");
+/// Perché lo stato Git non si può leggere (REQ-167).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "message", rename_all = "camelCase")]
+pub enum GitError {
+    /// Git non è installato o non si trova.
+    Missing,
+    /// La cartella non è dentro una repo Git.
+    NotRepo,
+    Failed(String),
+}
+
+impl From<GitError> for String {
+    fn from(e: GitError) -> String {
+        match e {
+            GitError::Missing => "Git non è installato o non si trova".into(),
+            GitError::NotRepo => "Il progetto non è sotto Git".into(),
+            GitError::Failed(m) => m,
+        }
+    }
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    run("git", root, args)
+}
+
+fn run(program: &str, root: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    let mut c = Command::new(program);
     // Senza lock facoltativi non si disturba chi sta lavorando nella stessa repo.
     c.arg("--no-optional-locks").arg("-C").arg(root).args(args);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
-    let out = c.output().map_err(|e| format!("git non disponibile: {e}"))?;
-    if out.status.success() { Ok(out.stdout) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+    let out = c.output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => GitError::Missing,
+        _ => GitError::Failed(format!("git non disponibile: {e}")),
+    })?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else if !in_repo(root) {
+        // Il messaggio di git dipende dalla lingua: si guarda il disco.
+        Err(GitError::NotRepo)
+    } else {
+        Err(GitError::Failed(String::from_utf8_lossy(&out.stderr).trim().to_string()))
+    }
+}
+
+/// Vero se la cartella o una che la contiene ha `.git` (cartella, o file nei worktree).
+fn in_repo(root: &Path) -> bool {
+    root.ancestors().any(|a| a.join(".git").exists())
 }
 
 fn fields(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
@@ -57,7 +97,7 @@ pub struct Status {
 }
 
 /// Branch e differenze tra l'ultimo commit e i file su disco, in stage o no.
-pub fn status(root: &Path) -> Result<Status, String> {
+pub fn status(root: &Path) -> Result<Status, GitError> {
     std::thread::scope(|s| {
         let branch = s.spawn(|| git(root, &["branch", "--show-current"]));
         let others = s.spawn(|| git(root, &["ls-files", "--others", "--exclude-standard", "-z"]));
@@ -75,7 +115,7 @@ pub fn status(root: &Path) -> Result<Status, String> {
 }
 
 /// Modifiche ai file già conosciuti da git.
-fn tracked(root: &Path) -> Result<Vec<Change>, String> {
+fn tracked(root: &Path) -> Result<Vec<Change>, GitError> {
     const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
     let diff = |base| git(root, &["diff", "--relative", "--no-ext-diff", "-M", "-z", "--raw", "--numstat", base]);
     // Senza ancora un commit HEAD non esiste.
@@ -122,7 +162,7 @@ pub fn git_dir(root: &Path) -> Option<std::path::PathBuf> {
 
 /// Testo di un file nell'ultimo commit.
 pub fn committed_text(root: &Path, rel: &str) -> Result<String, String> {
-    let bytes = git(root, &["show", "--no-textconv", &format!("HEAD:./{rel}")])?;
+    let bytes = git(root, &["show", "--no-textconv", &format!("HEAD:./{rel}")]).map_err(String::from)?;
     crate::files::decoded(&bytes).ok_or_else(|| "file binario".into())
 }
 
@@ -135,7 +175,8 @@ mod tests {
     fn distingue_modificati_nuovi_eliminati_e_rinominati() {
         let d = std::env::temp_dir().join(format!("fantino-git-{}", std::process::id()));
         create_dir_all(d.join("src")).unwrap();
-        assert!(status(&d).is_err());
+        // REQ-167: senza repo si dice che il progetto non è sotto Git.
+        assert_eq!(status(&d), Err(GitError::NotRepo));
         let run = |args: &[&str]| git(&d, args).unwrap();
         run(&["init", "-q"]);
         for f in ["mod.cs", "via.cs", "vecchio.cs"] {
@@ -168,5 +209,14 @@ mod tests {
         assert_eq!(status(&d.join("src")).unwrap().changes[1].path, "mod.cs");
         assert!(!status(&d).unwrap().branch.is_empty());
         let _ = remove_dir_all(&d);
+    }
+
+    /// REQ-167: un programma che non si trova vuol dire Git non installato.
+    #[test]
+    fn distingue_git_mancante() {
+        let d = std::env::temp_dir();
+        assert_eq!(run("git-che-non-esiste-in-nessun-sistema", &d, &["status"]), Err(GitError::Missing));
+        assert_eq!(String::from(GitError::Missing), "Git non è installato o non si trova");
+        assert_eq!(String::from(GitError::NotRepo), "Il progetto non è sotto Git");
     }
 }

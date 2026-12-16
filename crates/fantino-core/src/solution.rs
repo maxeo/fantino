@@ -12,6 +12,8 @@ pub struct Project {
     pub dir: String,
     /// Cartelle di soluzione che lo contengono, dalla più esterna.
     pub folders: Vec<String>,
+    /// File del progetto relativo alla root, con `/`, per il menu del clic destro.
+    pub file: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -51,7 +53,7 @@ pub fn parse_sln(text: &str) -> Vec<Project> {
                 at = if chain.len() > folders.len() { None } else { parents.get(at.unwrap()) };
             }
             let dir = path.rsplit_once('/').map_or("", |x| x.0).to_string();
-            Project { name, dir, folders: chain }
+            Project { name, dir, folders: chain, file: path }
         })
         .collect()
 }
@@ -68,6 +70,7 @@ pub fn parse_slnx(text: &str) -> Vec<Project> {
                 name: file.rsplit_once('.').map_or(file, |x| x.0).to_string(),
                 dir: dir.to_string(),
                 folders: folder.split('/').filter(|f| !f.is_empty()).map(String::from).collect(),
+                file: path.clone(),
             })
         })
         .collect()
@@ -100,6 +103,8 @@ mod tests {
         let p = parse_slnx(t);
         assert_eq!((p[0].name.as_str(), p[0].dir.as_str(), p[0].folders.len()), ("A.B", "src/A.B", 2));
         assert_eq!((p[1].name.as_str(), p[1].dir.as_str(), p[1].folders.len()), ("C", "", 0));
+        // REQ-176: il percorso del file di progetto serve a «Copia percorso».
+        assert_eq!((p[0].file.as_str(), p[1].file.as_str()), ("src/A.B/A.B.csproj", "C.csproj"));
     }
 
     #[test]
@@ -121,6 +126,7 @@ EndGlobal
             name: name.into(),
             dir: dir.into(),
             folders: folders.iter().map(|f| f.to_string()).collect(),
+            file: format!("{dir}/{name}.csproj"),
         };
         assert_eq!(parse_sln(t), [atteso("App", "src/App", &[]), atteso("App.Tests", "tests/App.Tests", &["tests"])]);
     }

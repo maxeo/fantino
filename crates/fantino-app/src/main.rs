@@ -6,7 +6,7 @@ mod watch;
 use fantino_core::{
     document::{self, Doc, ReadError, Saved},
     files::{self, Entry},
-    git::{self, Status},
+    git::{self, GitError, Status},
     recent::{self, Recent},
     search::{self, Hit, Query},
     solution::{self, Solution},
@@ -111,8 +111,8 @@ fn list_dir(app: State<App>, path: &str) -> Result<Vec<Entry>, String> {
 }
 
 #[tauri::command(async)]
-fn git_status(app: State<App>, root: PathBuf) -> Result<Status, String> {
-    git::status(&app.known(&root)?)
+fn git_status(app: State<App>, root: PathBuf) -> Result<Status, GitError> {
+    git::status(&app.known(&root).map_err(GitError::Failed)?)
 }
 
 #[tauri::command(async)]
@@ -151,7 +151,9 @@ fn save_file(app: State<App>, root: PathBuf, path: &str, text: &str, base: Optio
 /// Apre il gestore dei file sulla cartella che contiene l'elemento.
 #[tauri::command(async)]
 fn show_in_folder(app: State<App>, root: PathBuf, path: &str) -> Result<(), String> {
-    let target = files::resolve(&app.known(&root)?, path).map_err(|e| e.to_string())?;
+    let root = app.known(&root)?;
+    // Percorso vuoto: la cartella del progetto stessa, senza separatore finale.
+    let target = if path.is_empty() { root } else { files::resolve(&root, path).map_err(|e| e.to_string())? };
     let mut c;
     #[cfg(windows)]
     {

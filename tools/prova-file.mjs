@@ -382,12 +382,13 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
   await js(`document.querySelector('[data-view="folders"]').click()`);
   await sleep(300);
 
-  // REQ-67 - REQ-71: bordo della colonna
+  // REQ-67 - REQ-71: bordo della colonna; `to` si conta dall'inizio della colonna, dopo la striscia dei pannelli (REQ-72).
+  const stripWidth = await js(`Math.round(document.querySelector("aside").getBoundingClientRect().left)`);
   const drag = async (to) => {
     const r = await js(`(() => { const b = document.getElementById("splitter").getBoundingClientRect(); return [b.left + 2, b.top + 100]; })()`);
     await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: r[0], y: r[1], button: "left", clickCount: 1 });
-    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: to, y: r[1], button: "left" });
-    await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: to, y: r[1], button: "left", clickCount: 1 });
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: to + stripWidth, y: r[1], button: "left" });
+    await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: to + stripWidth, y: r[1], button: "left", clickCount: 1 });
     return js(`Math.round(document.querySelector("aside").getBoundingClientRect().width)`);
   };
   check("REQ-68 la colonna non scende sotto i 200 pixel", (await drag(50)) === 200);
@@ -402,7 +403,7 @@ await pilota({ repo, out: base, recent, data }, async ({ js, until, key, type, c
   await cdp("Emulation.clearDeviceMetricsOverride");
   await sleep(200);
   const back = await widths();
-  check("REQ-69 finestra stretta: prima cede l'area dei file, poi la colonna", narrow[1] === 300 && narrow[0] === 400 && back[0] === 520, `${narrow} -> ${back}`);
+  check("REQ-69 finestra stretta: prima cede l'area dei file, poi la colonna", narrow[1] === 300 && narrow[0] === 400 - stripWidth && back[0] === 520, `${narrow} -> ${back}`);
   await js(`document.getElementById("splitter").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
   check("REQ-71 doppio clic: larghezza iniziale", (await js(`Math.round(document.querySelector("aside").getBoundingClientRect().width)`)) === 390);
 
