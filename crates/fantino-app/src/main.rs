@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod icon;
 mod memory;
 mod watch;
 
@@ -209,6 +210,7 @@ fn main() {
             let config = app.config().app.windows.first().cloned().ok_or("finestra mancante")?;
             let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.enable_clipboard_access().build()?;
             memory::release_when_unused(&w);
+            icon::follow_theme(&w);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
