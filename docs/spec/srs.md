@@ -100,6 +100,7 @@ REQ-48: aprendo un file da qualsiasi punto (albero, scheda del file, ricerca nei
 REQ-49: se nella vista Soluzione si apre un file che non appartiene a nessun progetto .NET e «Mostra tutti i file» è spento, il file si apre ma nell'albero non viene evidenziato nulla.
 REQ-50: un clic sul percorso nella barra di stato riporta in vista nell'albero il file aperto; se si è nella vista Modifiche si passa alla vista Soluzione, o alla vista Cartelle per un progetto senza soluzione. (già nel prototipo)
 REQ-51: i colori di Git nell'albero sono sempre attivi: blu i file modificati e rinominati, verde i file nuovi, compresi quelli non ancora aggiunti con `git add`, che non sono mai rossi. Il rosso indica solo un file in conflitto. In un progetto senza Git non c'è nessun colore. I colori riguardano il contenuto salvato su disco e cambiano dopo ogni salvataggio. (già nel prototipo)
+REQ-182: nelle viste Soluzione e Cartelle ogni file cambiato rispetto all'ultimo commit mostra, allineate a destra nella sua riga, le righe aggiunte in verde e quelle tolte in rosso, per esempio «+17 -0», con lo stesso aspetto e gli stessi numeri della vista Modifiche (REQ-162); per i file binari compare «binario». I numeri si aggiornano insieme ai colori (REQ-51, REQ-52). Cartelle, progetti .NET e file senza modifiche non mostrano numeri. Se la colonna è stretta si accorcia il nome del file, non i numeri.
 REQ-52: l'albero e i suoi colori si aggiornano da soli quando un file o una cartella viene creato, modificato, rinominato o eliminato su disco, anche fuori da Fantino (per esempio da un agente), e dopo un commit, un `git add` o un cambio di branch fatti altrove, senza chiudere le cartelle aperte e senza cambiare la posizione di scorrimento. (già nel prototipo)
 
 Fuori da questa funzione: creare, rinominare, spostare ed eliminare file e cartelle dall'albero (fase 2); trascinamento dei file.
@@ -292,3 +293,4 @@ Operazioni Git diverse dal blame: confronto affiancato, commit, fetch, pull, pus
 | 2026-12-16 | Aggiunto REQ-179 | Selezione a rettangolo e più cursori con Alt | Richiesta dell'utente durante il blocco 1 |
 | 2026-12-16 | Aggiunto REQ-180 | Pulsante menu in alto a sinistra | Richiesta dell'utente; senza «Salva tutto», perché il salvataggio è automatico |
 | 2026-12-16 | Aggiunto REQ-181 | Ricerca nei progetti recenti | Richiesta dell'utente |
+| 2026-12-16 | Aggiunto REQ-182 | Righe aggiunte e tolte accanto ai file nell'albero | Richiesta dell'utente durante il blocco 2 |
