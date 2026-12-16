@@ -57,6 +57,26 @@ await pilota({ repo, out: base, data: join(base, "dati") }, async ({ js, until, 
   check("REQ-179 Alt+Maiusc+clic aggiunge un cursore", (await cursors()) === 2, String(await cursors()));
   await key("Escape");
   await js(`delete navigator.clipboard`);
+
+  // REQ-179: rettangolo da tastiera, anche su righe corte
+  const keyboard = async (keys) => { for (const k of keys) await key(k, { alt: true, shift: true }); };
+  const write = async (t) => { await key("a", { ctrl: true }); await type(t); await key("Home"); };
+  await write("abcdef\nxy\nghijkl");
+  await js(`document.querySelector("#editor .cm-scroller").scrollTop = 0`);
+  await keyboard(["ArrowUp", "ArrowUp", "ArrowRight", "ArrowRight", "ArrowRight"]);
+  check("REQ-179 Alt+Maiusc+frecce: un cursore per riga, testo invariato", (await cursors()) === 3 && (await js(`text()`)) === "abcdef\nxy\nghijkl", `${await cursors()} ${await js(`text()`)}`);
+  await keyboard(["ArrowLeft"]);
+  await type("-");
+  check("REQ-179 Alt+Maiusc+sinistra restringe il rettangolo", (await js(`text()`)) === "-cdef\n-\n-ijkl", await js(`text()`));
+  await write("abcdef\nxy\nghijkl");
+  await keyboard(["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowUp", "ArrowUp"]);
+  await type("+");
+  check("REQ-179 le righe corte non accorciano il rettangolo", (await js(`text()`)) === "+ef\n+\n+kl", await js(`text()`));
+  await write("abcd\nefgh\nijkl");
+  await drag(await point(0, 1), await point(1, 2), 1);
+  await keyboard(["ArrowDown", "ArrowRight"]);
+  await type("*");
+  check("REQ-179 le frecce continuano il rettangolo fatto con il mouse", (await js(`text()`)) === "a*d\ne*h\ni*l", await js(`text()`));
 });
 await sleep(500);
 rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

@@ -8,6 +8,7 @@ import { html, xml } from "@codemirror/legacy-modes/mode/xml";
 import { powerShell } from "@codemirror/legacy-modes/mode/powershell";
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 import { tags as t } from "@lezer/highlight";
+import { boxSelection } from "./box";
 import { csharp } from "./csharp";
 import { razor } from "./razor";
 
@@ -88,9 +89,9 @@ export function common(path: string): Extension {
   ];
 }
 
-/** Più cursori come in Rider: Alt e trascinamento per un rettangolo, Alt+Maiusc+clic per aggiungerne uno. */
+/** Più cursori: Alt e trascinamento o Alt+Maiusc+frecce per un rettangolo, Alt+Maiusc+clic per aggiungerne uno. */
 export const multiCursor: Extension = [
-  EditorState.allowMultipleSelections.of(true), rectangularSelection(),
+  EditorState.allowMultipleSelections.of(true), rectangularSelection(), boxSelection,
   EditorView.clickAddsSelectionRange.of((e) => e.altKey && e.shiftKey),
 ];
 

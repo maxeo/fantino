@@ -57,7 +57,7 @@ export class Editor {
     this.view.setState(EditorState.create({
       doc: text,
       extensions: [
-        common(path), keys, find, EditorState.readOnly.of(true),
+        common(path), keys, find, multiCursor, EditorState.readOnly.of(true),
         unifiedMergeView({ original: original.replace(/\r\n?/g, "\n"), mergeControls: false, collapseUnchanged: { margin: 4, minSize: 8 } }),
       ],
     }));
