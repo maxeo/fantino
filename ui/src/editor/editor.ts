@@ -1,5 +1,5 @@
 // L'unico editor montato: mostra la scheda attiva; le altre tengono solo testo, cronologia e posizione.
-import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, type Text, Transaction } from "@codemirror/state";
+import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, type Extension, type Text, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyField, redo, undo } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
@@ -9,6 +9,12 @@ import { find, openFind } from "./find";
 
 /** Stato del testo di una scheda non montata. */
 export interface Stash { doc: Text; selection: EditorSelection; history?: unknown }
+
+/** Estensioni che altre funzioni (anteprima Markdown, blame) aggiungono a ogni file mostrato in una scheda. */
+const fileExtensions: ((path: string) => Extension)[] = [];
+export function addFileExtension(make: (path: string) => Extension): void {
+  fileExtensions.push(make);
+}
 
 /** Cambio arrivato dal disco, non dalla tastiera. */
 const external = Annotation.define<boolean>();
@@ -47,6 +53,7 @@ export class Editor {
           beforeinput: (_, v) => { if (v.state.readOnly) this.blocked(); return false; },
           paste: (_, v) => { if (v.state.readOnly) this.blocked(); return false; },
         }),
+        fileExtensions.map((make) => make(path)),
       ],
     }));
     this.scrollTo(scroll, left);

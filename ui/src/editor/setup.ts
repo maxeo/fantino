@@ -1,11 +1,13 @@
 // Parti comuni a tutti gli editor: linguaggi, colori e tema.
-import { EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, lineNumbers, rectangularSelection } from "@codemirror/view";
-import { HighlightStyle, StreamLanguage, foldGutter, syntaxHighlighting } from "@codemirror/language";
+import { Compartment, EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, lineNumbers, rectangularSelection } from "@codemirror/view";
+import { HighlightStyle, Language, StreamLanguage, foldGutter, syntaxHighlighting } from "@codemirror/language";
 import { css } from "@codemirror/legacy-modes/mode/css";
-import { javascript, json } from "@codemirror/legacy-modes/mode/javascript";
+import { javascript, json, typescript } from "@codemirror/legacy-modes/mode/javascript";
 import { html, xml } from "@codemirror/legacy-modes/mode/xml";
 import { powerShell } from "@codemirror/legacy-modes/mode/powershell";
+import { python } from "@codemirror/legacy-modes/mode/python";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 import { tags as t } from "@lezer/highlight";
 import { boxSelection } from "./box";
@@ -20,7 +22,10 @@ function create(ext: string): Extension {
   if (ext === "razor" || ext === "cshtml") return razor;
   if (ext === "cs") return csharp;
   if (ext === "css") return StreamLanguage.define(css);
-  if (ext === "js" || ext === "ts") return StreamLanguage.define(javascript);
+  if (ext === "js") return StreamLanguage.define(javascript);
+  if (ext === "ts") return StreamLanguage.define(typescript);
+  if (ext === "py") return StreamLanguage.define(python);
+  if (ext === "md") return lazy(ext, () => import("../markdown/language").then((m) => m.markdown));
   if (ext === "json") return StreamLanguage.define(json);
   if (ext === "html") return StreamLanguage.define(html);
   if (ext === "ps1") return StreamLanguage.define(powerShell);
@@ -36,8 +41,39 @@ export function language(path: string): Extension {
   return l;
 }
 
+/** Linguaggio caricato solo quando serve: fino ad allora il testo resta senza colori. */
+function lazy(ext: string, load: () => Promise<Extension>): Extension {
+  const slot = new Compartment();
+  return [slot.of([]), ViewPlugin.define((view) => {
+    let alive = true;
+    void load().then((l) => {
+      languages.set(ext, l);
+      if (alive) view.dispatch({ effects: slot.reconfigure(l) });
+    });
+    return { destroy: () => { alive = false; } };
+  })];
+}
+
+/** Nomi dei blocchi di codice Markdown (REQ-115) che non coincidono con l'estensione dei file. */
+const ALIASES: Record<string, string> = {
+  csharp: "cs", "c#": "cs", cshtml: "razor", javascript: "js", mjs: "js", jsx: "js", typescript: "ts", tsx: "ts", python: "py",
+  powershell: "ps1", ps: "ps1", pwsh: "ps1", yml: "yaml", htm: "html", bash: "sh", shell: "sh", zsh: "sh",
+};
+let sh: Language | undefined;
+
+/** Linguaggio di un blocco di codice dal testo dopo i tre apici; `undefined` se non è riconosciuto. */
+export function codeLanguage(info: string): Language | undefined {
+  const name = info.trim().split(/[\s{,]/)[0].toLowerCase();
+  const ext = ALIASES[name] ?? name;
+  // I file .sh restano senza colori: la shell serve solo nei blocchi di codice.
+  if (ext === "sh") return (sh ??= StreamLanguage.define(shell));
+  if (!ext || ext === "md") return undefined;
+  const l = language(`x.${ext}`);
+  return l instanceof Language ? l : undefined;
+}
+
 // Colori dell'editor di Darcula Solid; dove il tema non li ridefinisce valgono quelli di Darcula.
-const colors = HighlightStyle.define([
+export const colors = HighlightStyle.define([
   { tag: t.keyword, color: "#cc7832", fontWeight: "bold" },
   { tag: [t.typeName, t.standard(t.typeName), t.atom, t.bool], color: "#cc7832", fontWeight: "bold" },
   { tag: [t.string, t.special(t.string)], color: "#8ea765" },
@@ -48,6 +84,17 @@ const colors = HighlightStyle.define([
   { tag: [t.tagName, t.angleBracket], color: "#e8bf6a" },
   { tag: t.attributeName, color: "#bababa" },
   { tag: t.meta, color: "#bbb529" },
+  // Markdown
+  { tag: t.heading, color: "#cc7832", fontWeight: "bold" },
+  { tag: t.strong, fontWeight: "bold" },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.strikethrough, textDecoration: "line-through" },
+  { tag: t.link, color: "#589df6" },
+  { tag: t.url, color: "#589df6", textDecoration: "underline" },
+  { tag: t.monospace, color: "#d6bf55" },
+  { tag: t.quote, color: "#a8a8a8", fontStyle: "italic" },
+  { tag: [t.processingInstruction, t.contentSeparator], color: "#cc7832" },
+  { tag: t.labelName, color: "#a782bb" },
 ]);
 
 export const theme = EditorView.theme({

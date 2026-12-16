@@ -74,7 +74,8 @@ main.closed aside, main.closed #splitter { display: none; }
 .row .counts { flex: none; display: flex; gap: 6px; margin-left: auto; padding-left: 10px; font-size: 12px; }
 .row .counts .dir { color: var(--faint); font-weight: normal; }
 #files { flex: 1 1 0; min-width: 300px; display: flex; flex-direction: column; background: var(--editor); }
-#editor { flex: 1; min-height: 0; overflow: hidden; background: var(--editor); }
+#content { flex: 1; display: flex; min-height: 0; position: relative; }
+#editor { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; background: var(--editor); }
 .cm-editor { height: 100%; }
 
 .row { display: flex; align-items: center; height: 22px; white-space: nowrap; padding-right: 8px; }
@@ -192,3 +193,29 @@ dialog.confirm { width: min(560px, 90vw); height: fit-content; max-height: 75vh;
 .confirm .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .confirm .buttons button { background: var(--border); padding: 4px 14px; }
 .confirm .buttons .primary { background: var(--accent); color: #fff; }
+
+/* Blame: data e autore a sinistra dei numeri di riga, sfondo più intenso per i commit più recenti */
+.cm-blame .cm-gutterElement { width: 24ch; padding: 0 8px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9a9da1; font-size: 12px; cursor: pointer; }
+.cm-blame .cm-blame-age0 { background: #2a3140; } .cm-blame .cm-blame-age1 { background: #2d3750; } .cm-blame .cm-blame-age2 { background: #303e60; }
+.cm-blame .cm-blame-age3 { background: #344670; } .cm-blame .cm-blame-age4 { background: #384e82; color: #c8ccd2; }
+.cm-blame { border-right: 1px solid #2f3033; }
+.cm-blame .cm-blame-wait { color: var(--faint); font-style: italic; cursor: default; }
+#blametip { position: fixed; z-index: 20; max-width: 460px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); box-shadow: 0 6px 20px #0009; font-size: 12.5px; pointer-events: none; }
+#blametip .head { font-family: var(--mono); font-weight: 600; white-space: pre; }
+#blametip .when { color: var(--muted); }
+#blametip .message { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: hidden; }
+
+/* File cambiati in un commit */
+dialog.commit { width: min(1000px, 92vw); height: 84vh; }
+.commit .head { display: flex; gap: 12px; align-items: center; padding: 10px 12px 4px; }
+.commit .hash { font: 600 12.5px var(--mono); }
+.commit .when { color: var(--muted); }
+.commit .x { margin-left: auto; padding: 0 8px; color: var(--muted); font-size: 16px; }
+.commit .message { padding: 0 12px 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow: auto; user-select: text; -webkit-user-select: text; }
+.commit .info { padding: 0 12px 6px; color: var(--muted); font-size: 12px; }
+.commit .list { flex: 0 0 30%; overflow: auto; border-block: 1px solid var(--border); }
+.commit .list .rows { position: relative; }
+.commit .list .rows > * { position: absolute; left: 0; right: 0; }
+.commit .list .change { cursor: default; }
+.commit .diff { flex: 1; min-height: 0; overflow: hidden; background: var(--editor); }
+.commit .diff .note { padding: 12px; color: var(--muted); }

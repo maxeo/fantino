@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type GitError, type Repo, type Status, el, gitStatus, recents, span } from "./api";
+import { blameChanged, blameShown, setupBlame } from "./blame/blame";
 import { ChangesList, type ChangesState, type Other, totals } from "./changes/list";
 import { closing, confirm } from "./dialogs/confirm";
 import { columnOpen, setColumnOpen, setupColumn } from "./explorer/column";
@@ -11,6 +12,7 @@ import { Files } from "./files/session";
 import type { Tab } from "./files/tab";
 import { setupAppMenu } from "./menu/appmenu";
 import "./menu/clipboard";
+import { markdownDiskChanged, markdownShown, setupMarkdown } from "./markdown/host";
 import { ProjectMenu } from "./projects/menu";
 import { Tabs } from "./projects/tabs";
 import { SearchDialog } from "./search/dialog";
@@ -52,6 +54,8 @@ let openedInFilter = false;
 
 /** Percorso del file mostrato nella barra di stato. */
 async function shown(t: Tab | undefined, restoring = false): Promise<void> {
+  markdownShown(t);
+  blameShown(t);
   el<HTMLButtonElement>("btn-locate").disabled = !t || t.root !== repo.project.root;
   if (!t) {
     el("file").textContent = "";
@@ -84,6 +88,8 @@ const list = new ChangesList(el("tree"), {
   status,
 });
 const search = new SearchDialog(() => repo.project.root, openFile);
+setupMarkdown({ open: openFile, status });
+setupBlame({ status });
 const tabs = new Tabs(el("tabs"), {
   open: openProject,
   closing: (action) => closing(async () => { await switching; await action(); }),
@@ -277,6 +283,9 @@ async function onChanged(structure: boolean): Promise<void> {
   await reloadStatus();
   if (project !== projectId) return;
   await files.diskChanged(structure, gitProblem ? undefined : git.changes);
+  if (project !== projectId) return;
+  markdownDiskChanged();
+  blameChanged();
 }
 
 function enter(next: Repo): void {

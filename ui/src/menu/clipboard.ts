@@ -76,7 +76,16 @@ function field(f: Field): MenuItem[] {
   });
 }
 
+/** Anteprima Markdown (REQ-129): il testo si seleziona e si copia, ma non si modifica. */
+function preview(body: Element): MenuItem[] {
+  const sel = getSelection();
+  const text = sel && !sel.isCollapsed && body.contains(sel.anchorNode) ? sel.toString() : "";
+  return items({ selected: !!text, editable: false, copy: () => write(text), cut: () => {}, paste: () => {}, all: () => getSelection()?.selectAllChildren(body) });
+}
+
 addMenu((target) => {
+  const md = target.closest("#mdpreview");
+  if (md) return preview(md.querySelector(".md-body") ?? md);
   const content = target.closest(".cm-content");
   if (content) {
     const view = EditorView.findFromDOM(content.closest<HTMLElement>(".cm-editor")!);

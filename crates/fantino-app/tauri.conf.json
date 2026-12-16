@@ -5,7 +5,7 @@
   "build": { "frontendDist": "../../dist" },
   "app": {
     "windows": [{ "create": false, "browserAcceleratorKeys": false, "title": "Fantino", "width": 1400, "height": 900, "theme": "Dark", "decorations": false, "shadow": true, "minWidth": 700, "minHeight": 400, "backgroundColor": "#252526" }],
-    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost" }
+    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'" }
   },
   "bundle": { "active": false, "icon": ["icons/icon.ico"] }
 }

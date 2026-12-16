@@ -3,7 +3,7 @@ import { icon } from "../explorer/icons";
 import { Rows } from "../explorer/rows";
 import { type MenuItem, addMenu } from "../menu/context";
 
-const LABEL = { modified: "Modificato", added: "Nuovo", deleted: "Eliminato", renamed: "Rinominato", conflict: "In conflitto" };
+export const LABEL = { modified: "Modificato", added: "Nuovo", deleted: "Eliminato", renamed: "Rinominato", conflict: "In conflitto" };
 /** Altezza di una riga, come in style.css. */
 const ROW = 26;
 

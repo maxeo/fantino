@@ -28,6 +28,20 @@ export const saveFile = (root: string, path: string, text: string, base: string 
   invoke<Saved>("save_file", { root, path, text, base, format });
 export const showInFolder = (root: string, path: string) => invoke<void>("show_in_folder", { root, path });
 
+/** Commit di una riga del blame: `time` in secondi, data dell'autore. */
+export interface Commit { hash: string; author: string; time: number; message: string }
+/** Per ogni riga l'indice del commit; `null` per le righe non ancora committate. */
+export interface Blame { commits: Commit[]; lines: (number | null)[] }
+export type BlameState = "ready" | "untracked" | "notRepo" | "missing";
+export type ImageError = { kind: "missing" } | { kind: "refused"; message: string };
+
+export const blameState = (root: string, path: string) => invoke<BlameState>("blame_state", { root, path });
+export const blameFile = (root: string, path: string, text: string, format: Format) => invoke<Blame>("blame_file", { root, path, text, format });
+export const commitFiles = (root: string, hash: string) => invoke<Change[]>("commit_files", { root, hash });
+export const commitTexts = (root: string, hash: string, change: Change) => invoke<[string, string]>("commit_texts", { root, hash, change });
+export const readImage = (root: string, path: string) => invoke<ArrayBuffer>("read_image", { root, path });
+export const openUrl = (url: string) => invoke<void>("open_url", { url });
+
 /** Anche quando la WebView non offre gli appunti si segnala il problema. */
 export async function copyPath(root: string, path: string): Promise<void> {
   try {

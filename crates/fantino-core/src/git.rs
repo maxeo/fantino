@@ -1,8 +1,8 @@
 //! Modifiche non ancora committate, lette con il git installato.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path, process::Command};
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Modified,
@@ -13,7 +13,7 @@ pub enum Kind {
     Conflict,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
     pub path: String,
@@ -46,20 +46,43 @@ impl From<GitError> for String {
     }
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    run("git", root, args)
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    run("git", root, args, None)
 }
 
-fn run(program: &str, root: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+/// Come `git`, con `input` scritto sullo standard input del comando.
+pub(crate) fn git_input(root: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>, GitError> {
+    run("git", root, args, Some(input))
+}
+
+fn run(program: &str, root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, GitError> {
+    use std::process::Stdio;
     let mut c = Command::new(program);
     // Senza lock facoltativi non si disturba chi sta lavorando nella stessa repo.
     c.arg("--no-optional-locks").arg("-C").arg(root).args(args);
+    c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
-    let out = c.output().map_err(|e| match e.kind() {
+    let not_found = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::NotFound => GitError::Missing,
         _ => GitError::Failed(format!("git non disponibile: {e}")),
-    })?;
+    };
+    let mut child = c.spawn().map_err(not_found)?;
+    // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
+    let writer = input.map(|i| {
+        let mut stdin = child.stdin.take();
+        let bytes = i.to_vec();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            if let Some(s) = stdin.as_mut() {
+                let _ = s.write_all(&bytes);
+            }
+        })
+    });
+    let out = child.wait_with_output().map_err(not_found)?;
+    if let Some(w) = writer {
+        let _ = w.join();
+    }
     if out.status.success() {
         Ok(out.stdout)
     } else if !in_repo(root) {
@@ -118,8 +141,13 @@ fn tracked(root: &Path) -> Result<BTreeMap<String, Change>, GitError> {
     let diff = |base| git(root, &["diff", "--relative", "--no-ext-diff", "-M", "-z", "--raw", "--numstat", base]);
     // Senza ancora un commit HEAD non esiste.
     let bytes = diff("HEAD").or_else(|_| diff(EMPTY_TREE))?;
+    Ok(parse_diff(&bytes))
+}
+
+/// Legge l'uscita di `git diff -z --raw --numstat`.
+pub(crate) fn parse_diff(bytes: &[u8]) -> BTreeMap<String, Change> {
     let mut out = BTreeMap::new();
-    let mut f = fields(&bytes);
+    let mut f = fields(bytes);
     while let Some(row) = f.next() {
         // Prima le righe `:modo modo sha sha TIPO`, poi quelle con i conteggi.
         if row.starts_with(':') {
@@ -147,7 +175,7 @@ fn tracked(root: &Path) -> Result<BTreeMap<String, Change>, GitError> {
             (c.added, c.removed) = (a.parse().ok(), r.parse().ok());
         }
     }
-    Ok(out)
+    out
 }
 
 /// Cartella `.git` reale, che può stare sopra la root o altrove nei worktree.
@@ -158,7 +186,13 @@ pub fn git_dir(root: &Path) -> Option<std::path::PathBuf> {
 
 /// Testo di un file nell'ultimo commit.
 pub fn committed_text(root: &Path, rel: &str) -> Result<String, String> {
-    let bytes = git(root, &["show", "--no-textconv", &format!("HEAD:./{rel}")]).map_err(String::from)?;
+    text_at(root, "HEAD", rel)
+}
+
+/// Testo di un file nella versione `rev`, che il chiamante ha già verificato.
+pub(crate) fn text_at(root: &Path, rev: &str, rel: &str) -> Result<String, String> {
+    crate::files::resolve(root, rel).map_err(|e| e.to_string())?;
+    let bytes = git(root, &["show", "--no-textconv", &format!("{rev}:./{rel}")]).map_err(String::from)?;
     crate::files::decoded(&bytes).ok_or_else(|| "file binario".into())
 }
 
@@ -215,7 +249,7 @@ mod tests {
     #[test]
     fn distingue_git_mancante() {
         let d = std::env::temp_dir();
-        assert_eq!(run("git-che-non-esiste-in-nessun-sistema", &d, &["status"]), Err(GitError::Missing));
+        assert_eq!(run("git-che-non-esiste-in-nessun-sistema", &d, &["status"], None), Err(GitError::Missing));
         assert_eq!(String::from(GitError::Missing), "Git non è installato o non si trova");
         assert_eq!(String::from(GitError::NotRepo), "Il progetto non è sotto Git");
     }

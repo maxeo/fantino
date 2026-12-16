@@ -44,7 +44,9 @@ export async function pilota({ repo, out, recent = [], args = "", data = join(tm
     await new Promise((r) => (ws.onopen = r));
     let id = 0;
     const waiting = new Map();
-    ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); waiting.delete(d.id); };
+    /** Chi ascolta gli eventi CDP, per esempio le richieste di rete. */
+    const listeners = [];
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.method) for (const l of listeners) l(d); waiting.get(d.id)?.(d); waiting.delete(d.id); };
     const cdp = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
     const js = async (expression) => {
       const r = (await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result;
@@ -68,7 +70,8 @@ export async function pilota({ repo, out, recent = [], args = "", data = join(tm
     };
     /** Testo scritto nell'elemento attivo, come digitato. */
     const type = (t) => cdp("Input.insertText", { text: t });
-    await steps({ js, until, shot, text, click, ram, cpu, cdp, key, type, closes, pid: app.pid });
+    const listen = (f) => listeners.push(f);
+    await steps({ js, until, shot, text, click, ram, cpu, cdp, key, type, closes, listen, pid: app.pid });
   } finally {
     closing = true;
     app.kill();

@@ -1,13 +1,16 @@
 #![windows_subsystem = "windows"]
 
+mod browser;
 mod icon;
 mod memory;
 mod watch;
 
 use fantino_core::{
+    blame::{self, Blame},
     document::{self, Doc, ReadError, Saved},
     files::{self, Entry},
-    git::{self, GitError, Status},
+    git::{self, Change, GitError, Status},
+    preview::{self, ImageError},
     recent::{self, Recent},
     search::{self, Hit, Query},
     solution::{self, Solution},
@@ -172,6 +175,47 @@ fn show_in_folder(app: State<App>, root: PathBuf, path: &str) -> Result<(), Stri
     Ok(())
 }
 
+/// Se per il file si può chiedere il blame (REQ-134).
+#[tauri::command(async)]
+fn blame_state(app: State<App>, root: PathBuf, path: &str) -> Result<blame::State, String> {
+    Ok(blame::state(&app.known(&root)?, path))
+}
+
+/// Blame del testo della scheda, anche non salvato (REQ-130, REQ-133).
+#[tauri::command(async)]
+fn blame_file(app: State<App>, root: PathBuf, path: &str, text: &str, format: Format) -> Result<Blame, String> {
+    blame::blame(&app.known(&root)?, path, text, &format)
+}
+
+#[tauri::command(async)]
+fn commit_files(app: State<App>, root: PathBuf, hash: &str) -> Result<Vec<Change>, String> {
+    blame::commit_files(&app.known(&root)?, hash)
+}
+
+/// Testo prima e dopo il commit.
+#[tauri::command(async)]
+fn commit_texts(app: State<App>, root: PathBuf, hash: &str, change: Change) -> Result<(String, String), String> {
+    blame::commit_texts(&app.known(&root)?, hash, &change)
+}
+
+/// Immagine del progetto per l'anteprima Markdown, come byte (REQ-123).
+#[tauri::command(async)]
+fn read_image(app: State<App>, root: PathBuf, path: &str) -> Result<tauri::ipc::Response, ImageError> {
+    let root = app.known(&root).map_err(ImageError::Refused)?;
+    preview::read_image(&root, path).map(tauri::ipc::Response::new)
+}
+
+/// Apre un sito nel browser predefinito (REQ-126).
+#[tauri::command(async)]
+fn open_url(url: &str) -> Result<(), String> {
+    browser::open(url)
+}
+
+/// La finestra mostra solo l'interfaccia di Fantino: nessun collegamento la porta altrove.
+fn own_page(url: &tauri::Url) -> bool {
+    url.scheme() == "tauri" || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
+}
+
 #[tauri::command(async)]
 fn search(app: State<App>, query: Query, hits: Channel<Vec<Hit>>) -> Result<usize, String> {
     let id = app.search_id.fetch_add(1, Ordering::SeqCst) + 1;
@@ -208,14 +252,19 @@ fn main() {
         .setup(|app| {
             // La finestra si crea qui per dare all'interfaccia l'accesso agli appunti senza richieste del sistema.
             let config = app.config().app.windows.first().cloned().ok_or("finestra mancante")?;
-            let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.enable_clipboard_access().build()?;
+            let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .enable_clipboard_access()
+                .on_navigation(own_page)
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                .build()?;
             memory::release_when_unused(&w);
             icon::follow_theme(&w);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             start_path, current, open_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search,
-            read_doc, file_version, files_exist, save_file, show_in_folder
+            read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
+            read_image, open_url
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");
