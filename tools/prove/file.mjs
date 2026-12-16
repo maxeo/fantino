@@ -1,10 +1,10 @@
 // Prova dal vivo schede, salvataggio, conflitti e menu su un progetto finto creato in una cartella temporanea (solo Windows).
-// Uso: FANTINO_EXE=target/prova/release/fantino.exe node tools/prova-file.mjs
+// Uso: FANTINO_EXE=target/prova/release/fantino.exe node tools/prove/file.mjs
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const base = join(tmpdir(), `fantino-prova-file-${process.pid}`);
 const repo = join(base, "Officina");

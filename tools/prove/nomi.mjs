@@ -1,10 +1,10 @@
 // Prova dal vivo la ricerca dei file per nome (Ctrl+Shift+N) su un progetto finto in una cartella temporanea (solo Windows).
-// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-nomi.mjs
+// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prove/nomi.mjs
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-nomi-"));
 const repo = join(base, "Bottega");

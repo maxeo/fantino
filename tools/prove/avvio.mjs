@@ -1,10 +1,10 @@
 // Prova dal vivo l'avvio, la riga di comando e la finestra unica su progetti finti in una cartella temporanea (solo Windows).
-// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-avvio.mjs
+// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prove/avvio.mjs
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exe, pilota, sleep } from "./pilota.mjs";
+import { exe, pilota, sleep } from "../pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-avvio-"));
 const shots = process.env.FANTINO_SHOTS ?? base;

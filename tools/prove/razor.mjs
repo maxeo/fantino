@@ -1,6 +1,6 @@
 // Controlla il colorante Razor su tutti i file di una repo: le righe con una dichiarazione C#
 // devono iniziare con una parola chiave, quelle che aprono un tag devono contenere il nome del tag.
-// Uso: node tools/verifica-razor.mjs <repo>
+// Uso: node tools/prove/razor.mjs <repo>
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

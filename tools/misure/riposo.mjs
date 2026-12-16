@@ -1,6 +1,6 @@
 // Misura la CPU usata da fermo in 60 secondi, per processo: prima senza file, poi con un file aperto.
-// Uso: node tools/riposo.mjs <repo> <file da aprire>
-import { pilota, sleep } from "./pilota.mjs";
+// Uso: node tools/misure/riposo.mjs <repo> <file da aprire>
+import { pilota, sleep } from "../pilota.mjs";
 const [repo, file] = process.argv.slice(2);
 await pilota({ repo, out: "." }, async ({ click, cpu }) => {
   const idle = async (label) => {

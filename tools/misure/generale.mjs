@@ -1,8 +1,8 @@
 // Misura tempi, RAM e CPU su una repo e salva le schermate della ricerca.
-// Uso: node tools/misura.mjs <repo> <cartella schermate> <file.cs> <file.razor> [opzioni WebView2]
+// Uso: node tools/misure/generale.mjs <repo> <cartella schermate> <file.cs> <file.razor> [opzioni WebView2]
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const [repo, out, cs, razor, args] = process.argv.slice(2);
 await pilota({ repo, out, args }, async ({ js, until, shot, text, ram }) => {

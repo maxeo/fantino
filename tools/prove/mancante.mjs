@@ -1,11 +1,11 @@
 // Prova dal vivo REQ-30: progetto spostato o cancellato mentre una sua scheda ha testo non salvato, su progetti finti
 // in una cartella temporanea (solo Windows).
-// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-mancante.mjs
+// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prove/mancante.mjs
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exe, pilota, sleep } from "./pilota.mjs";
+import { exe, pilota, sleep } from "../pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-mancante-"));
 const data = join(base, "dati");

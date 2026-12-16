@@ -1,10 +1,10 @@
 // Prova dal vivo colori di TypeScript, Python e Markdown e l'anteprima Markdown, con un documento malevolo,
 // su un progetto finto creato in una cartella temporanea (solo Windows). Il browser non si apre: la pagina lo simula.
-// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-markdown.mjs
+// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prove/markdown.mjs
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-markdown-"));
 const repo = join(base, "Negozio");

@@ -1,9 +1,9 @@
 // Misura la memoria con l'albero tutto aperto e con il filtro, su un progetto vero aperto in sola lettura (solo Windows).
-// Uso: FANTINO_EXE=target/prova/release/fantino.exe node tools/misura-albero.mjs <progetto>
+// Uso: FANTINO_EXE=target/prova/release/fantino.exe node tools/misure/albero.mjs <progetto>
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const target = process.argv[2];
 const base = mkdtempSync(join(tmpdir(), "fantino-misura-"));

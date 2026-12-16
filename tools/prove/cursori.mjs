@@ -1,9 +1,9 @@
 // Prova dal vivo i cursori multipli dell'editor su un progetto finto creato in una cartella temporanea (solo Windows).
-// Uso: FANTINO_EXE=target/prova/release/fantino.exe node tools/prova-cursori.mjs
+// Uso: FANTINO_EXE=target/prova/release/fantino.exe node tools/prove/cursori.mjs
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-cursori-"));
 const repo = join(base, "Negozio");

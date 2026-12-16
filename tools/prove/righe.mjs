@@ -1,11 +1,11 @@
 // Prova dal vivo REQ-182: righe aggiunte e tolte sommate su cartelle, progetti .NET e file principali chiusi, su una
 // soluzione finta in una cartella temporanea (solo Windows).
-// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-righe.mjs
+// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prove/righe.mjs
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-righe-"));
 const repo = join(base, "Bottega");

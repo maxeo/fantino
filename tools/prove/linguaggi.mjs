@@ -2,12 +2,12 @@
 // file per estensione e per nome, confronto «(modifiche)», confronto di un commit del blame, anteprima della ricerca,
 // blocchi di codice Markdown nell'editor e nell'anteprima, linguaggio che non si carica. Solo Windows, su un progetto
 // finto in una cartella temporanea. Le schermate restano in FANTINO_SHOTS o in una cartella temporanea.
-// Uso: npm run build, poi cargo build, poi FANTINO_EXE=<exe appena compilato> node tools/prova-linguaggi.mjs
+// Uso: npm run build, poi cargo build, poi FANTINO_EXE=<exe appena compilato> node tools/prove/linguaggi.mjs
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const O = "rgb(204, 120, 50)", G = "rgb(142, 167, 101)", C = "rgb(138, 138, 138)", B = "rgb(104, 151, 187)", Y = "rgb(255, 198, 109)";
 const P = "rgb(167, 130, 187)", T = "rgb(232, 191, 106)", A = "rgb(186, 186, 186)", M = "rgb(187, 181, 41)", ADD = "rgb(115, 167, 99)", DEL = "rgb(209, 96, 92)";

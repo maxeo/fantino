@@ -1,10 +1,10 @@
 // Prova dal vivo il blame su un progetto finto creato in una cartella temporanea (solo Windows).
-// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-blame.mjs
+// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prove/blame.mjs
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exe, pilota, sleep } from "./pilota.mjs";
+import { exe, pilota, sleep } from "../pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-blame-"));
 const repo = join(base, "Officina");

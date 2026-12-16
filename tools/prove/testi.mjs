@@ -1,10 +1,10 @@
 // Prova dal vivo scorciatoie tolte (REQ-7), testi e errori in italiano (REQ-6), motivo della sola lettura (REQ-102) e
 // colori di .mjs e .cjs (REQ-113), su un progetto finto in una cartella temporanea (solo Windows).
-// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-testi.mjs
+// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prove/testi.mjs
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-testi-"));
 const repo = join(base, "Banco");

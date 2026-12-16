@@ -1,13 +1,13 @@
 // Prova REQ-184: l'eseguibile ha l'icona con il riquadro bianco, la finestra aperta quella senza riquadro, uguale a
 // prima; su Linux restano icon.png e icon-scuro.png (solo Windows).
-// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prova-icona.mjs
+// Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/prove/icona.mjs
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exe, pilota, sleep } from "./pilota.mjs";
+import { exe, pilota, sleep } from "../pilota.mjs";
 
-const ICONS = join(import.meta.dirname, "..", "crates", "fantino-app", "icons");
+const ICONS = join(import.meta.dirname, "..", "..", "crates", "fantino-app", "icons");
 let failed = 0;
 function check(name, ok, detail = "") {
   console.log(`${ok ? "OK  " : "NO  "} ${name}${ok || !detail ? "" : `: ${detail}`}`);

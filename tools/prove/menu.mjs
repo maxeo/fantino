@@ -1,10 +1,10 @@
 // Prova dal vivo della barra di menu, di Ctrl+W e Ctrl+Shift+T e della conferma alla chiusura di un progetto
 // (REQ-26, REQ-178, REQ-180, REQ-185). Solo Windows, su progetti finti in una cartella temporanea.
-// Uso: node tools/prova-menu.mjs
+// Uso: node tools/prove/menu.mjs
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "fantino-menu-"));
 const projects = ["Officina", "Magazzino", "Scorte"].map((n) => join(base, n));

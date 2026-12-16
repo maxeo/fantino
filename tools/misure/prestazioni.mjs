@@ -1,10 +1,10 @@
 // Misura memoria, avvio e prima risposta della ricerca (REQ-173, REQ-174, REQ-175) su un progetto vero, in sola lettura
 // (solo Windows). Nessun testo viene scritto: si aprono file, si sfoglia l'albero e si cerca.
-// Uso: GIT_OPTIONAL_LOCKS=0 FANTINO_EXE=target/prova-finale/release/fantino.exe node tools/misura-prestazioni.mjs <progetto>
+// Uso: GIT_OPTIONAL_LOCKS=0 FANTINO_EXE=target/prova-finale/release/fantino.exe node tools/misure/prestazioni.mjs <progetto>
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pilota, sleep } from "./pilota.mjs";
+import { pilota, sleep } from "../pilota.mjs";
 
 const target = process.argv[2];
 const base = mkdtempSync(join(tmpdir(), "fantino-misura-"));
