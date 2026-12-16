@@ -61,7 +61,7 @@ export async function pilota({ repo, out, recent = [], args = "", data = join(tm
     const key = async (k, { ctrl = false, shift = false, alt = false } = {}) => {
       const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0);
       const code = k.length === 1 ? `Key${k.toUpperCase()}` : k;
-      const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { F4: 115, Enter: 13, Escape: 27, Backspace: 8, Home: 36, End: 35 }[k] ?? 0;
+      const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { F4: 115, Enter: 13, Escape: 27, Backspace: 8, Home: 36, End: 35, ArrowLeft: 37 }[k] ?? 0;
       const ev = { modifiers, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
       await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...ev });
       await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...ev });

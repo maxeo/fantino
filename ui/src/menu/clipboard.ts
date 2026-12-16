@@ -1,4 +1,5 @@
 // Taglia, Copia, Incolla e Seleziona tutto nel testo dei file e nelle caselle di testo.
+import { EditorSelection, type EditorState, type TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { selectAll } from "@codemirror/commands";
 import { type MenuItem, addMenu } from "./context";
@@ -22,6 +23,17 @@ async function write(text: string): Promise<boolean> {
 }
 const read = () => navigator.clipboard?.readText().catch(() => "") ?? Promise.resolve("");
 
+/** Come Ctrl+V: con tante righe quanti sono i cursori, ogni cursore riceve la sua. */
+function pasted(s: EditorState, t: string): TransactionSpec {
+  const text = s.toText(t);
+  if (s.selection.ranges.length === 1 || text.lines !== s.selection.ranges.length) return s.replaceSelection(text);
+  let n = 1;
+  return s.changeByRange((r) => {
+    const insert = text.line(n++).text;
+    return { changes: { from: r.from, to: r.to, insert }, range: EditorSelection.cursor(r.from + insert.length) };
+  });
+}
+
 function editor(view: EditorView): MenuItem[] {
   const s = view.state;
   const current = () => view.state.doc === s.doc && view.state.selection.eq(s.selection) && !view.state.readOnly && !document.body.inert;
@@ -36,7 +48,7 @@ function editor(view: EditorView): MenuItem[] {
     },
     paste: () => void read().then((t) => {
       if (!current()) return;
-      if (t && !view.state.readOnly) view.dispatch(view.state.replaceSelection(t), { userEvent: "input.paste", scrollIntoView: true });
+      if (t) view.dispatch(pasted(view.state, t), { userEvent: "input.paste", scrollIntoView: true });
       view.focus();
     }),
     all: () => { selectAll(view); view.focus(); },

@@ -4,7 +4,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyField, redo, undo } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
 import { unifiedMergeView } from "@codemirror/merge";
-import { common, goTo, theme } from "./setup";
+import { common, goTo, multiCursor, theme } from "./setup";
 import { find, openFind } from "./find";
 
 /** Stato del testo di una scheda non montata. */
@@ -38,7 +38,7 @@ export class Editor {
       doc: stash.doc,
       selection: stash.selection,
       extensions: [
-        common(path), history(), stash.history ? historyField.init(() => stash.history as never) : [], keys, find,
+        common(path), history(), stash.history ? historyField.init(() => stash.history as never) : [], keys, find, multiCursor,
         this.lock.of(EditorState.readOnly.of(readonly)),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) this.typed();

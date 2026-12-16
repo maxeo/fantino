@@ -1,6 +1,6 @@
 // Parti comuni a tutti gli editor: linguaggi, colori e tema.
 import { EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, lineNumbers } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, lineNumbers, rectangularSelection } from "@codemirror/view";
 import { HighlightStyle, StreamLanguage, foldGutter, syntaxHighlighting } from "@codemirror/language";
 import { css } from "@codemirror/legacy-modes/mode/css";
 import { javascript, json } from "@codemirror/legacy-modes/mode/javascript";
@@ -87,6 +87,12 @@ export function common(path: string): Extension {
     EditorState.phrases.of({ "$ unchanged lines": "$ righe invariate" }), language(path), syntaxHighlighting(colors), theme, target,
   ];
 }
+
+/** Più cursori come in Rider: Alt e trascinamento per un rettangolo, Alt+Maiusc+clic per aggiungerne uno. */
+export const multiCursor: Extension = [
+  EditorState.allowMultipleSelections.of(true), rectangularSelection(),
+  EditorView.clickAddsSelectionRange.of((e) => e.altKey && e.shiftKey),
+];
 
 /** Porta il cursore alla riga ed evidenzia le righe da `line` a `endLine`. */
 export function goTo(view: EditorView, line: number, endLine = line): void {
