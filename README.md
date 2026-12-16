@@ -1,6 +1,6 @@
 # Fantino
 
-Un IDE leggero per leggere, cercare e ritoccare progetti .NET, scritto in Rust con Tauri e CodeMirror.
+Un IDE leggero per leggere, cercare e ritoccare il codice e controllare le modifiche Git, pensato prima di tutto per i progetti .NET. Scritto in Rust con Tauri e CodeMirror, per Windows e Linux.
 
 > [!WARNING]
 > **Beta molto precoce (0.0.1).** Si possono leggere, cercare e modificare i file, con salvataggio automatico: usalo su progetti sotto controllo di versione. Molte funzioni mancano, altre possono rompersi o cambiare senza preavviso. Non ci sono ancora versioni pronte da scaricare.
@@ -11,20 +11,21 @@ Nasce per chi trova Rider troppo pesante quando deve solo consultare il codice, 
 
 - Apertura di soluzioni `.sln` e `.slnx` o di semplici cartelle
 - Albero con vista Soluzione e vista Cartelle, con i file collegati raggruppati (`.razor` con `.razor.cs`, `.cs` con `.resx`)
-- Più progetti aperti in schede in una sola finestra, elenco dei recenti
+- Più progetti aperti in schede in una sola finestra, elenco dei recenti con ricerca
+- Barra di menu e scorciatoie di Rider; `Ctrl+Shift+T` riapre l'ultima scheda chiusa
 - Modifica dei file in schede, con salvataggio automatico, più cursori, cerca e sostituisci; codifica e fine riga restano quelli originali
 - Se un file cambia su disco mentre lo si modifica, Fantino chiede quale versione tenere
 - Ricerca in tutti i file con `Ctrl+Shift+F`, anche di blocchi su più righe, con anteprima; ricerca dei file per nome con `Ctrl+Shift+N`
 - Colorazione di C#, Razor, XML, JSON, HTML, CSS, JavaScript, PowerShell, YAML e Markdown, tema scuro
 - Anteprima dei file Markdown
-- Elenco dei file modificati rispetto all'ultimo commit, con righe aggiunte e tolte e confronto
+- Elenco dei file modificati rispetto all'ultimo commit, con righe aggiunte e tolte e confronto; stessi colori e numeri nell'albero
 - Blame di Git accanto alle righe
 
 Come si usa: [guida](docs/ux/guida.md).
 
 ## Cosa manca
 
-Creare, rinominare ed eliminare file, commit, pull e push, compilazione, avvio e debug, NuGet, salto alla definizione, comandi per gli agenti. L'ordine previsto è nel [piano](docs/piano.md).
+La prossima fase porta commit, pull, push, branch, cronologia e la gestione dei file dall'albero: i [requisiti](docs/spec/srs-fase2.md) sono in fase di conferma. Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
 
 ## Piattaforme
 
