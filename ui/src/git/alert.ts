@@ -15,6 +15,16 @@ export interface Alert {
 
 const alerts = new Map<string, Alert>();
 let shown: string | undefined;
+let blocked: string | undefined;
+
+export function blockPull(reason?: string): void {
+  blocked = reason;
+  const button = el("alert").querySelector<HTMLButtonElement>(".primary");
+  if (button) {
+    button.disabled = !!reason;
+    button.title = reason ?? "";
+  }
+}
 
 export function showAlert(root: string, a: Alert): void {
   alerts.set(root, a);
@@ -74,6 +84,7 @@ function paint(): void {
     buttons.append(more);
   }
   if (buttons.childElementCount) box.append(buttons);
+  blockPull(blocked);
 }
 
 /** Finestra con il testo di Git, selezionabile e copiabile. */

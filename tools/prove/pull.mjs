@@ -219,6 +219,7 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
 
   // REQ-243: dalla finestra «Push» con commit da ricevere, «Pull» avvia il pull e crea il merge.
   commit(repo, "cinque.txt");
+  const message = git(repo, "fmt-merge-msg", "-F", ".git/FETCH_HEAD").trim();
   await until(`sync() === "↑1 ↓2"`);
   await reset();
   await key("K", { ctrl: true, shift: true });
@@ -227,7 +228,7 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   await js(`qs("#status").textContent = ""; qs("dialog.push .warn button").click()`);
   await until(`say().startsWith("Pull completato")`);
   check("REQ-243 «Pull» nella finestra «Push» fa il pull", !(await js(`!!qs("dialog.push[open]")`)) && (await js(`say()`)) === "Pull completato: 2 commit ricevuti, 2 file cambiati", await js(`say()`));
-  check("REQ-238 commit di merge con il messaggio di Git", git(repo, "log", "-1", "--format=%P %s").trim().split(" ").length > 3 && git(repo, "log", "-1", "--format=%s").trim() === "Merge remote-tracking branch 'origin/main'");
+  check("REQ-238 commit di merge con il messaggio di Git", git(repo, "log", "-1", "--format=%P %s").trim().split(" ").length > 3 && git(repo, "log", "-1", "--format=%s").trim() === message);
   await until(`sync() === "↑2"`);
 
   // REQ-244: il push rifiutato offre «Pull».
@@ -237,6 +238,11 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   await js(`qs("dialog.push .primary").click()`);
   await until(`!!qs("#alert .primary")`);
   await shot("pull-push-rifiutato");
+  git(repo, "checkout", "-q", "--detach");
+  await until(`qs("#alert .primary")?.disabled && qs("#alert .primary").title === "Non sei su un branch"`);
+  check("REQ-237 «Pull» disattivato nel riquadro con HEAD staccato", true);
+  git(repo, "checkout", "-q", "main");
+  await until(`!qs("#alert .primary").disabled`);
   await js(`qs("#status").textContent = ""; qs("#alert .primary").click()`);
   await until(`say().startsWith("Pull completato")`);
   check("REQ-244 «Pull» nel riquadro fa il pull e il riquadro si chiude", (await js(`say()`)) === "Pull completato: 1 commit ricevuto, 1 file cambiato" && await js(`qs("#alert").hidden`), await js(`say()`));
@@ -280,6 +286,14 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   await ctrlT();
   await until(`!!say()`);
   check("REQ-237 Ctrl+T lo dice nella barra di stato", (await js(`say()`)) === "Il branch nuova non ha un branch remoto: fai prima un push", await js(`say()`));
+  // Destinazione omonima con commit da ricevere, ma senza collegamento per il pull.
+  const other = git(repo, "commit-tree", "HEAD^{tree}", "-m", "Altro").trim();
+  git(repo, "update-ref", "refs/remotes/origin/nuova", other);
+  await key("K", { ctrl: true, shift: true });
+  await until(`!!qs("dialog.push[open]")`);
+  check("REQ-237 «Pull» disattivato nella finestra senza collegamento", await js(`qs("dialog.push .warn button").disabled && qs("dialog.push .warn button").title === "Il branch nuova non ha un branch remoto: fai prima un push"`));
+  await key("Escape");
+  git(repo, "update-ref", "-d", "refs/remotes/origin/nuova");
   git(repo, "push", "-q", "-u", "origin", "nuova");
   git(mate, "push", "-q", "origin", "--delete", "nuova");
   await fromMenu("Fetch");
@@ -305,6 +319,44 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   check("REQ-237 Ctrl+T senza remoti", (await js(`say()`)) === "Il repository non ha remoti");
   await js(`[...document.querySelectorAll(".tab")].find((t) => t.querySelector(".name").textContent === "Officina").click()`);
   await until(`qs(".tab.on .name")?.textContent === "Officina" && qs(".tab.on .branch")?.textContent === "main"`);
+
+  // REQ-192: il download in secondo piano non blocca un altro progetto.
+  git(repo, "config", "remote.origin.uploadpack", "sleep 60; git-upload-pack");
+  git(alone, "remote", "add", "origin", remote);
+  git(alone, "config", "remote.origin.uploadpack", "sleep 60; git-upload-pack");
+  await ctrlT();
+  await until(`!qs("#gitop").hidden`);
+  await js(`document.querySelector(".tab:not(.on)").click()`);
+  await until(`qs(".tab.on .name")?.textContent === "Solo" && qs(".tab.on .branch")?.textContent === "main"`);
+  check("REQ-192 il pull continua nell'altra scheda", await js(`qs("#gitop").hidden && !!qs(".tab:not(.on) .spin")`));
+  await fromMenu("Fetch");
+  await until(`document.querySelectorAll(".tab .spin").length === 2`);
+  await js(`qs("#gitop button").click()`);
+  await until(`say() === "Fetch annullato"`);
+  await js(`document.querySelector(".tab:not(.on)").click()`);
+  await until(`qs(".tab.on .name")?.textContent === "Officina" && qs(".tab.on .branch")?.textContent === "main"`);
+  check("REQ-192 annullare il fetch lascia attivo il pull", await js(`!qs("#gitop").hidden && qs("#gitop .text").textContent.startsWith("Pull")`));
+  await js(`qs("#gitop button").click()`);
+  await until(`say() === "Pull annullato"`);
+  git(repo, "config", "--unset", "remote.origin.uploadpack");
+
+  // REQ-196: testo digitato durante il pull, file eliminato e file rinominato con la scheda aperta.
+  await js(`openPath("altro.txt")`);
+  await until(`!!ftab("altro.txt")`);
+  await js(`ftab("note.txt").click()`);
+  await until(`qs(".ftab.on .name")?.textContent === "note.txt"`);
+  git(mate, "rm", "-q", "altro.txt");
+  git(mate, "mv", "lungo.txt", "rinominato.txt");
+  theirs("note.txt", "dal collega\n");
+  await ctrlT();
+  await until(`qs("#gitop button").disabled`);
+  await js(`view().dispatch({changes: {from: 0, insert: "mio testo "}})`);
+  await until(`qs("#notice").textContent.includes("cambiato su disco") && qs("#gitop").hidden`);
+  await until(`say().startsWith("Pull completato")`);
+  await until(`!ftab("lungo.txt") && !ftab("altro.txt")`);
+  check("REQ-196 restano sia il testo digitato sia la versione ricevuta", await js(`view().state.doc.toString().startsWith("mio testo ")`) && read(repo, "note.txt") === "dal collega\n");
+  await js(`[...document.querySelectorAll("#notice button")].find((b) => b.textContent === "Ricarica dal disco").click()`);
+  await until(`view().state.doc.toString() === "dal collega\\n"`);
 
   // Aspetto a 700x400 del riquadro con l'elenco dei file.
   theirs("uno.txt", "uno\nDUE DUE\ntre\n");

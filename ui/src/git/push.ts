@@ -88,7 +88,7 @@ function pushDialog(root: string, first: Plan): Promise<Plan | "pull" | undefine
   const select = document.createElement("select");
   select.append(...first.remotes.map((r) => new Option(r, r)));
   select.onchange = async () => {
-    ok.disabled = true;
+    ok.disabled = pull.disabled = true;
     const asked = select.value;
     const next = await pushPlan(root, asked).catch(() => undefined);
     if (select.value === asked && dialog.open) {
@@ -112,6 +112,8 @@ function pushDialog(root: string, first: Plan): Promise<Plan | "pull" | undefine
     warnText.textContent = plan.behind ? `Il branch remoto ha ${plan.behind} commit che non hai: il push sarà rifiutato. Fai prima un pull.` : "";
     warn.hidden = !plan.behind;
     pull.hidden = !plan.behind;
+    pull.disabled = plan.link;
+    pull.title = plan.link ? `Il branch ${plan.branch} non ha un branch remoto: fai prima un push` : "";
     list.replaceChildren(...plan.commits.map((c) => {
       const row = document.createElement("div");
       row.className = "commit-row";

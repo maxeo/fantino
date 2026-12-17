@@ -259,21 +259,22 @@ function gitMessage(e: unknown): string {
   return g?.kind === "failed" ? g.message : String(e);
 }
 
-let reads = 0;
 let reading: Promise<void> | undefined;
 /** Rilegge lo stato Git. Se intanto parte una lettura più recente si aspetta quella: alla fine l'elenco è aggiornato. */
 const reloadStatus = (): Promise<void> => (reading = readStatus());
 
 async function readStatus(): Promise<void> {
   const id = ++statusId;
-  const read = ++reads;
+  const project = projectId;
   const root = repo.project.root;
   let problem: string | undefined;
   const now = await gitStatus(root).catch((e) => {
     problem = gitMessage(e);
     return NO_STATUS;
   });
-  if (id !== statusId) return read < reads ? reading : undefined;
+  // Dopo il cambio di progetto la nuova lettura appartiene a un'altra scheda.
+  if (project !== projectId) return;
+  if (id !== statusId) return reading;
   const first = readingStatus;
   readingStatus = false;
   if (!first && problem === gitProblem && JSON.stringify(now) === JSON.stringify(git)) return;
