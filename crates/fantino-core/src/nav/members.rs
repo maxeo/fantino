@@ -150,6 +150,7 @@ impl Parser<'_> {
                 break;
             }
         }
+        let mods = if k != te { mods | m::EXPLICIT } else { mods };
         if is(self, k, "this") && is(self, k + 1, "[") {
             let close = matching(&self.s.toks, k + 1);
             let (_, params) = self.params_in(k + 1, close);

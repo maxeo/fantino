@@ -1,9 +1,9 @@
 //! Risoluzione dei nomi semplici (REQ-537), del tipo delle espressioni prima di un punto (REQ-539), dei membri dopo
 //! un punto, degli overload (REQ-540) e dei metodi di estensione (REQ-551).
-use super::ctx::{Ctx, mismatch};
+use super::ctx::Ctx;
 use super::lex::{K, is_predefined, matching};
-use super::lookup::{D, Found, R_EXT, R_IF, R_MANY, R_OVERLOAD, R_UNKNOWN, Scope, Ty};
-use super::syntax::{Kind, NONE, UsingKind, m, pf};
+use super::lookup::{D, Found, R_EXT, R_UNKNOWN, Scope, Ty};
+use super::syntax::{Kind, NONE, UsingKind, m};
 use super::typ::{generic_in_expr, parse_type, text};
 
 /// Deduzione del tipo restituito dai metodi del progetto (scelta 2 dei requisiti, REQ-539).
@@ -26,120 +26,6 @@ impl Hit {
 }
 
 impl Ctx<'_, '_> {
-    /// Tipo di una dichiarazione dell'indice usata come valore: campo, proprietà, parametro, metodo chiamato, tipo.
-    pub fn member_type(&self, d: D) -> Ty {
-        let r = self.r;
-        let x = r.decl(d);
-        match x.kind {
-            Kind::Field | Kind::Property | Kind::Event | Kind::Parameter | Kind::Indexer => r.resolve_text(r.s(x.ty), &r.scope_of(d)),
-            Kind::Method if RETURN_TYPES => r.resolve_text(r.s(x.ty), &r.scope_of(d)),
-            Kind::EnumMember => Ty::Types(r.parent(d).into_iter().collect(), true),
-            k if k.is_type() && k != Kind::Delegate => Ty::Types(vec![d], true),
-            _ => Ty::Unknown,
-        }
-    }
-
-    fn local_type(&self, tok: u32) -> Ty {
-        let Some(l) = self.locals.iter().find(|l| l.tok == tok) else { return Ty::Unknown };
-        match (&l.ty, l.kind) {
-            (None, Kind::Parameter) => self.lambda_hint(tok as usize),
-            (None, Kind::Local) if l.init.is_some() && self.depth.get() < 4 => {
-                let (a, b) = l.init.unwrap();
-                self.depth.set(self.depth.get() + 1);
-                let v = self.eval(a as usize, b as usize, &self.scope_at(a as usize));
-                self.depth.set(self.depth.get() - 1);
-                // Un solo tipo: con più strade il tipo resta da scegliere al passo dopo.
-                match v.as_slice() {
-                    [Ty::External(_)] => Ty::Unknown,
-                    [t] => t.clone(),
-                    _ => v.into_iter().find(|t| matches!(t, Ty::Types(..))).map_or(Ty::Unknown, |t| if let Ty::Types(v, _) = t { Ty::Types(v, false) } else { t }),
-                }
-            }
-            (_, Kind::TypeParameter) | (None, _) => Ty::Unknown,
-            (_, Kind::LocalFunction) if !RETURN_TYPES => Ty::Unknown,
-            (Some(t), _) => self.r.resolve_text(t, &self.scope_at(tok as usize)),
-        }
-    }
-
-    /// Metodi che accettano `n` argomenti (REQ-540); `ext` salta il parametro `this` di un'estensione chiamata col punto.
-    fn accepts(&self, d: D, n: usize, ext: bool) -> bool {
-        let x = self.r.decl(d);
-        let f = &self.r.idx.files[d.0 as usize];
-        let ps = &f.params[x.params as usize..x.params as usize + x.nparams as usize];
-        let ps = if ext && ps.first().is_some_and(|p| p.flags & pf::THIS != 0) { &ps[1..] } else { ps };
-        let required = ps.iter().filter(|p| p.flags & (pf::DEFAULT | pf::PARAMS) == 0).count();
-        let params = ps.last().is_some_and(|p| p.flags & pf::PARAMS != 0);
-        n >= required && (n <= ps.len() || params)
-    }
-
-    /// Filtra i candidati per una chiamata con `(` in `open` (REQ-540).
-    pub fn filter_call(&self, cands: Vec<D>, open: Option<usize>, ext: bool) -> (Vec<D>, bool) {
-        let Some(open) = open else { return (cands, false) };
-        let args = self.args(open);
-        let callable = |d: &D| matches!(self.r.decl(*d).kind, Kind::Method | Kind::Constructor | Kind::Delegate | Kind::LocalFunction);
-        let methods: Vec<D> = cands.iter().copied().filter(callable).collect();
-        if methods.is_empty() {
-            return (cands, false);
-        }
-        let by_count: Vec<D> = methods.iter().copied().filter(|&d| self.accepts(d, args.len(), ext)).collect();
-        if by_count.len() <= 1 {
-            return (if by_count.is_empty() { methods } else { by_count }, false);
-        }
-        let kinds: Vec<_> = args.iter().map(|&a| self.arg(a)).collect();
-        let typed: Vec<D> = by_count
-            .iter()
-            .copied()
-            .filter(|&d| {
-                let x = self.r.decl(d);
-                let f = &self.r.idx.files[d.0 as usize];
-                let mut ps = &f.params[x.params as usize..x.params as usize + x.nparams as usize];
-                if ext && ps.first().is_some_and(|p| p.flags & pf::THIS != 0) {
-                    ps = &ps[1..];
-                }
-                let scope = self.r.scope_of(d);
-                !kinds.iter().zip(ps).any(|(a, p)| p.flags & pf::PARAMS == 0 && (mismatch(a, self.r.s(p.ty)) || self.literal_to_class(a, self.r.s(p.ty), &scope)))
-            })
-            .collect();
-        let out = if typed.is_empty() { by_count } else { typed };
-        let distinct = out.len() > 1;
-        (out, distinct)
-    }
-
-    /// Un letterale non va in un parametro che è una classe, una struct o un record del progetto (REQ-540).
-    fn literal_to_class(&self, a: &super::ctx::Arg, ty: &str, scope: &Scope) -> bool {
-        use super::ctx::Arg;
-        if !matches!(a, Arg::Lit(_) | Arg::Str | Arg::Bool | Arg::Char) || ty.ends_with('?') {
-            return false;
-        }
-        match self.r.resolve_text(ty, scope) {
-            Ty::Types(v, true) => v.iter().all(|&d| matches!(self.r.decl(d).kind, Kind::Class | Kind::Struct | Kind::Record | Kind::Component)),
-            _ => false,
-        }
-    }
-
-    /// Candidati trovati tra i membri: certi se resta un solo simbolo (REQ-559), possibili con il motivo.
-    pub fn conclude(&self, cands: Vec<D>, certain: bool, open: Option<usize>, ext: bool) -> Found {
-        let (cands, _) = self.filter_call(cands, open, ext);
-        if cands.is_empty() {
-            return Found::default();
-        }
-        // Rami diversi dello stesso `#if` (REQ-554).
-        let conds: Vec<u32> = cands.iter().map(|&d| self.r.decl(d).cond).collect();
-        let branches = conds.iter().any(|&a| a != 0 && conds.iter().any(|&b| b != a && b >> 8 == a >> 8));
-        let mut f = self.r.group(cands, self.file);
-        if branches {
-            f.certain = false;
-            f.reason = Some(R_IF.into());
-        } else if !f.certain && f.cands.iter().all(|&d| self.r.decl(d).kind == Kind::Method) {
-            f.reason = Some(R_OVERLOAD.into());
-        }
-        if !certain && f.certain {
-            f.certain = false;
-            f.reason = Some(R_MANY.into());
-        }
-        f
-    }
-
     /// Nome semplice in `i` (REQ-537). `open` è la `(` di una chiamata.
     pub fn simple(&self, i: usize, name: &str, open: Option<usize>, scope: &Scope) -> Hit {
         if let Some(l) = self.local(i, name) {
@@ -413,87 +299,6 @@ impl Ctx<'_, '_> {
         tys
     }
 
-    /// Parametro di lambda senza tipo: se la lambda sta negli argomenti di un metodo generico
-    /// (`Render<T>(p => p.X)`), i tipi tra `<>` sono un indizio possibile; altrimenti sconosciuto.
-    fn lambda_hint(&self, tok: usize) -> Ty {
-        let toks = &self.s.toks;
-        let mut i = tok;
-        while let Some(p) = self.enclosing(i, "(", ")") {
-            if p >= 2 && toks[p - 1].is(">") {
-                let mut depth = 0;
-                let mut q = p - 1;
-                while q > 0 {
-                    if toks[q].is(">") {
-                        depth += 1;
-                    } else if toks[q].is("<") {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    } else if !(toks[q].ident() || toks[q].is(",") || toks[q].is(".") || toks[q].is("?") || toks[q].is("[") || toks[q].is("]")) {
-                        break;
-                    }
-                    q -= 1;
-                }
-                if depth == 0 && q > 0 && self.ident(q - 1) && generic_in_expr(toks, q) == Some(p) {
-                    let hints: Vec<Ty> = self.type_arg_hints(q - 1, &self.scope_at(tok)).into_iter().filter(|t| matches!(t, Ty::Types(..))).collect();
-                    if let Some(h) = hints.into_iter().next() {
-                        return h;
-                    }
-                }
-            }
-            i = p;
-        }
-        Ty::Unknown
-    }
-
-    /// Metodo generico esterno (`GetService<T>()`, `Render<T>()`): il risultato è spesso legato
-    /// ai tipi tra `<>`, che diventano un indizio possibile accanto al tipo sconosciuto.
-    fn type_arg_hints(&self, i: usize, scope: &Scope) -> Vec<Ty> {
-        let toks = &self.s.toks;
-        let mut out = vec![];
-        let mut k = i + 2;
-        while let Some(e) = parse_type(toks, k) {
-            if let Ty::Types(v, _) = self.r.resolve_text(&text(toks, k, e), scope) {
-                out.push(Ty::Types(v, false));
-            }
-            if !self.is(e, ",") {
-                break;
-            }
-            k = e + 1;
-        }
-        out.push(Ty::Unknown);
-        out
-    }
-
-    /// Tipi di un membro trovato solo come possibile: il membro vero può essere un altro,
-    /// quindi resta aperta anche la strada del tipo sconosciuto e un tipo esterno non chiude la catena.
-    fn uncertain(&self, v: Vec<Ty>, certain: bool) -> Vec<Ty> {
-        let mut v: Vec<Ty> = if certain {
-            v
-        } else {
-            v.into_iter()
-                .filter_map(|t| match t {
-                    Ty::Types(v, _) => Some(Ty::Types(v, false)),
-                    Ty::External(_) | Ty::Unknown => None,
-                    t => Some(t),
-                })
-                .chain([Ty::Unknown])
-                .collect()
-        };
-        v.dedup();
-        if v.is_empty() { vec![Ty::Unknown] } else { v }
-    }
-
-    /// Tipo restituito da una chiamata.
-    fn called(&self, hit: Hit) -> Vec<Ty> {
-        match hit {
-            Hit::Decls(f) if RETURN_TYPES => self.uncertain(f.cands.iter().map(|&d| self.member_type(d)).collect(), f.certain),
-            Hit::Local(tok) if RETURN_TYPES => vec![self.local_type(tok)],
-            _ => vec![Ty::Unknown],
-        }
-    }
-
     /// Membro `name` dei tipi `tys`, dopo un punto (REQ-539, REQ-551, REQ-553, REQ-557).
     pub fn on_types(&self, tys: &[Ty], name: &str, open: Option<usize>, scope: &Scope) -> Hit {
         let r = self.r;
@@ -515,7 +320,7 @@ impl Ctx<'_, '_> {
                     }
                 }
                 Ty::Namespace(ns) => {
-                    let f: Vec<D> = r.types_named(name, Some(self.generic_arity_of(open))).into_iter().filter(|&d| r.decl(d).parent == NONE && r.s(r.decl(d).ns) == ns).collect();
+                    let f: Vec<D> = r.types_named(name, Some(0)).into_iter().filter(|&d| r.decl(d).parent == NONE && r.s(r.decl(d).ns) == ns).collect();
                     cands.extend(f);
                 }
                 Ty::External(n) => externals.push(n.clone()),
@@ -566,10 +371,6 @@ impl Ctx<'_, '_> {
         Hit::absent(name)
     }
 
-    fn generic_arity_of(&self, open: Option<usize>) -> usize {
-        let _ = open;
-        0
-    }
 
     /// Metodi di estensione con quel nome il cui namespace è visibile: (metodo, ricevente noto e coincidente).
     fn extensions(&self, name: &str, scope: &Scope, receivers: &[D]) -> Vec<(D, bool)> {

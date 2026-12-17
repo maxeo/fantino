@@ -101,3 +101,25 @@ fn classe_madre_e_derivate() {
     assert_eq!(giu("Dati/Altro.cs", "public class |Cliente"), "nessuno: Nessuna classe derivata da Cliente nel progetto");
     assert_eq!(giu(o, "public decimal |Totale"), "nessuno: Nessun override o implementazione di Totale nel progetto");
 }
+
+/// REQ-571, REQ-572: un membro implementa l'interfaccia più vicina; le implementazioni esplicite non sono membri base.
+#[test]
+fn interfacce_annidate() {
+    let p = super::tests_util::progetto(
+        "interfacce",
+        &[(
+            "Gestori.cs",
+            "namespace Eventi;\n\
+             public interface IGestore { void Gestisci(object e); }\n\
+             public interface IGestore<T> : IGestore\n{\n    void Gestisci(T e);\n    void IGestore.Gestisci(object e) => Gestisci((T)e);\n}\n\
+             public class Ordini : IGestore<int> { public void Gestisci(int e) { } }\n",
+        )],
+    );
+    let vuoto = HashMap::new();
+    let (l, c) = punto(&p.dir, "Gestori.cs", "public void |Gestisci(int e)");
+    assert_eq!(breve(&p.idx.bases("Gestori.cs", l, c, &vuoto)), "certo Gestori.cs:5 Method");
+    let (l, c) = punto(&p.dir, "Gestori.cs", "void |Gestisci(T e)");
+    assert_eq!(breve(&p.idx.derived("Gestori.cs", l, c, &vuoto, &|| false)), "certo Gestori.cs:8 Method");
+    let (l, c) = punto(&p.dir, "Gestori.cs", "public interface IGestore { void |Gestisci");
+    assert_eq!(breve(&p.idx.derived("Gestori.cs", l, c, &vuoto, &|| false)), "certo Gestori.cs:6 Method");
+}

@@ -164,21 +164,30 @@ impl Index {
         Some((rel.to_string(), (size, mtime, hash), lang, state, Some(parsed)))
     }
 
-    /// Applica le modifiche lette e ricalcola i collegamenti tra i file.
-    pub fn apply(&mut self, ch: Changes) {
+    /// Applica le modifiche lette e ricalcola i collegamenti tra i file. Restituisce quanti file sono entrati,
+    /// cambiati o usciti: i file ricontrollati con lo stesso contenuto non contano.
+    pub fn apply(&mut self, ch: Changes) -> usize {
+        let mut n = 0;
         if let Some(keep) = &ch.keep {
             let keep: std::collections::HashSet<&str> = keep.iter().map(String::as_str).collect();
             let gone: Vec<String> = self.files.iter().filter(|f| !keep.contains(&*f.path)).map(|f| f.path.to_string()).collect();
             for g in gone {
                 self.remove(&g);
+                n += 1;
             }
         }
         for r in &ch.removed {
-            self.remove(r);
+            if self.file(r).is_some() {
+                self.remove(r);
+                n += 1;
+            }
         }
         for (rel, meta, lang, state, p) in ch.read {
             match p {
-                Some(p) => self.insert(&rel, meta, lang, state, p),
+                Some(p) => {
+                    self.insert(&rel, meta, lang, state, p);
+                    n += 1;
+                }
                 None => {
                     if let Some(i) = self.file(&rel) {
                         let f = &mut self.files[i as usize];
@@ -188,21 +197,19 @@ impl Index {
             }
         }
         self.link();
+        n
     }
 
-    /// Comodità per i casi semplici: legge e applica.
+    /// Comodità per i casi semplici: legge e applica; restituisce i file cambiati.
     pub fn refresh(&mut self, files: &[String], cancel: Cancel) -> Option<usize> {
         let ch = self.changes(files, cancel, &|_, _| {})?;
-        let n = ch.count();
-        self.apply(ch);
-        Some(n)
+        Some(self.apply(ch))
     }
 
+    /// Comodità per i casi semplici: rilegge solo i percorsi cambiati.
     pub fn update(&mut self, paths: &[String], cancel: Cancel) -> Option<usize> {
         let ch = self.changes_for(paths, cancel)?;
-        let n = ch.count();
-        self.apply(ch);
-        Some(n)
+        Some(self.apply(ch))
     }
 }
 

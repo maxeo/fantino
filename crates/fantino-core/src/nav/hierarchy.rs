@@ -5,7 +5,7 @@ use super::build::Cancel;
 use super::ctx::Ctx;
 use super::eval::Hit;
 use super::index::Index;
-use super::lookup::{D, Resolver, Ty};
+use super::lookup::{D, Resolver, Scope, Ty};
 use super::resolve::At;
 use super::result::{Lookup, Target, Texts};
 use super::syntax::{Kind, m};
@@ -94,7 +94,9 @@ impl Ctx<'_, '_> {
             for (t, depth, c) in derived_types(r, &r.parts(owner), certain, cancel) {
                 for p in r.parts(t) {
                     for k in r.children(p) {
-                        if same_member(r, k, s) && (iface || r.decl(k).mods & m::OVERRIDE != 0) {
+                        // Un membro implementa quello dell'interfaccia più vicina che lo dichiara.
+                        let ok = if iface { same_member(r, k, s) && base_members(r, k, true).iter().any(|&(b, _, _)| b == s) } else { same_member(r, k, s) && r.decl(k).mods & m::OVERRIDE != 0 };
+                        if ok {
                             out.push((k, depth, c));
                         }
                     }
@@ -122,12 +124,18 @@ fn base_list(r: &Resolver, t: D, certain: bool) -> Vec<(D, usize, bool)> {
 }
 
 /// Membro sovrascritto o implementato: nei tipi da cui eredita, dal più vicino; per un `override` la prima classe
-/// che lo dichiara, per le interfacce tutte quelle che lo dichiarano (REQ-571).
+/// che lo dichiara, per le interfacce quelle del livello più vicino che lo dichiarano, senza le implementazioni
+/// esplicite che stanno nelle interfacce stesse (REQ-571).
 fn base_members(r: &Resolver, s: D, certain: bool) -> Vec<(D, usize, bool)> {
     let x = r.decl(s);
     let owner = (s.0, x.parent);
     let mut out = vec![];
+    // In un'interfaccia solo un'implementazione esplicita implementa un membro di un'altra interfaccia.
+    if r.decl(owner).kind == Kind::Interface && x.mods & m::EXPLICIT == 0 {
+        return out;
+    }
     let mut class_done = x.mods & m::OVERRIDE == 0;
+    let mut iface_done = false;
     let mut level: Vec<(D, bool)> = vec![(owner, certain)];
     let mut seen: Vec<D> = r.parts(owner);
     for depth in 1..16 {
@@ -144,17 +152,19 @@ fn base_members(r: &Resolver, s: D, certain: bool) -> Vec<(D, usize, bool)> {
         if next.is_empty() {
             break;
         }
+        let mut iface_hit = false;
         for &(b, sure) in &next {
             let iface = r.decl(b).kind == Kind::Interface;
-            if !iface && class_done {
+            if if iface { iface_done } else { class_done } {
                 continue;
             }
-            let hits: Vec<D> = r.parts(b).into_iter().flat_map(|p| r.children(p).collect::<Vec<_>>()).filter(|&k| same_member(r, k, s)).collect();
-            if !hits.is_empty() && !iface {
-                class_done = true;
+            let hits: Vec<D> = r.parts(b).into_iter().flat_map(|p| r.children(p).collect::<Vec<_>>()).filter(|&k| same_member(r, k, s) && r.decl(k).mods & m::EXPLICIT == 0).collect();
+            if !hits.is_empty() {
+                if iface { iface_hit = true } else { class_done = true }
             }
             out.extend(hits.into_iter().map(|k| (k, depth, sure)));
         }
+        iface_done |= iface_hit;
         level = next;
     }
     out
@@ -220,5 +230,106 @@ fn empty_message(r: &Resolver, syms: &[D], name: &str, types: bool, down: bool) 
             ext.dedup();
             if ext.is_empty() { format!("{name} non ha tipi da cui eredita") } else { format!("{name} eredita solo da tipi fuori dal progetto: {}", ext.join(", ")) }
         }
+    }
+}
+
+impl Resolver<'_> {
+    /// Tipi da cui eredita un tipo, con tutte le sue parti, risolti nel contesto di ogni parte (REQ-550).
+    pub fn bases(&self, t: D) -> Vec<(String, Ty)> {
+        let mut out = vec![];
+        for p in self.parts(t) {
+            let x = self.decl(p);
+            let f = &self.idx.files[p.0 as usize];
+            let scope = Scope { chain: self.scope_of(p).chain.into_iter().skip(1).collect(), ..self.scope_of(p) };
+            for &b in &f.bases[x.bases as usize..(x.bases + x.nbases as u32) as usize] {
+                let text = self.s(b).to_string();
+                let ty = self.resolve_text(&text, &scope);
+                out.push((text, ty));
+            }
+        }
+        out
+    }
+
+    /// Tipi del progetto da cui eredita un tipo, direttamente: (tipi, certo).
+    pub fn base_types(&self, t: D) -> Vec<(Vec<D>, bool)> {
+        self.bases(t)
+            .into_iter()
+            .filter_map(|(_, ty)| match ty {
+                Ty::Types(v, c) => Some((v, c)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Membri con un nome di un tipo, nelle sue parti e nei tipi da cui eredita dal più vicino; un livello che li
+    /// dichiara nasconde i successivi (REQ-537, REQ-553). Restituisce anche se i tipi da cui eredita erano certi.
+    pub fn members(&self, types: &[D], name: &str) -> (Vec<D>, bool) {
+        let mut level: Vec<D> = types.iter().flat_map(|&t| self.parts(t)).collect();
+        let mut seen: Vec<D> = vec![];
+        let mut certain = true;
+        let mut first = true;
+        for _ in 0..16 {
+            let mut found = vec![];
+            for &t in &level {
+                for c in self.children(t) {
+                    let x = self.decl(c);
+                    if self.s(x.name) == name && x.kind != Kind::TypeParameter && (first || x.mods & m::PRIVATE == 0 || x.kind == Kind::Parameter) {
+                        // I parametri del costruttore primario si cercano a parte (REQ-537, passo 3).
+                        if x.kind != Kind::Parameter {
+                            found.push(c);
+                        }
+                    }
+                }
+            }
+            if !found.is_empty() {
+                found.sort_unstable();
+                found.dedup();
+                return (found, certain);
+            }
+            seen.extend(level.iter().copied());
+            let mut next = vec![];
+            for &t in &level {
+                for (v, c) in self.base_types(t) {
+                    certain &= c && v.len() == 1;
+                    for b in v {
+                        for p in self.parts(b) {
+                            if !seen.contains(&p) && !next.contains(&p) {
+                                next.push(p);
+                            }
+                        }
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            level = next;
+            first = false;
+        }
+        (vec![], certain)
+    }
+
+    /// Nomi dei tipi esterni da cui eredita un tipo, anche indirettamente (per i messaggi di REQ-562).
+    pub fn external_bases(&self, types: &[D]) -> Vec<String> {
+        let mut out = vec![];
+        let mut level: Vec<D> = types.to_vec();
+        for _ in 0..8 {
+            let mut next = vec![];
+            for &t in &level {
+                for (text, ty) in self.bases(t) {
+                    match ty {
+                        Ty::External(_) => out.push(text),
+                        Ty::Types(v, _) => next.extend(v),
+                        _ => {}
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            level = next;
+        }
+        out.dedup();
+        out
     }
 }

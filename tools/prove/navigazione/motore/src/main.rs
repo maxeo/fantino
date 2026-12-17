@@ -1,6 +1,8 @@
 //! Misure e correttezza della navigazione.
 //! Uso: `prova-navigazione misura <cartella>` oppure
-//! `prova-navigazione casi <cartella> <casi.json> <rapporto.md> [--solo-percentuali]`.
+//! `prova-navigazione casi <cartella> <casi.json> <rapporto.md> [--solo-percentuali]` oppure
+//! `prova-navigazione altri <cartella> <altri.json> <rapporto.md> [--solo-percentuali]`.
+mod altri;
 mod casi;
 mod memoria;
 
@@ -17,7 +19,8 @@ fn main() {
         Some("misura") => misura(Path::new(&args[2])),
         Some("token") => token(Path::new(&args[2]), &args[3], args[4].parse().unwrap(), args[5].parse().unwrap()),
         Some("casi") => casi::esegui(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), args.get(5).is_none_or(|a| a != "--solo-percentuali")),
-        _ => eprintln!("uso: prova-navigazione misura <cartella>"),
+        Some("altri") => altri::esegui(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), args.get(5).is_none_or(|a| a != "--solo-percentuali")),
+        _ => eprintln!("uso: prova-navigazione misura|casi|altri <cartella> ..."),
     }
 }
 
