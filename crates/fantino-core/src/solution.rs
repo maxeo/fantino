@@ -108,7 +108,7 @@ mod tests {
 
     /// REQ-18: con più soluzioni nella cartella si apre la prima in ordine alfabetico.
     #[test]
-    fn sceglie_la_prima_soluzione_in_ordine_alfabetico() {
+    fn picks_the_first_solution_alphabetically() {
         let dir = std::env::temp_dir().join(format!("fantino-soluzioni-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("a.sln")).unwrap();
         for f in ["Zeta.sln", "beta.slnx", "Alfa.txt", "Gamma.sln"] {
@@ -121,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn legge_il_formato_slnx() {
+    fn reads_the_slnx_format() {
         let t = r#"<Solution><Folder Name="/src/Moduli/"><Project Path="src/A.B/A.B.csproj" /></Folder><Project Path="C.csproj" /></Solution>"#;
         let p = parse_slnx(t);
         assert_eq!((p[0].name.as_str(), p[0].dir.as_str(), p[0].folders.len()), ("A.B", "src/A.B", 2));
@@ -131,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn legge_progetti_e_cartelle_di_soluzione() {
+    fn reads_projects_and_solution_folders() {
         let t = r#"
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "src\App\App.csproj", "{1}"
 EndProject
@@ -145,12 +145,12 @@ Global
 	EndGlobalSection
 EndGlobal
 "#;
-        let atteso = |name: &str, dir: &str, folders: &[&str]| Project {
+        let expected = |name: &str, dir: &str, folders: &[&str]| Project {
             name: name.into(),
             dir: dir.into(),
             folders: folders.iter().map(|f| f.to_string()).collect(),
             file: format!("{dir}/{name}.csproj"),
         };
-        assert_eq!(parse_sln(t), [atteso("App", "src/App", &[]), atteso("App.Tests", "tests/App.Tests", &["tests"])]);
+        assert_eq!(parse_sln(t), [expected("App", "src/App", &[]), expected("App.Tests", "tests/App.Tests", &["tests"])]);
     }
 }

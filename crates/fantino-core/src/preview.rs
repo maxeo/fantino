@@ -121,7 +121,7 @@ mod tests {
 
     /// REQ-123: immagini del progetto sì, fuori dal progetto no, file non immagine no.
     #[test]
-    fn legge_solo_le_immagini_del_progetto() {
+    fn reads_only_project_images() {
         let base = std::env::temp_dir().join(format!("fantino-immagini-{}", std::process::id()));
         let _ = remove_dir_all(&base);
         let root = base.join("Progetto");
@@ -159,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn riconosce_i_tipi_di_immagine() {
+    fn recognizes_image_types() {
         assert_eq!(image_type(PNG), Some("image/png"));
         assert_eq!(image_type(b"\xff\xd8\xff\xe0"), Some("image/jpeg"));
         assert_eq!(image_type(b"GIF89a"), Some("image/gif"));
@@ -170,7 +170,7 @@ mod tests {
 
     /// REQ-126: si aprono nel browser solo siti e posta.
     #[test]
-    fn accetta_solo_siti_e_posta() {
+    fn accepts_only_websites_and_mail() {
         for ok in ["https://example.com", "http://example.com/a?b=1#c", "HTTPS://Example.com/x%20y", "mailto:qualcuno@example.com"] {
             assert!(check_url(ok).is_ok(), "{ok}");
         }

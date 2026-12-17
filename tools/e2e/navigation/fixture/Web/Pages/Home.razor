@@ -1,0 +1,24 @@
+@page "/"
+@* vai sotto Cart: certo Web/Pages/Cart.cs:3 *@
+@inject Cart Cart
+@* vai sotto BasePage: certo Web/Pages/BasePage.cs:5 *@
+@inherits BasePage
+<Card Title="Ciao" @bind-Value="number"> @* vai Card: certo Web/Components/Card.razor:1 *@
+    <Footer>fine</Footer> @* vai Footer: certo Web/Components/Card.razor:9 *@
+</Card>
+<Card Title="Due" class="x"></Card> @* vai class: nessuno: Nessun parametro class in Card *@
+<Card @bind-Value="number" /> @* vai Value: certo Web/Components/Card.razor:10 *@
+<Card Title="Tre" /> @* vai Title: certo Web/Components/Card.razor:7 *@
+<Panel Text="ciao" /> @* vai Text: certo Web/Components/Panel.cs:7 *@
+<p>@Cart.Count() @Shared</p> @* vai Count: certo Web/Pages/Cart.cs:5 *@
+<p>@Shared</p> @* vai Shared: certo Web/Pages/BasePage.cs:7 *@
+<button @onclick="@(() => Cart.Clear("x"))">Clear</button> @* vai Clear: certo Web/Pages/Cart.cs:6 *@
+@if (number > 0)
+{
+    <span>@number</span> @* vai number: certo Web/Pages/Home.razor:21 *@
+}
+@code {
+    int number;
+    Card card;
+    void Use() { card.Open(); } // vai Open: certo Web/Components/Card.razor.cs:5
+}

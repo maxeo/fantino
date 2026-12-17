@@ -27,7 +27,7 @@ fn clean(d: &Path) {
 
 // REQ-95: codifica, BOM, fine riga e a capo finale restano quelli del file.
 #[test]
-fn salva_conservando_codifica_e_fine_riga() {
+fn saves_keeping_encoding_and_line_endings() {
     let d = dir("formato");
     write(d.join("a.cs"), b"\xef\xbb\xbfclass A\r\n{\r\n}").unwrap();
     write(d.join("b.txt"), b"caff\xe8\n").unwrap();
@@ -46,7 +46,7 @@ fn salva_conservando_codifica_e_fine_riga() {
 
 // REQ-95: un file non modificato non viene mai riscritto.
 #[test]
-fn non_riscrive_un_file_uguale() {
+fn does_not_rewrite_an_identical_file() {
     let d = dir("uguale");
     write(d.join("a.txt"), "uno\r\ndue\r\n").unwrap();
     let a = read(&d, "a.txt", false).unwrap();
@@ -59,7 +59,7 @@ fn non_riscrive_un_file_uguale() {
 
 // REQ-99: se il contenuto è cambiato, anche con stessa dimensione, niente viene scritto.
 #[test]
-fn non_sovrascrive_una_versione_cambiata() {
+fn does_not_overwrite_a_changed_version() {
     let d = dir("conflitto");
     write(d.join("a.txt"), "versione A").unwrap();
     let a = read(&d, "a.txt", false).unwrap();
@@ -76,7 +76,7 @@ fn non_sovrascrive_una_versione_cambiata() {
 
 // REQ-101: un file eliminato non viene ricreato dal salvataggio normale, solo da «Ricrea il file».
 #[test]
-fn non_ricrea_un_file_eliminato_da_solo() {
+fn does_not_recreate_a_deleted_file_on_its_own() {
     let d = dir("eliminato");
     write(d.join("a.txt"), "uno\r\n").unwrap();
     let a = read(&d, "a.txt", false).unwrap();
@@ -94,7 +94,7 @@ fn non_ricrea_un_file_eliminato_da_solo() {
 
 // REQ-96: cartella eliminata, salvataggio non riuscito con il motivo.
 #[test]
-fn segnala_la_cartella_eliminata() {
+fn reports_a_deleted_folder() {
     let d = dir("cartella");
     let e = save(&d, "manca/a.txt", "x", None, &utf8()).unwrap_err();
     assert_eq!(e, "file o cartella non trovati");
@@ -103,7 +103,7 @@ fn segnala_la_cartella_eliminata() {
 
 // REQ-102: il file in sola lettura si riconosce e non si scrive.
 #[test]
-fn riconosce_e_non_scrive_i_file_in_sola_lettura() {
+fn detects_and_does_not_write_read_only_files() {
     let d = dir("sola-lettura");
     let p = d.join("a.txt");
     write(&p, "uno").unwrap();
@@ -123,7 +123,7 @@ fn riconosce_e_non_scrive_i_file_in_sola_lettura() {
 
 // Testo non rappresentabile nella codifica: salvataggio non riuscito, file intatto.
 #[test]
-fn non_perde_caratteri_in_silenzio() {
+fn does_not_lose_characters_silently() {
     let d = dir("caratteri");
     write(d.join("a.txt"), b"caff\xe8").unwrap();
     let a = read(&d, "a.txt", false).unwrap();
@@ -137,7 +137,7 @@ fn non_perde_caratteri_in_silenzio() {
 
 // REQ-103, REQ-104: binari rifiutati, file grandi solo su richiesta e in sola lettura.
 #[test]
-fn rifiuta_binari_e_chiede_conferma_per_i_file_grandi() {
+fn rejects_binaries_and_asks_before_large_files() {
     let d = dir("grandi");
     write(d.join("a.bin"), b"MZ\x00\x00").unwrap();
     assert_eq!(read(&d, "a.bin", false).unwrap_err(), ReadError::Binary);
@@ -153,7 +153,7 @@ fn rifiuta_binari_e_chiede_conferma_per_i_file_grandi() {
 // Il salvataggio passa da un file temporaneo e lascia intatti i permessi.
 #[cfg(unix)]
 #[test]
-fn conserva_i_permessi() {
+fn keeps_permissions() {
     use std::os::unix::fs::PermissionsExt;
     let d = dir("permessi");
     let p = d.join("run.sh");
@@ -169,7 +169,7 @@ fn conserva_i_permessi() {
 // Un file ricreato ha i permessi di un file nuovo, non quelli ristretti del temporaneo.
 #[cfg(unix)]
 #[test]
-fn ricrea_con_i_permessi_normali() {
+fn recreates_with_normal_permissions() {
     use std::os::unix::fs::PermissionsExt;
     let d = dir("ricrea-permessi");
     write(d.join("nuovo.txt"), "a").unwrap();
@@ -181,7 +181,7 @@ fn ricrea_con_i_permessi_normali() {
 
 #[cfg(windows)]
 #[test]
-fn conserva_gli_attributi() {
+fn keeps_attributes() {
     use std::os::windows::fs::MetadataExt;
     let d = dir("attributi");
     let p = d.join("nascosto.txt");
@@ -199,7 +199,7 @@ fn conserva_gli_attributi() {
 // se resta bloccato, il salvataggio non riesce con il motivo.
 #[cfg(windows)]
 #[test]
-fn riprova_se_il_file_e_bloccato_per_un_attimo() {
+fn retries_if_the_file_is_briefly_locked() {
     use std::os::windows::fs::OpenOptionsExt;
     let d = dir("bloccato");
     let p = d.join("a.txt");
@@ -224,7 +224,7 @@ fn riprova_se_il_file_e_bloccato_per_un_attimo() {
 }
 
 #[test]
-fn recupero_non_sovrascrive_ne_cancella() {
+fn recovery_neither_overwrites_nor_deletes() {
     let d = dir("recupero");
     let path = d.join("a.txt");
     let tmp = temp_path(&path);
@@ -242,7 +242,7 @@ fn recupero_non_sovrascrive_ne_cancella() {
 }
 
 #[test]
-fn conserva_la_codifica_dopo_un_salvataggio_ascii() {
+fn keeps_encoding_after_an_ascii_save() {
     let d = dir("ascii");
     write(d.join("a.txt"), b"caff\xe8").unwrap();
     let a = read(&d, "a.txt", false).unwrap();
@@ -253,7 +253,7 @@ fn conserva_la_codifica_dopo_un_salvataggio_ascii() {
 }
 
 #[test]
-fn non_scrive_su_una_destinazione_diversa_con_testo_identico() {
+fn does_not_write_to_a_different_target_with_identical_text() {
     let d = dir("destinazione");
     write(d.join("a.txt"), "uno").unwrap();
     write(d.join("b.txt"), "uno").unwrap();
@@ -264,7 +264,7 @@ fn non_scrive_su_una_destinazione_diversa_con_testo_identico() {
 }
 
 #[test]
-fn due_salvataggi_sulla_stessa_versione() {
+fn two_saves_on_the_same_version() {
     let d = dir("simultanei");
     write(d.join("a.txt"), "uno").unwrap();
     let a = read(&d, "a.txt", false).unwrap();
@@ -280,7 +280,7 @@ fn due_salvataggi_sulla_stessa_versione() {
 
 // REQ-6: gli errori di sistema arrivano all'interfaccia in italiano; quelli scritti da Fantino restano com'erano.
 #[test]
-fn traduce_gli_errori_di_sistema() {
+fn translates_system_errors() {
     use std::io::{Error, ErrorKind};
     assert_eq!(message(&Error::from(ErrorKind::NotFound)), "file o cartella non trovati");
     assert_eq!(message(&Error::from(ErrorKind::IsADirectory)), "è una cartella");

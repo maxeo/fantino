@@ -306,7 +306,7 @@ mod tests {
     use std::fs::{create_dir_all, remove_dir_all, remove_file, rename, write};
 
     #[test]
-    fn distingue_modificati_nuovi_eliminati_e_rinominati() {
+    fn distinguishes_modified_new_deleted_and_renamed() {
         let d = std::env::temp_dir().join(format!("fantino-git-{}", std::process::id()));
         create_dir_all(d.join("src")).unwrap();
         // REQ-167: senza repo si dice che il progetto non è sotto Git.
@@ -329,14 +329,14 @@ mod tests {
         create_dir_all(d.join("bin")).unwrap();
         write(d.join("bin/ignorato.txt"), "x").unwrap();
 
-        let trovati: Vec<_> = status(&d).unwrap().changes.into_iter().map(|c| (c.path, c.kind, c.added, c.removed)).collect();
-        let atteso = |p: &str, k, a, r| (format!("src/{p}"), k, Some(a), Some(r));
-        assert_eq!(trovati, [
-            atteso("in stage.cs", Kind::Added, 2, 0),
-            atteso("mod.cs", Kind::Modified, 2, 1),
-            atteso("nuovo nome.cs", Kind::Renamed, 0, 0),
-            atteso("perché.cs", Kind::Added, 3, 0),
-            atteso("via.cs", Kind::Deleted, 0, 5),
+        let found: Vec<_> = status(&d).unwrap().changes.into_iter().map(|c| (c.path, c.kind, c.added, c.removed)).collect();
+        let expected = |p: &str, k, a, r| (format!("src/{p}"), k, Some(a), Some(r));
+        assert_eq!(found, [
+            expected("in stage.cs", Kind::Added, 2, 0),
+            expected("mod.cs", Kind::Modified, 2, 1),
+            expected("nuovo nome.cs", Kind::Renamed, 0, 0),
+            expected("perché.cs", Kind::Added, 3, 0),
+            expected("via.cs", Kind::Deleted, 0, 5),
         ]);
         assert!(committed_text(&d, "src/mod.cs").unwrap().contains("due"));
         // Da una sottocartella i percorsi sono relativi a quella cartella.
@@ -351,7 +351,7 @@ mod tests {
 
     /// REQ-167: un programma che non si trova vuol dire Git non installato.
     #[test]
-    fn distingue_git_mancante() {
+    fn distinguishes_missing_git() {
         let d = std::env::temp_dir();
         assert_eq!(run("git-che-non-esiste-in-nessun-sistema", &d, &["status"], None), Err(GitError::Missing));
         assert_eq!(String::from(GitError::Missing), "Git non è installato o non si trova");

@@ -111,7 +111,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legge_un_file_di_progetto() {
+    fn reads_a_project_file() {
         let t = r#"<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>Sistema.Web</RootNamespace>

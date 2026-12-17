@@ -33,7 +33,7 @@ fn changes(r: &Repo) -> Vec<(String, Option<String>, Kind)> {
 
 /// REQ-278.
 #[test]
-fn controlla_i_nomi() {
+fn checks_names() {
     for ok in ["a.cs", ".gitignore", "è b.txt", "console.cs", "COM0", "com10.txt", "nul-2"] {
         assert_eq!(check_name(ok), Ok(()), "{ok}");
     }
@@ -44,7 +44,7 @@ fn controlla_i_nomi() {
 
 /// REQ-275 - REQ-277, REQ-289.
 #[test]
-fn crea_file_e_cartelle_senza_sostituire() {
+fn creates_files_and_folders_without_replacing() {
     let d = temp("voci-crea");
     create(&d, "Servizi/Fatture/Ordini.cs", false, &[]).unwrap();
     assert_eq!(fs::read(d.join("Servizi/Fatture/Ordini.cs")).unwrap(), b"");
@@ -63,7 +63,7 @@ fn crea_file_e_cartelle_senza_sostituire() {
 
 /// REQ-280, REQ-281: un solo file rinominato per Git, anche cambiando una maiuscola, e il commit registra il nuovo nome.
 #[test]
-fn git_vede_un_file_rinominato() {
+fn git_sees_a_renamed_file() {
     let r = repo("voci-git");
     go(&r, &[("src/ordini.cs", "src/Ordini.cs")]).unwrap();
     assert_eq!(changes(&r), [("src/Ordini.cs".into(), Some("src/ordini.cs".into()), Kind::Renamed)]);
@@ -89,7 +89,7 @@ fn git_vede_un_file_rinominato() {
 
 /// REQ-289, REQ-290: niente viene sostituito e, se uno non si può spostare, tornano tutti.
 #[test]
-fn o_tutti_o_nessuno() {
+fn all_or_nothing() {
     let r = repo("voci-tutti");
     r.write("src/ordini.css", "css\n");
     r.write("altro/ORDINI.css", "occupato\n");
@@ -114,7 +114,7 @@ fn o_tutti_o_nessuno() {
 
 /// REQ-288: la scheda segue il file e il salvataggio riconosce la stessa versione.
 #[test]
-fn le_schede_seguono_il_file() {
+fn tabs_follow_the_file() {
     let r = repo("voci-schede");
     let doc = document::read(&r.dir, "src/Viste/a.txt", false).unwrap();
     let done = relocate(&r.env, &r.dir, &moves(&[("src/Viste", "Pagine")]), &["src/Viste/a.txt".into(), "src/ordini.cs".into()], &[]).unwrap();
@@ -126,7 +126,7 @@ fn le_schede_seguono_il_file() {
 
 /// REQ-283, REQ-284: qui senza Cestino, per non riempire quello di chi lancia i test.
 #[test]
-fn elimina_file_e_cartelle() {
+fn deletes_files_and_folders() {
     let r = repo("voci-elimina");
     fs::create_dir_all(r.dir.join("src/Viste/.nascosta")).unwrap();
     r.write("src/Viste/.nascosta/c.txt", "c\n");
@@ -142,7 +142,7 @@ fn elimina_file_e_cartelle() {
 }
 
 #[test]
-fn protegge_radice_e_indice() {
+fn protects_root_and_index() {
     let r = repo("voci-protette");
     for path in [".", "src/.", ".git/index", "src/../src", "src//Viste"] {
         assert!(remove(&r.dir, &[path.into()], true, &[], None).is_err());
@@ -159,7 +159,7 @@ fn protegge_radice_e_indice() {
 
 #[cfg(unix)]
 #[test]
-fn non_attraversa_collegamenti() {
+fn does_not_cross_links() {
     use std::os::unix::fs::symlink;
     let r = repo("voci-link");
     let other = temp("voci-esterne");

@@ -79,17 +79,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn importa_da_rider_in_ordine_di_uso() {
+    fn imports_from_rider_in_order_of_use() {
         let t = r#"<application><component><option name="additionalInfo"><map>
             <entry key="$USER_HOME$/A/A.sln"><value><X><option name="activationTimestamp" value="10"/></X></value></entry>
             <entry key="D:/B"><value><X><option name="activationTimestamp" value="20"/></X></value></entry>
             </map></option></component></application>"#;
-        let atteso = ["D:/B", "/u/A/A.sln"].map(|p| PathBuf::from(p.replace('/', std::path::MAIN_SEPARATOR_STR)));
-        assert_eq!(parse_rider(t, "/u"), atteso);
+        let expected = ["D:/B", "/u/A/A.sln"].map(|p| PathBuf::from(p.replace('/', std::path::MAIN_SEPARATOR_STR)));
+        assert_eq!(parse_rider(t, "/u"), expected);
     }
 
     #[test]
-    fn mette_in_cima_senza_doppioni() {
+    fn moves_to_top_without_duplicates() {
         let dir = std::env::temp_dir().join(format!("fantino-recenti-{}", std::process::id()));
         let file = dir.join("progetti.json");
         let mut l = load(&file, None);

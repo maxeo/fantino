@@ -1,5 +1,5 @@
 //! Prove delle regole di risoluzione C# (REQ-536 - REQ-563), una o più per regola.
-use super::tests_util::{Progetto, progetto};
+use super::tests_util::{SampleProject, sample_project};
 use std::collections::HashMap;
 
 const DATI_CSPROJ: &str = r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><RootNamespace>Sistema.Dati</RootNamespace></PropertyGroup>
@@ -150,8 +150,8 @@ class Indizi : Radice
 class Radice { public Radice() { } }
 "#;
 
-pub(crate) fn base() -> Progetto {
-    progetto(
+pub(crate) fn base() -> SampleProject {
+    sample_project(
         "regole",
         &[
             ("Dati/Dati.csproj", DATI_CSPROJ),
@@ -170,10 +170,10 @@ pub(crate) fn base() -> Progetto {
 }
 
 #[test]
-fn regole_di_risoluzione_csharp() {
+fn csharp_resolution_rules() {
     let p = base();
     let s = "Web/Servizio.cs";
-    let casi: &[(&str, &str, &str)] = &[
+    let cases: &[(&str, &str, &str)] = &[
         // REQ-563: variabili locali e parametri, sempre certi.
         (s, "o.|Totale = 1", "certo Dati/Ordine.cs:10 Property"),
         (s, "|o.Totale = 1", "certo Web/Servizio.cs:11 Local"),
@@ -257,24 +257,24 @@ fn regole_di_risoluzione_csharp() {
         // Condizione prima di `?`: non è un tipo nullable.
         ("Web/Indizi.cs", "=> |Pronto ?", "certo Web/Indizi.cs:12 Property"),
     ];
-    let mut errori = vec![];
-    for (file, segno, atteso) in casi {
-        let esito = p.vai(file, segno);
-        if esito != *atteso {
-            errori.push(format!("{segno}\n   atteso:  {atteso}\n   ottenuto: {esito}"));
+    let mut errors = vec![];
+    for (file, mark, expected) in cases {
+        let outcome = p.go(file, mark);
+        if outcome != *expected {
+            errors.push(format!("{mark}\n   atteso:  {expected}\n   ottenuto: {outcome}"));
         }
     }
-    assert!(errori.is_empty(), "{} casi sbagliati:\n{}", errori.len(), errori.join("\n"));
+    assert!(errors.is_empty(), "{} casi sbagliati:\n{}", errors.len(), errors.join("\n"));
 }
 
 /// REQ-515: il testo non salvato di una scheda vale al posto del file su disco.
 #[test]
-fn usa_il_testo_non_salvato() {
+fn uses_unsaved_text() {
     let p = base();
     let mut unsaved = HashMap::new();
-    let nuovo = SERVIZIO.replace("    object Fabbrica() => null;", "    object Fabbrica() => null;\n    int Nuovo() => 1;").replace("Calcola(totale: 2);", "Calcola(totale: 2); Nuovo();");
-    unsaved.insert("Web/Servizio.cs".to_string(), nuovo);
-    assert_eq!(p.vai_con("Web/Servizio.cs", "Calcola(totale: 2); |Nuovo();", &unsaved), "certo Web/Servizio.cs:44 Method");
+    let fresh = SERVIZIO.replace("    object Fabbrica() => null;", "    object Fabbrica() => null;\n    int Nuovo() => 1;").replace("Calcola(totale: 2);", "Calcola(totale: 2); Nuovo();");
+    unsaved.insert("Web/Servizio.cs".to_string(), fresh);
+    assert_eq!(p.go_with("Web/Servizio.cs", "Calcola(totale: 2); |Nuovo();", &unsaved), "certo Web/Servizio.cs:44 Method");
     // Su disco il metodo non c'è.
-    assert!(p.vai("Web/Servizio.cs", "Calcola(|totale: 2)").starts_with("certo"));
+    assert!(p.go("Web/Servizio.cs", "Calcola(|totale: 2)").starts_with("certo"));
 }

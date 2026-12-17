@@ -66,7 +66,7 @@ pub(super) fn allowed(b: &[u8]) -> bool {
 }
 
 #[test]
-fn controlla_le_dimensioni_prima_della_decodifica() {
+fn checks_dimensions_before_decoding() {
     assert!(allowed(b"GIF89a\x20\0\x20\0"));
     assert!(!allowed(b"GIF89a\xff\xff\xff\xff"));
     assert!(allowed(b"\xff\xd8\xff\xe0\0\x02\xff\xc0\0\x11\x08\0\x10\0\x10"));

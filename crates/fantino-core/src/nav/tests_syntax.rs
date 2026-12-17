@@ -7,7 +7,7 @@ fn parse(src: &str) -> Syntax<'_> {
     Parser::new(tokens(src)).file()
 }
 
-fn nomi(src: &str) -> Vec<String> {
+fn names(src: &str) -> Vec<String> {
     tokens(src).iter().filter(|t| t.k == K::Ident).map(|t| t.t.to_string()).collect()
 }
 
@@ -17,7 +17,7 @@ fn decls(s: &Syntax) -> Vec<String> {
 
 /// REQ-520: commenti e stringhe di ogni tipo non sono codice; le espressioni delle interpolate sì.
 #[test]
-fn salta_commenti_e_stringhe_ma_non_le_interpolazioni() {
+fn skips_comments_and_strings_but_not_interpolations() {
     let src = r##"
 // Commento Uno
 /* Commento
@@ -28,12 +28,12 @@ var b = $"Totale {ordine.Totale:N2} e {{Graffa}} {Calcola(1, "Dieci")}";
 var c = $@"Verbatim {cliente.Nome}" + @$"Altro {cliente.Cognome}";
 var d = $$"""Raw {{prezzo.Valore}} {Testo}""";
 "##;
-    assert_eq!(nomi(src), ["var", "a", "var", "b", "ordine", "Totale", "Calcola", "var", "c", "cliente", "Nome", "cliente", "Cognome", "var", "d", "prezzo", "Valore"]);
+    assert_eq!(names(src), ["var", "a", "var", "b", "ordine", "Totale", "Calcola", "var", "c", "cliente", "Nome", "cliente", "Cognome", "var", "d", "prezzo", "Valore"]);
 }
 
 /// REQ-522: il codice di tutti i rami di `#if` è codice; le righe delle direttive no.
 #[test]
-fn legge_tutti_i_rami_di_if() {
+fn reads_all_if_branches() {
     let src = "#region Zona\n#if DEBUG\nint Uno;\n#elif TRACE\nint Due;\n#else\nint Tre;\n#endif\n#pragma warning disable Quattro\nint Cinque;";
     let t = tokens(src);
     let id: Vec<_> = t.iter().filter(|t| t.k == K::Ident).map(|t| (t.t, t.cond)).collect();
@@ -46,7 +46,7 @@ fn legge_tutti_i_rami_di_if() {
 
 /// REQ-523: `@class` è il nome `class`; le parole chiave non sono nomi, quelle contestuali sì.
 #[test]
-fn nomi_con_chiocciola_e_parole_chiave_contestuali() {
+fn at_names_and_contextual_keywords() {
     let t = tokens("var @class = record; int value; nameof(Totale)");
     let k: Vec<_> = t.iter().map(|t| (t.t, t.k)).collect();
     assert_eq!(k[1], ("class", K::Ident));
@@ -58,7 +58,7 @@ fn nomi_con_chiocciola_e_parole_chiave_contestuali() {
 }
 
 #[test]
-fn legge_namespace_tipi_e_membri() {
+fn reads_namespaces_types_and_members() {
     let src = r#"
 using System;
 using static Sistema.Calcoli;
@@ -100,9 +100,9 @@ public sealed partial class Ordine<T> : Documento, IOrdine where T : class
     assert_eq!((o.ns.as_str(), o.arity, o.bases.clone()), ("Sistema.Ordini", 1, vec!["Documento".to_string(), "IOrdine".to_string()]));
     assert!(o.mods & m::PARTIAL != 0 && o.mods & m::SEALED != 0);
     assert_eq!(o.end as usize, s.decls.len());
-    let crea = &s.decls[11];
-    assert_eq!(crea.params.iter().map(|p| (p.name.as_str(), p.ty.as_str(), p.flags)).collect::<Vec<_>>(), [("n", "int", 0), ("s", "string", 1), ("resto", "object[]", 2)]);
-    assert_eq!((crea.ty.as_str(), crea.arity), ("T", 1));
+    let create = &s.decls[11];
+    assert_eq!(create.params.iter().map(|p| (p.name.as_str(), p.ty.as_str(), p.flags)).collect::<Vec<_>>(), [("n", "int", 0), ("s", "string", 1), ("resto", "object[]", 2)]);
+    assert_eq!((create.ty.as_str(), create.arity), ("T", 1));
     assert_eq!(s.decls[7].ty, "decimal");
     assert!(s.decls[7].mods & m::VIRTUAL != 0);
     assert!(s.decls[18].mods & m::RECORD_PARAM != 0);
@@ -116,7 +116,7 @@ public sealed partial class Ordine<T> : Documento, IOrdine where T : class
 }
 
 #[test]
-fn namespace_a_blocchi_costruttori_primari_ed_estensioni() {
+fn block_namespaces_primary_constructors_and_extensions() {
     let src = r#"
 namespace A { namespace B.C { class X(int valore, string nome) { int Doppio => valore * 2; } } }
 class Globale { }
@@ -136,7 +136,7 @@ static class Estensioni {
 
 /// REQ-555: istruzioni di primo livello in un corpo unico, con le funzioni locali del file.
 #[test]
-fn istruzioni_di_primo_livello() {
+fn top_level_statements() {
     let src = "using System;\nvar totale = Calcola(2);\nConsole.WriteLine(totale);\nint Calcola(int n) => n * 2;\nclass Dopo { }";
     let s = parse(src);
     // REQ-555: le istruzioni stanno nella classe `Program`, che nasce con loro.
@@ -147,14 +147,14 @@ fn istruzioni_di_primo_livello() {
     assert_eq!(n, [("totale", Kind::Local), ("Calcola", Kind::LocalFunction), ("n", Kind::Parameter)]);
 }
 
-fn locali(src: &str) -> Vec<(String, Option<String>)> {
+fn local_types(src: &str) -> Vec<(String, Option<String>)> {
     let s = parse(src);
     locals(&s).iter().map(|l| (s.toks[l.tok as usize].t.to_string(), l.ty.clone())).collect()
 }
 
 /// REQ-537 passo 1: variabili di ogni tipo con il loro tipo scritto o dedotto (REQ-539).
 #[test]
-fn trova_le_variabili_locali() {
+fn finds_local_variables() {
     let src = r#"class C { void M(Ordine o, int n) {
         var a = new Ordine();
         var b = (Cliente)x;
@@ -172,7 +172,7 @@ fn trova_le_variabili_locali() {
         var (d1, d2) = Coppia();
         int Locale(int z) => z;
     } }"#;
-    let l = locali(src);
+    let l = local_types(src);
     let n: Vec<_> = l.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(
         n,
@@ -192,7 +192,7 @@ fn trova_le_variabili_locali() {
 
 /// La variabile di un `foreach` vale solo dentro il suo corpo; un braccio di switch espressione non è una lambda.
 #[test]
-fn visibilita_delle_variabili() {
+fn variable_visibility() {
     let src = "class C { int Stato; void M() { foreach (var x in l) { Usa(x); } Usa(x); var r = v switch { Stato => 1, Riga q => 2, _ => 0 }; } }";
     let s = parse(src);
     let l = locals(&s);

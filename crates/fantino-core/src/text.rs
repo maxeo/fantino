@@ -291,18 +291,18 @@ mod tests {
 
     // REQ-95, REQ-105, REQ-106
     #[test]
-    fn riconosce_le_codifiche_e_le_riscrive_uguali() {
-        let casi: [&[u8]; 5] = [
+    fn detects_encodings_and_rewrites_them_identically() {
+        let cases: [&[u8]; 5] = [
             b"caff\xc3\xa8\r\nok\r\n",
             b"\xef\xbb\xbfcaff\xc3\xa8\n",
             b"caff\xe8 \x80 \x81\r\n",
             b"\xff\xfec\x00a\x00\n\x00",
             b"\xfe\xff\x00c\x00a\x00\n",
         ];
-        let attese = ["utf-8", "utf-8", "windows-1252", "utf-16le", "utf-16be"];
-        for (b, atteso) in casi.iter().zip(attese) {
+        let encodings = ["utf-8", "utf-8", "windows-1252", "utf-16le", "utf-16be"];
+        for (b, expected) in cases.iter().zip(encodings) {
             let (t, f) = text(b);
-            assert_eq!(f.encoding, atteso);
+            assert_eq!(f.encoding, expected);
             assert_eq!(encode(&t, &f).unwrap(), *b);
         }
         assert_eq!(text(b"caff\xe8 \x80").0, "caffè €");
@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn rifiuta_i_caratteri_che_la_codifica_non_ha() {
+    fn rejects_characters_missing_from_the_encoding() {
         let f = Format { encoding: "windows-1252".into(), bom: false, eol: "\n".into() };
         assert_eq!(encode("però €", &f).unwrap(), b"per\xf2 \x80");
         let e = encode("a → b ✓ →", &f).unwrap_err();
@@ -322,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn trova_il_fine_riga_piu_frequente() {
+    fn finds_the_most_frequent_line_ending() {
         assert_eq!(dominant_eol("a\r\nb\r\nc\n"), "\r\n");
         assert_eq!(dominant_eol("a\nb\r\n"), "\n");
         assert_eq!(dominant_eol("a"), NATIVE_EOL);
@@ -330,7 +330,7 @@ mod tests {
 
     // REQ-95
     #[test]
-    fn conserva_fine_riga_e_a_capo_finale() {
+    fn keeps_line_ending_and_final_newline() {
         assert_eq!(apply_eol("a\nb\nc\n", Some("a\r\nb\r\n"), "\n"), "a\r\nb\r\nc\r\n");
         assert_eq!(apply_eol("a\nb", Some("a\r\nb"), "\n"), "a\r\nb");
         assert_eq!(apply_eol("x\ny\n", None, "\r\n"), "x\r\ny\r\n");
@@ -338,18 +338,18 @@ mod tests {
 
     // REQ-95: con fine riga misti le righe non toccate tengono il loro.
     #[test]
-    fn con_fine_riga_misti_le_righe_non_toccate_restano_uguali() {
+    fn with_mixed_endings_untouched_lines_stay_identical() {
         let base = "uno\r\ndue\ntre\r\nquattro\r\ncinque\n";
         // Cambiata "tre", aggiunta una riga dopo "quattro", tolta "due".
-        let nuovo = "uno\nTRE\nquattro\nnuova\ncinque\n";
-        assert_eq!(apply_eol(nuovo, Some(base), "\n"), "uno\r\nTRE\r\nquattro\r\nnuova\r\ncinque\n");
+        let fresh = "uno\nTRE\nquattro\nnuova\ncinque\n";
+        assert_eq!(apply_eol(fresh, Some(base), "\n"), "uno\r\nTRE\r\nquattro\r\nnuova\r\ncinque\n");
         let base = "a\nb\r\nc\nd\r\n";
         assert_eq!(apply_eol("a\nb\nc\nd\n", Some(base), "\n"), base);
         assert_eq!(apply_eol("a\nX\nb\nc\nd\n", Some(base), "\n"), "a\nX\nb\r\nc\nd\r\n");
     }
 
     #[test]
-    fn divide_le_righe_con_ogni_fine_riga() {
+    fn splits_lines_on_every_line_ending() {
         assert_eq!(split_lines("a\r\nb\rc\n"), [("a", "\r\n"), ("b", "\r"), ("c", "\n"), ("", "")]);
     }
 }

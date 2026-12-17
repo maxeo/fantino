@@ -1,0 +1,12 @@
+<div class="card">
+    <h2>@Title</h2> @* vai Title: certo Web/Components/Card.razor:7 *@
+    @ChildContent
+    @Footer
+</div>
+@code {
+    [Parameter] public string Title { get; set; }
+    [Parameter] public RenderFragment ChildContent { get; set; }
+    [Parameter] public RenderFragment Footer { get; set; }
+    [Parameter] public int Value { get; set; }
+    [Parameter] public EventCallback<int> ValueChanged { get; set; }
+}

@@ -73,7 +73,7 @@ impl Dir {
 
 /// REQ-292: file creati, ciascuno con il suo tipo, accanto agli altri e in ordine.
 #[test]
-fn aggiunge_i_file_creati() {
+fn adds_created_files() {
     let d = Dir::new("progetto-nuovi");
     for f in ["Banco.cs", "Forme/Scheda.it.resx", "note.txt", "R&D;1.cs", "Forme/Altro.Designer.cs"] {
         d.write(&format!("App/{f}"), "");
@@ -92,7 +92,7 @@ fn aggiunge_i_file_creati() {
 
 /// REQ-292: rinomina con i file collegati, anche in un'altra cartella.
 #[test]
-fn aggiorna_i_percorsi_rinominati() {
+fn updates_renamed_paths() {
     let d = Dir::new("progetto-rinomina");
     d.rename(&[("App/Forme/Scheda.cs", "App/Forme/Modulo.cs"), ("App/Forme/Scheda.Designer.cs", "App/Forme/Modulo.Designer.cs"), ("App/Forme/Scheda.resx", "App/Forme/Modulo.resx")]);
     let (gone, new) = d.diff();
@@ -115,7 +115,7 @@ fn aggiorna_i_percorsi_rinominati() {
 
 /// REQ-292: eliminare, cambiare tipo, passare a un altro progetto.
 #[test]
-fn toglie_e_sposta_tra_progetti() {
+fn removes_and_moves_between_projects() {
     let d = Dir::new("progetto-tra-progetti");
     fs::remove_file(d.0.join("App/Cassa.cs")).unwrap();
     removed(&d.0, &["App/Cassa.cs".into()], &[]);
@@ -134,7 +134,7 @@ fn toglie_e_sposta_tra_progetti() {
 
 /// REQ-293: testo non salvato, sola lettura e contenuto illeggibile.
 #[test]
-fn dice_perche_non_aggiorna() {
+fn explains_why_it_does_not_update() {
     let d = Dir::new("progetto-avvisi");
     d.write("App/Nuovo.cs", "");
     let why = |locked: &[String]| added(&d.0, "App/Nuovo.cs", locked).0.into_iter().map(|w| (w.project, w.reason, w.file)).next();
@@ -156,7 +156,7 @@ fn dice_perche_non_aggiorna() {
 
 /// REQ-294: in stile SDK il progetto non cambia; si dice dove cita il vecchio percorso.
 #[test]
-fn segnala_chi_cita_un_file_spostato() {
+fn reports_references_to_a_moved_file() {
     let d = Dir::new("progetto-sdk");
     let text = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <None Update=\"dati\\listino.json\" CopyToOutputDirectory=\"Always\" />\n    <Compile Remove=\"Vecchi\\**\" />\n  </ItemGroup>\n</Project>\n";
     d.write("App/App.csproj", text);
@@ -172,7 +172,7 @@ fn segnala_chi_cita_un_file_spostato() {
 }
 
 #[test]
-fn legge_e_scrive_i_percorsi_di_msbuild() {
+fn reads_and_writes_msbuild_paths() {
     assert_eq!(plain("App", r"Forme\..\R%26D%20%28è%29.cs"), "App/R&D (è).cs");
     assert_eq!(written("App", "App/Forme/50% $x.cs"), r"Forme\50%25 %24x.cs");
     assert_eq!(plain("App", &written("App", "App/Forme/50% $x.cs")), "App/Forme/50% $x.cs");
@@ -182,7 +182,7 @@ fn legge_e_scrive_i_percorsi_di_msbuild() {
 }
 
 #[test]
-fn conserva_inclusioni_ed_elementi_esterni() {
+fn keeps_includes_and_external_items() {
     let d = Dir::new("progetto-esclusioni");
     let xml = "\u{feff}<Project>\r\n  <ItemGroup>\r\n    <Compile Include=\"*.cs\" Exclude=\"Cassa.cs\" />\r\n    <None Include=\"..\\..\\App\\Cassa.cs\" />\r\n  </ItemGroup>\r\n</Project>";
     d.write("App/App.csproj", xml);

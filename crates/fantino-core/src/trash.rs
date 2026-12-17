@@ -218,7 +218,7 @@ mod freedesktop {
 
     #[cfg(test)]
     #[test]
-    fn rifiuta_cestini_non_privati() {
+    fn rejects_non_private_trash() {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let d = crate::testgit::temp("cestino-privato");
         let file = d.join("file");
@@ -236,7 +236,7 @@ mod freedesktop {
 
     #[cfg(test)]
     #[test]
-    fn nome_lungo_e_duplicato() {
+    fn long_and_duplicate_name() {
         let d = crate::testgit::temp("cestino-lungo");
         let file = d.join("a".repeat(255));
         for text in ["uno", "due"] {
@@ -251,7 +251,7 @@ mod freedesktop {
 
     #[cfg(test)]
     #[test]
-    fn scrive_data_e_percorso() {
+    fn writes_date_and_path() {
         let local = std::process::Command::new("date").args(["-d", "@951782400", "+%Y-%m-%dT%H:%M:%S"]).output().unwrap();
         assert_eq!(date(951_782_400), String::from_utf8(local.stdout).unwrap().trim());
         assert_eq!(encode(Path::new("/a b/è.cs")), "/a%20b/%C3%A8.cs");

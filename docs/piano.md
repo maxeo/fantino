@@ -127,7 +127,7 @@ Misure su un PC Windows con lo stesso progetto, il 16/12/2026.
 | Apertura di un file da 10.900 righe | - | circa 40 ms |
 | Controllo colori Razor | accettabile | 0 errori su 13.571 dichiarazioni C# e 31.487 tag in 4 repo |
 
-Strumenti: `tools/misure/generale.mjs` per tempi e RAM, `tools/prove/razor.mjs` per i colori.
+Strumenti: `tools/bench/general.mjs` per tempi e RAM, `tools/e2e/razor.mjs` per i colori.
 
 Dopo l'ottimizzazione, nelle stesse prove: memoria privata tra 105 e 150 MB, cambio di progetto in 0,07-0,3 s, CPU da fermo circa 0,1 s al minuto dopo l'assestamento iniziale. Le opzioni sperimentali di WebView2 fanno risparmiare solo 5-10 MB e non vengono usate.
 

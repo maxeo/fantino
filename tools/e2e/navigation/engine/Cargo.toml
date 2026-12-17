@@ -1,0 +1,14 @@
+# Strumento di prova della navigazione (REQ-581 - REQ-589): non fa parte di Fantino.
+[package]
+name = "navigation-check"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+# Progetto a sé, fuori dal workspace di Fantino.
+[workspace]
+
+[dependencies]
+fantino-core = { path = "../../../../crates/fantino-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

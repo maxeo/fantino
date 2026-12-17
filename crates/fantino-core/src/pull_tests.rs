@@ -53,7 +53,7 @@ fn index(r: &Repo) -> String {
 
 /// REQ-235: commit e branch nuovi, branch eliminati, «nessuna novità»; file e branch corrente non cambiano.
 #[test]
-fn fetch_riceve_e_toglie_i_branch_eliminati() {
+fn fetch_receives_and_prunes_deleted_branches() {
     let (r, o, _) = setup("fetch");
     theirs(&o, "c.txt", "c\n");
     o.git(&["push", "-q", "origin", "main:lavoro"]);
@@ -72,7 +72,7 @@ fn fetch_riceve_e_toglie_i_branch_eliminati() {
 
 /// REQ-248: con più remoti, uno irraggiungibile non ferma gli altri; senza remoti non si fa nulla.
 #[test]
-fn fetch_con_un_remoto_irraggiungibile() {
+fn fetch_with_an_unreachable_remote() {
     let (r, o, _) = setup("fetch-lontano");
     theirs(&o, "c.txt", "c\n");
     r.git(&["remote", "add", "assente", r.dir.with_file_name("non-esiste.git").to_str().unwrap()]);
@@ -89,7 +89,7 @@ fn fetch_con_un_remoto_irraggiungibile() {
 
 /// REQ-238, REQ-239: avanzamento con modifiche locali e versioni preparate da altri programmi in file non toccati.
 #[test]
-fn avanzamento_con_modifiche_locali() {
+fn fast_forward_with_local_changes() {
     let (r, o, _) = setup("pull-avanti");
     theirs(&o, "a.txt", "uno\nDUE\ntre\n");
     theirs(&o, "nuovo/c.txt", "c\n");
@@ -111,7 +111,7 @@ fn avanzamento_con_modifiche_locali() {
 
 /// REQ-238: commit da entrambe le parti, merge con il messaggio di Git anche con rebase, ff=only e gpgsign spento.
 #[test]
-fn merge_anche_con_rebase_configurato() {
+fn merges_even_with_rebase_configured() {
     let (r, o, _) = setup("pull-merge");
     for (k, v) in [("pull.rebase", "true"), ("pull.ff", "only"), ("merge.ff", "only"), ("rebase.autoStash", "true")] {
         r.git(&["config", k, v]);
@@ -137,7 +137,7 @@ fn merge_anche_con_rebase_configurato() {
 
 /// REQ-239: i commit ricevuti toccano file modificati, nuovi o eliminati in locale: nessun file cambia.
 #[test]
-fn rifiutato_se_tocca_file_modificati() {
+fn rejected_if_it_touches_modified_files() {
     let (r, o, _) = setup("pull-toccati");
     theirs(&o, "a.txt", "uno\nDUE\ntre\n");
     theirs(&o, "x.txt", "loro\n");
@@ -167,7 +167,7 @@ fn rifiutato_se_tocca_file_modificati() {
 
 /// REQ-240: conflitto: repository, indice e file restano esattamente com'erano, senza file in rosso.
 #[test]
-fn conflitto_lascia_tutto_com_era() {
+fn conflict_leaves_everything_unchanged() {
     let (r, o, _) = setup("pull-conflitto");
     theirs(&o, "a.txt", "uno\nLORO\ntre\n");
     commit(&r, "a.txt", "uno\nMIO\ntre\n");
@@ -185,7 +185,7 @@ fn conflitto_lascia_tutto_com_era() {
 
 /// Se il commit di merge non si può firmare, nessun file è cambiato.
 #[test]
-fn firma_non_riuscita_non_cambia_nulla() {
+fn failed_signing_changes_nothing() {
     let (r, o, _) = setup("pull-firma");
     theirs(&o, "c.txt", "c\n");
     commit(&r, "d.txt", "d\n");
@@ -200,7 +200,7 @@ fn firma_non_riuscita_non_cambia_nulla() {
 
 /// REQ-237 e casi del branch: HEAD staccato, branch senza collegamento, branch remoto eliminato, remoto `.`.
 #[test]
-fn casi_del_branch() {
+fn branch_cases() {
     let (r, o, _) = setup("pull-casi");
     r.git(&["checkout", "-qb", "nuovo"]);
     assert_eq!(run(&r), Err(PullError::NoUpstream { branch: "nuovo".into() }));
@@ -224,7 +224,7 @@ fn casi_del_branch() {
 
 /// REQ-247: «Annulla» durante il download non cambia file né branch.
 #[test]
-fn annullamento_del_download() {
+fn download_cancellation() {
     let (r, o, _) = setup("pull-annulla");
     theirs(&o, "c.txt", "c\n");
     r.git(&["config", "remote.origin.uploadpack", "sleep 60; git-upload-pack"]);
@@ -243,7 +243,7 @@ fn annullamento_del_download() {
 
 /// REQ-199: un altro programma fa un commit durante il download: il pull non cambia nulla.
 #[test]
-fn branch_cambiato_durante_il_download() {
+fn branch_changed_during_download() {
     let (r, o, _) = setup("pull-spostato");
     theirs(&o, "c.txt", "c\n");
     let script = r.dir.with_file_name("intanto.sh");
@@ -258,7 +258,7 @@ fn branch_cambiato_durante_il_download() {
 /// Git si ferma a metà perché un file è usato da un altro programma: i file già scritti tornano com'erano.
 #[cfg(windows)]
 #[test]
-fn file_bloccato_durante_l_aggiornamento() {
+fn file_locked_during_update() {
     use std::os::windows::fs::OpenOptionsExt;
     let (r, o, _) = setup("pull-bloccato");
     theirs(&o, "a.txt", "uno\nDUE\ntre\n");
@@ -279,7 +279,7 @@ fn file_bloccato_durante_l_aggiornamento() {
 }
 
 #[test]
-fn branch_eliminato_con_riferimento_locale_ancora_presente() {
+fn deleted_branch_with_local_ref_still_present() {
     let (r, o, _) = setup("pull-eliminato");
     r.git(&["push", "-qu", "origin", "main:lavoro"]);
     o.git(&["push", "-q", "origin", "--delete", "lavoro"]);
@@ -287,7 +287,7 @@ fn branch_eliminato_con_riferimento_locale_ancora_presente() {
 }
 
 #[test]
-fn pull_non_scarica_altri_branch() {
+fn pull_does_not_download_other_branches() {
     let (r, o, _) = setup("pull-solo");
     o.git(&["push", "-q", "origin", "main:altro"]);
     theirs(&o, "c.txt", "nuovo\n");
@@ -296,7 +296,7 @@ fn pull_non_scarica_altri_branch() {
 }
 
 #[test]
-fn hook_di_merge_rifiuta_prima_di_cambiare_file() {
+fn merge_hook_rejects_before_changing_files() {
     let (r, o, _) = setup("pull-hook");
     theirs(&o, "c.txt", "nuovo\n");
     commit(&r, "d.txt", "mio\n");
@@ -311,7 +311,7 @@ fn hook_di_merge_rifiuta_prima_di_cambiare_file() {
 }
 
 #[test]
-fn modifiche_nascoste_e_file_ignorato_sopra_una_cartella() {
+fn hidden_changes_and_ignored_file_over_a_folder() {
     let (r, o, _) = setup("pull-nascosti");
     r.git(&["update-index", "--assume-unchanged", "a.txt"]);
     r.git(&["update-index", "--skip-worktree", "b.txt"]);
@@ -331,7 +331,7 @@ fn modifiche_nascoste_e_file_ignorato_sopra_una_cartella() {
 }
 
 #[test]
-fn cartella_tracciata_sostituita_da_file() {
+fn tracked_folder_replaced_by_a_file() {
     let (r, o, _) = setup("pull-cartella");
     theirs(&o, "dir/a", "prima\n");
     run(&r).unwrap();
@@ -347,7 +347,7 @@ fn cartella_tracciata_sostituita_da_file() {
 }
 
 #[test]
-fn operazione_esterna_dopo_il_download() {
+fn external_operation_after_download() {
     let (r, o, _) = setup("pull-operazione");
     theirs(&o, "c.txt", "nuovo\n");
     let res = pull(&r.env, &r.dir, &Cancel::default(), |step| {
@@ -358,7 +358,7 @@ fn operazione_esterna_dopo_il_download() {
 }
 
 #[test]
-fn blocco_del_branch_non_e_un_cambio_di_commit() {
+fn branch_lock_is_not_a_commit_change() {
     let (r, o, _) = setup("pull-blocco");
     theirs(&o, "c.txt", "nuovo\n");
     r.write(".git/refs/heads/main.lock", "altrui");
@@ -368,7 +368,7 @@ fn blocco_del_branch_non_e_un_cambio_di_commit() {
 }
 
 #[test]
-fn salvataggio_durante_il_pull_controlla_la_versione_finale() {
+fn save_during_pull_checks_the_final_version() {
     use crate::document::{self, Saved};
     let (r, o, _) = setup("pull-salva");
     let doc = document::read(&r.dir, "a.txt", false).unwrap();
@@ -395,14 +395,14 @@ fn salvataggio_durante_il_pull_controlla_la_versione_finale() {
 }
 
 #[test]
-fn tag_non_e_un_branch_collegato() {
+fn tag_is_not_an_upstream_branch() {
     let (r, _, _) = setup("pull-tag");
     r.git(&["config", "branch.main.merge", "refs/tags/versione"]);
     assert_eq!(run(&r), Err(PullError::NoUpstream { branch: "main".into() }));
 }
 
 #[test]
-fn rifiuto_prima_della_scrittura_non_elimina_un_file_esterno_identico() {
+fn rejection_before_writing_keeps_an_identical_external_file() {
     let (r, o, _) = setup("pull-esterno");
     theirs(&o, "c.txt", "uguale\n");
     r.git(&["fetch", "origin"]);
@@ -414,7 +414,7 @@ fn rifiuto_prima_della_scrittura_non_elimina_un_file_esterno_identico() {
 }
 
 #[test]
-fn filtro_obbligatorio_fallito_ripristina_anche_il_file_rimosso() {
+fn failed_required_filter_also_restores_the_removed_file() {
     let (r, o, _) = setup("pull-filtro");
     o.write("a.txt", "nuovo\n");
     theirs(&o, "b.txt", "nuovo b\n");
@@ -431,7 +431,7 @@ fn filtro_obbligatorio_fallito_ripristina_anche_il_file_rimosso() {
 }
 
 #[test]
-fn cambio_di_branch_mentre_git_scrive_indice() {
+fn branch_change_while_git_writes_the_index() {
     let (r, o, _) = setup("pull-cambio");
     theirs(&o, "nuovo", "nuovo\n");
     r.git(&["branch", "altro"]);
@@ -445,7 +445,7 @@ fn cambio_di_branch_mentre_git_scrive_indice() {
 }
 
 #[test]
-fn annullamento_al_passaggio_dal_download_al_merge() {
+fn cancellation_between_download_and_merge() {
     let (r, o, _) = setup("pull-confine");
     theirs(&o, "c.txt", "nuovo\n");
     let cancel = Cancel::default();
@@ -457,7 +457,7 @@ fn annullamento_al_passaggio_dal_download_al_merge() {
 }
 
 #[test]
-fn pull_con_refspec_che_non_mappa_il_branch() {
+fn pull_with_a_refspec_that_does_not_map_the_branch() {
     let (r, o, _) = setup("pull-refspec");
     theirs(&o, "nuovo", "nuovo\n");
     r.git(&["config", "remote.origin.fetch", "+refs/heads/altro:refs/remotes/origin/altro"]);
@@ -466,7 +466,7 @@ fn pull_con_refspec_che_non_mappa_il_branch() {
 }
 
 #[test]
-fn sha256_con_file_ignorato_e_intent_to_add() {
+fn sha256_with_ignored_file_and_intent_to_add() {
     let base = temp("pull-sha256");
     let seed = Repo::new(base.join("base"), true);
     let r = Repo { dir: base.join("mia"), env: seed.env.clone() };
@@ -488,7 +488,7 @@ fn sha256_con_file_ignorato_e_intent_to_add() {
 }
 
 #[test]
-fn checkout_sparso_non_crea_file_esclusi() {
+fn sparse_checkout_does_not_create_excluded_files() {
     let (r, o, _) = setup("pull-sparso");
     theirs(&o, "fuori/a", "prima\n");
     run(&r).unwrap();

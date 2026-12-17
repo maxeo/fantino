@@ -26,7 +26,7 @@ fn clean(r: &Repo) {
 
 /// REQ-225: modificato, anche con una versione preparata, ed eliminato.
 #[test]
-fn riporta_un_file_modificato_o_eliminato() {
+fn restores_a_modified_or_deleted_file() {
     let r = repo("scarto-modificato");
     r.write("src/uno.cs", "preparato\n");
     r.git(&["add", "."]);
@@ -47,7 +47,7 @@ fn riporta_un_file_modificato_o_eliminato() {
 
 /// REQ-225: il file rinominato torna al vecchio nome, anche se cambia solo una maiuscola.
 #[test]
-fn riporta_un_file_rinominato() {
+fn restores_a_renamed_file() {
     let r = repo("scarto-rinominato");
     for new in ["src/nuovo.cs", "src/Vecchio.cs"] {
         r.git(&["mv", "src/vecchio.cs", new]);
@@ -68,7 +68,7 @@ fn riporta_un_file_rinominato() {
 
 /// Un nome con caratteri che Git leggerebbe come filtro riguarda solo quel file.
 #[test]
-fn i_caratteri_speciali_del_nome_non_sono_filtri() {
+fn special_characters_in_names_are_not_filters() {
     let r = repo("scarto-nomi");
     r.write("[uv].cs", "base\n");
     r.write("u.cs", "base\n");
@@ -82,7 +82,7 @@ fn i_caratteri_speciali_del_nome_non_sono_filtri() {
 
 /// REQ-226, REQ-197, REQ-198: cambiato dopo la conferma, repository bloccato o con un'operazione a metà.
 #[test]
-fn non_tocca_il_file_se_non_si_puo() {
+fn leaves_the_file_alone_when_it_cannot_discard() {
     let r = repo("scarto-fermo");
     r.write("src/uno.cs", "mio\n");
     let s = seen(&r, "src/uno.cs");
@@ -101,7 +101,7 @@ fn non_tocca_il_file_se_non_si_puo() {
 /// REQ-227: file aperto da un altro programma.
 #[cfg(windows)]
 #[test]
-fn un_file_in_uso_resta_com_era() {
+fn a_file_in_use_is_unchanged() {
     use std::os::windows::fs::OpenOptionsExt;
     let r = repo("scarto-in-uso");
     r.write("src/uno.cs", "mio\n");
@@ -115,7 +115,7 @@ fn un_file_in_uso_resta_com_era() {
 
 /// Se Git non riesce a scrivere, il file messo da parte torna al suo posto.
 #[test]
-fn se_git_fallisce_il_file_torna() {
+fn the_file_comes_back_if_git_fails() {
     let r = repo("scarto-fallito");
     r.write("src/uno.cs", "mio\n");
     let s = seen(&r, "src/uno.cs");
@@ -126,7 +126,7 @@ fn se_git_fallisce_il_file_torna() {
 
 /// REQ-225: un file nuovo esce da disco e indice; qui senza Cestino, per non riempire quello di chi lancia i test.
 #[test]
-fn toglie_un_file_nuovo() {
+fn removes_a_new_file() {
     let r = repo("scarto-nuovo");
     r.write("nuovo.cs", "x\n");
     discard(&r.env, &r.dir, &seen(&r, "nuovo.cs"), true).unwrap();
@@ -145,7 +145,7 @@ fn toglie_un_file_nuovo() {
 
 /// Il Cestino vero, provato su Windows con un file vuoto e su Linux in una cartella a parte.
 #[test]
-fn sposta_nel_cestino() {
+fn moves_to_trash() {
     let d = temp("cestino");
     let f = d.join("fantino-prova-cestino.txt");
     fs::write(&f, "").unwrap();
@@ -171,7 +171,7 @@ fn sposta_nel_cestino() {
 
 /// A parità di data e dimensione conta il contenuto, anche se il file è nuovo.
 #[test]
-fn controlla_anche_i_byte() {
+fn checks_bytes_too() {
     let r = repo("scarto-byte");
     for name in ["src/uno.cs", "nuovo.txt"] {
         r.write(name, "mio\n");
@@ -187,7 +187,7 @@ fn controlla_anche_i_byte() {
 }
 
 #[test]
-fn rispetta_indice_e_branch_dopo_la_conferma() {
+fn respects_index_and_branch_after_confirmation() {
     let r = repo("scarto-indice");
     let name = "src/uno.cs";
     r.write(name, "mio\n");
@@ -207,7 +207,7 @@ fn rispetta_indice_e_branch_dopo_la_conferma() {
 }
 
 #[test]
-fn filtri_e_fine_riga() {
+fn filters_and_line_endings() {
     let r = repo("scarto-filtri");
     let name = "src/uno.cs";
     r.write(".gitattributes", "src/uno.cs text eol=crlf filter=prova\n");
@@ -233,7 +233,7 @@ fn filtri_e_fine_riga() {
 
 #[cfg(unix)]
 #[test]
-fn non_segue_i_collegamenti() {
+fn does_not_follow_links() {
     use std::os::unix::fs::symlink;
     let r = repo("scarto-link");
     let name = "src/uno.cs";
@@ -253,7 +253,7 @@ fn non_segue_i_collegamenti() {
 }
 
 #[test]
-fn prima_del_primo_commit() {
+fn before_the_first_commit() {
     let r = Repo::new(temp("scarto-iniziale"), true);
     r.write("nuovo.txt", "nuovo\n");
     r.git(&["add", "nuovo.txt"]);
@@ -262,7 +262,7 @@ fn prima_del_primo_commit() {
 }
 
 #[test]
-fn non_ripristina_un_sottomodulo_come_file() {
+fn does_not_restore_a_submodule_as_a_file() {
     let r = repo("scarto-sottomodulo");
     let id = r.git(&["rev-parse", "HEAD"]);
     r.git(&["update-index", "--add", "--cacheinfo", "160000", id.trim(), "modulo"]);
@@ -275,7 +275,7 @@ fn non_ripristina_un_sottomodulo_come_file() {
 }
 
 #[test]
-fn rispetta_lo_sparse_checkout() {
+fn respects_sparse_checkout() {
     let r = repo("scarto-sparse");
     r.write("altro/due.cs", "due\n");
     r.git(&["add", "."]);

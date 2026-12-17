@@ -106,7 +106,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn interna_e_ritrova() {
+    fn interns_and_finds_again() {
         let mut i = Interner::default();
         assert_eq!(i.find(""), Some(0));
         let a = i.intern("Ordine");

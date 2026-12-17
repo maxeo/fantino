@@ -111,7 +111,7 @@ mod tests {
 
     /// REQ-34: un percorso relativo vale rispetto alla cartella da cui si lancia, con il nome vero.
     #[test]
-    fn rende_assoluti_i_percorsi_relativi() {
+    fn makes_relative_paths_absolute() {
         let cwd = root().join("Officina");
         assert_eq!(absolute(&cwd, Path::new(".")), cwd);
         assert_eq!(absolute(&cwd, Path::new(".")).file_name().unwrap(), "Officina");
@@ -126,7 +126,7 @@ mod tests {
 
     /// REQ-37, REQ-38: percorso che non esiste e file che non è una soluzione.
     #[test]
-    fn controlla_il_percorso_indicato() {
+    fn checks_the_given_path() {
         let dir = std::env::temp_dir().join(format!("fantino-avvio-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("App.sln"), "").unwrap();
@@ -142,7 +142,7 @@ mod tests {
 
     /// REQ-39: il messaggio porta il percorso intatto; ciò che non torna si scarta.
     #[test]
-    fn messaggio_tra_due_lanci() {
+    fn message_between_two_launches() {
         let p = root().join("Città").join("Negozio.slnx");
         assert_eq!(decode(&encode(Some(&p))), Some(Some(p.clone())));
         assert_eq!(decode(&encode(None)), Some(None));
@@ -159,7 +159,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn conserva_unc_e_percorsi_lunghi() {
+    fn keeps_unc_and_long_paths() {
         let unc = Path::new(r"\\server\documenti\Città nuova\");
         let dir = absolute(&root(), unc);
         assert_eq!(dir, unc);
@@ -169,7 +169,7 @@ mod tests {
 
     /// REQ-39: un Fantino per cartella dei dati e per utente.
     #[test]
-    fn un_canale_per_cartella_dei_dati() {
+    fn one_channel_per_data_folder() {
         let a = instance_key(&root().join("dati"), "anna");
         assert_eq!(a, instance_key(&root().join("dati"), "anna"));
         assert_ne!(a, instance_key(&root().join("prove"), "anna"));

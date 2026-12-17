@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legge_branch_numeri_e_versioni_preparate() {
+    fn reads_branch_counts_and_staged_versions() {
         let out = b"# branch.oid abc\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -3\0\
 1 MM N... 100644 100644 100644 a b src/pronto e diverso.cs\0\
 1 M. N... 100644 100644 100644 a b src/solo stage.cs\0\

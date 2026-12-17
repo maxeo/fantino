@@ -25,7 +25,7 @@ fn base(name: &str) -> Repo {
 
 /// REQ-213: solo i selezionati, come sono su disco; le versioni preparate dei non selezionati restano.
 #[test]
-fn committa_i_selezionati_e_conserva_le_versioni_preparate() {
+fn commits_selected_files_and_keeps_staged_versions() {
     let r = base("commit-scelti");
     r.write("a.txt", "a cambiato\n");
     r.write("b.txt", "b preparato\n");
@@ -34,15 +34,15 @@ fn committa_i_selezionati_e_conserva_le_versioni_preparate() {
     r.write("c.txt", "c preparato\n");
     r.git(&["add", "c.txt"]);
     r.write("c.txt", "c su disco\n");
-    let strano = "dir con spazi/nuovo è [1] #2 & $x.txt";
-    r.write(strano, "nuovo\n");
+    let odd = "dir con spazi/nuovo è [1] #2 & $x.txt";
+    r.write(odd, "nuovo\n");
     r.write("lascia.txt", "non selezionato\n");
     fs::remove_file(r.dir.join("via.txt")).unwrap();
     r.git(&["mv", "vecchio.txt", "spostato.txt"]);
     let status = git::status(&r.dir).unwrap();
     let prepared: Vec<_> = status.changes.iter().filter(|c| c.prepared).map(|c| c.path.as_str()).collect();
     assert_eq!(prepared, ["b.txt", "c.txt"]);
-    let chosen = picks(&r, &["a.txt", "c.txt", strano, "via.txt", "spostato.txt"]);
+    let chosen = picks(&r, &["a.txt", "c.txt", odd, "via.txt", "spostato.txt"]);
     assert_eq!(chosen.len(), 5);
     let done = commit(&r.env, &r.dir, "Commit di prova\n\nCon più righe.", &chosen).unwrap();
     assert!(done.changed.is_empty() && done.index.is_none() && !done.hash.is_empty());
@@ -50,7 +50,7 @@ fn committa_i_selezionati_e_conserva_le_versioni_preparate() {
     let shown = r.git(&["show", "--name-status", "-M", "--format=%B", "HEAD"]);
     let mut lines: Vec<_> = shown.lines().filter(|l| l.contains('\t')).collect();
     lines.sort();
-    assert_eq!(lines, [format!("A\t{strano}").as_str(), "D\tvia.txt", "M\ta.txt", "M\tc.txt", "R100\tvecchio.txt\tspostato.txt"]);
+    assert_eq!(lines, [format!("A\t{odd}").as_str(), "D\tvia.txt", "M\ta.txt", "M\tc.txt", "R100\tvecchio.txt\tspostato.txt"]);
     assert!(shown.starts_with("Commit di prova\n\nCon più righe."));
     assert_eq!(r.git(&["show", "HEAD:c.txt"]), "c su disco\n");
     // La versione preparata di b resta nell'indice, il file su disco non cambia.
@@ -62,7 +62,7 @@ fn committa_i_selezionati_e_conserva_le_versioni_preparate() {
 
 /// REQ-222: il primo commit si fa nello stesso modo; REQ-216 codice breve.
 #[test]
-fn primo_commit() {
+fn first_commit() {
     let r = Repo::new(temp("commit-primo").join("repo"), true);
     r.write("uno.txt", "1\n");
     r.write("due.txt", "2\n");
@@ -74,7 +74,7 @@ fn primo_commit() {
 
 /// REQ-217, REQ-219: un hook che rifiuta non lascia traccia nell'indice né in HEAD.
 #[test]
-fn hook_che_rifiuta_lascia_tutto_com_era() {
+fn rejecting_hook_leaves_everything_unchanged() {
     let r = base("commit-hook-no");
     r.write("a.txt", "a cambiato\n");
     r.write("nuovo.txt", "nuovo\n");
@@ -92,7 +92,7 @@ fn hook_che_rifiuta_lascia_tutto_com_era() {
 
 /// REQ-214, REQ-217: un hook che cambia un file selezionato; il commit riesce e lo segnala.
 #[test]
-fn hook_che_cambia_i_file() {
+fn hook_that_changes_files() {
     let r = base("commit-hook-cambia");
     r.write("a.txt", "a cambiato\n");
     r.hook("pre-commit", "echo aggiunta >> a.txt");
@@ -102,7 +102,7 @@ fn hook_che_cambia_i_file() {
 
 /// REQ-218: nome ed email mancanti, poi salvati per tutti i repository.
 #[test]
-fn identita_mancante() {
+fn missing_identity() {
     let r = Repo::new(temp("commit-identita").join("repo"), false);
     // Su Linux Git può ricavare l'email da utente e computer, come dalla riga di comando: qui non deve indovinare.
     r.git(&["config", "--global", "user.useConfigOnly", "true"]);
@@ -120,7 +120,7 @@ fn identita_mancante() {
 
 /// REQ-214, REQ-197, REQ-198: file cambiato dopo l'elenco, lock e operazione di un altro programma.
 #[test]
-fn rifiuta_file_cambiati_lock_e_operazioni_altrui() {
+fn rejects_changed_files_locks_and_foreign_operations() {
     let r = base("commit-rifiuti");
     r.write("a.txt", "a cambiato\n");
     let chosen = picks(&r, &["a.txt"]);
@@ -141,7 +141,7 @@ fn rifiuta_file_cambiati_lock_e_operazioni_altrui() {
 
 /// REQ-220: con HEAD staccato il commit si fa e resta fuori dai branch.
 #[test]
-fn head_staccato() {
+fn detached_head() {
     let r = base("commit-staccato");
     r.git(&["checkout", "-q", "--detach"]);
     r.write("a.txt", "staccato\n");
@@ -154,7 +154,7 @@ fn head_staccato() {
 
 /// REQ-280: rinomina di sole maiuscole; REQ-190: core.autocrlf rispettato.
 #[test]
-fn maiuscole_e_fine_riga() {
+fn letter_case_and_line_endings() {
     let r = base("commit-maiuscole");
     r.git(&["config", "core.autocrlf", "true"]);
     r.git(&["mv", "a.txt", "A.txt"]);
@@ -167,7 +167,7 @@ fn maiuscole_e_fine_riga() {
 
 /// REQ-300: migliaia di file nuovi con nomi qualsiasi, senza elenchi sulla riga di comando.
 #[test]
-fn migliaia_di_file() {
+fn thousands_of_files() {
     let r = base("commit-molti");
     for i in 0..1000 {
         r.write(&format!("generati/cartella {}/file è {i} [x].txt", i % 50), &format!("{i}\n"));
@@ -183,19 +183,19 @@ fn migliaia_di_file() {
 
 /// Da una sottocartella del repository i percorsi restano relativi al progetto.
 #[test]
-fn progetto_in_una_sottocartella() {
+fn project_in_a_subfolder() {
     let r = base("commit-sotto");
     r.write("sotto/x.txt", "x\n");
     r.write("fuori.txt", "fuori\n");
-    let sotto = r.dir.join("sotto");
-    let chosen: Vec<Pick> = git::status(&sotto).unwrap().changes.into_iter().map(pick).collect();
+    let sub = r.dir.join("sotto");
+    let chosen: Vec<Pick> = git::status(&sub).unwrap().changes.into_iter().map(pick).collect();
     assert_eq!(chosen.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["x.txt"]);
-    commit(&r.env, &sotto, "sotto", &chosen).unwrap();
+    commit(&r.env, &sub, "sotto", &chosen).unwrap();
     assert_eq!(r.git(&["show", "--name-only", "--format=", "HEAD"]).trim(), "sotto/x.txt");
 }
 
 #[test]
-fn indice_isolato_e_residui_intatti() {
+fn isolated_index_and_untouched_leftovers() {
     let dir = temp("indici");
     let a = temporary(&dir).unwrap();
     fs::write(a.join("index"), "residuo").unwrap();
@@ -205,7 +205,7 @@ fn indice_isolato_e_residui_intatti() {
 }
 
 #[test]
-fn conserva_lo_stage_concorrente_e_quello_dei_file_aggiunti_da_hook() {
+fn keeps_concurrent_staging_and_files_added_by_hooks() {
     let r = base("commit-stage-hook");
     r.write("a.txt", "a nuovo\n");
     r.write("b.txt", "preparato\n");
@@ -225,7 +225,7 @@ fn conserva_lo_stage_concorrente_e_quello_dei_file_aggiunti_da_hook() {
 
 /// Un `git status` o uno stage di altri file durante il commit non impediscono di allineare l'indice.
 #[test]
-fn indice_riscritto_da_altri_durante_il_commit() {
+fn index_rewritten_by_others_during_commit() {
     let r = base("commit-indice-riscritto");
     r.write("a.txt", "a nuovo\n");
     r.write("b.txt", "b nuovo\n");
@@ -238,7 +238,7 @@ fn indice_riscritto_da_altri_durante_il_commit() {
 
 /// Con molti file il filtro di ognuno si esegue una volta sola, e gli altri si preparano comunque in parallelo.
 #[test]
-fn filtro_eseguito_una_volta_con_molti_file() {
+fn filter_runs_once_with_many_files() {
     let r = base("commit-filtro-molti");
     r.write(".gitattributes", "*.dat filter=conta\n");
     r.git(&["config", "filter.conta.clean", "echo x >> .git/volte; cat"]);
@@ -255,7 +255,7 @@ fn filtro_eseguito_una_volta_con_molti_file() {
 }
 
 #[test]
-fn cambio_branch_o_file_dopo_il_salvataggio() {
+fn branch_or_file_changed_after_saving() {
     let r = base("commit-conferma");
     r.write("a.txt", "salvato\n");
     let mut files = picks(&r, &["a.txt"]);
@@ -267,7 +267,7 @@ fn cambio_branch_o_file_dopo_il_salvataggio() {
 }
 
 #[test]
-fn firma_fallita_con_hook_presente() {
+fn signing_failure_with_hook_present() {
     let r = base("firma-hook");
     r.write("a.txt", "nuovo\n");
     r.hook("pre-commit", "exit 0");
@@ -277,7 +277,7 @@ fn firma_fallita_con_hook_presente() {
 }
 
 #[test]
-fn worktree_con_hook_comune_e_intento_di_aggiungere() {
+fn worktree_with_shared_hook_and_intent_to_add() {
     let r = base("commit-worktree");
     let dir = r.dir.parent().unwrap().join("secondo");
     r.git(&["worktree", "add", "-qb", "secondo", dir.to_str().unwrap()]);
@@ -295,7 +295,7 @@ fn worktree_con_hook_comune_e_intento_di_aggiungere() {
 }
 
 #[test]
-fn canali_ereditati_da_un_figlio() {
+fn pipes_inherited_by_a_child() {
     let r = base("canali");
     r.hook("post-commit", "sleep 5 &");
     let mut c = process::command(&r.dir, &r.env);
@@ -307,7 +307,7 @@ fn canali_ereditati_da_un_figlio() {
 }
 
 #[test]
-fn sottomodulo_solo_se_cambia_il_commit() {
+fn submodule_only_if_its_commit_changes() {
     let r = base("commit-modulo");
     let sub = Repo::new(r.dir.parent().unwrap().join("origine"), true);
     sub.write("x", "uno");
@@ -328,7 +328,7 @@ fn sottomodulo_solo_se_cambia_il_commit() {
 }
 
 #[test]
-fn filtro_clean_sotto_cartella_e_sparse_checkout() {
+fn clean_filter_in_subfolder_and_sparse_checkout() {
     let r = base("commit-filtro");
     r.write("nascosta/file", "resta");
     r.write("visibile/.gitattributes", "*.txt filter=prova\n");
@@ -349,7 +349,7 @@ fn filtro_clean_sotto_cartella_e_sparse_checkout() {
 
 #[cfg(unix)]
 #[test]
-fn modi_eseguibili_e_collegamenti() {
+fn executable_modes_and_links() {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let r = base("commit-modi");
     fs::set_permissions(r.dir.join("a.txt"), fs::Permissions::from_mode(0o755)).unwrap();

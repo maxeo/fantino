@@ -177,7 +177,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn righe_e_colonne_in_utf16() {
+    fn lines_and_columns_in_utf16() {
         let t = "uno\r\ndue è😀x\n";
         let p = t.find('x').unwrap();
         let (l, c, line, at) = line_col(t, p);

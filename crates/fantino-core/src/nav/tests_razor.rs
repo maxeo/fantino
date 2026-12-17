@@ -1,5 +1,5 @@
 //! Prove della risoluzione nei file Razor (REQ-541 - REQ-546, REQ-573).
-use super::tests_util::{Progetto, progetto, punto};
+use super::tests_util::{SampleProject, sample_project, position};
 use std::collections::HashMap;
 
 const SCHEDA: &str = r#"<div>@Titolo</div>
@@ -33,8 +33,8 @@ const PAGINA: &str = r#"@model Negozio.Modelli.Prodotto
 <p>@Model.Nome</p>
 "#;
 
-fn negozio() -> Progetto {
-    progetto(
+fn shop() -> SampleProject {
+    sample_project(
         "razor",
         &[
             ("App/App.csproj", r#"<Project Sdk="Microsoft.NET.Sdk.Razor"><PropertyGroup><RootNamespace>Negozio</RootNamespace></PropertyGroup></Project>"#),
@@ -53,10 +53,10 @@ fn negozio() -> Progetto {
 }
 
 #[test]
-fn regole_di_risoluzione_razor() {
-    let p = negozio();
+fn razor_resolution_rules() {
+    let p = shop();
     let h = "App/Pagine/Home.razor";
-    let casi: &[(&str, &str, &str)] = &[
+    let cases: &[(&str, &str, &str)] = &[
         // REQ-543, REQ-546: tag di un componente, nel namespace dato da `_Imports.razor` e dalle cartelle.
         (h, "<|Scheda Titolo", "certo App/Componenti/Scheda.razor:1 Component"),
         (h, "</|Scheda>", "certo App/Componenti/Scheda.razor:1 Component"),
@@ -82,29 +82,29 @@ fn regole_di_risoluzione_razor() {
         ("App/Pages/Prodotto.cshtml", "asp-for=\"|Nome\"", "certo App/Modelli/Prodotto.cs:2 Property"),
         ("App/Pages/Prodotto.cshtml", "@Model.|Nome", "certo App/Modelli/Prodotto.cs:2 Property"),
     ];
-    let mut errori = vec![];
-    for (file, segno, atteso) in casi {
-        let esito = p.vai(file, segno);
-        if esito != *atteso {
-            errori.push(format!("{segno}\n   atteso:  {atteso}\n   ottenuto: {esito}"));
+    let mut errors = vec![];
+    for (file, mark, expected) in cases {
+        let outcome = p.go(file, mark);
+        if outcome != *expected {
+            errors.push(format!("{mark}\n   atteso:  {expected}\n   ottenuto: {outcome}"));
         }
     }
-    assert!(errori.is_empty(), "{} casi sbagliati:\n{}", errori.len(), errori.join("\n"));
+    assert!(errors.is_empty(), "{} casi sbagliati:\n{}", errors.len(), errors.join("\n"));
 }
 
 /// REQ-568, REQ-573: utilizzi nei tag e negli attributi; un componente con `@inherits` tra le derivate.
 #[test]
-fn utilizzi_e_derivate_razor() {
-    let p = negozio();
-    let vuoto = HashMap::new();
-    let (l, c) = punto(&p.dir, "App/Componenti/Scheda.razor", "public string |Titolo");
-    let u = p.idx.usages("App/Componenti/Scheda.razor", l, c, &vuoto, &|| false, &|_| {}).unwrap();
-    let righe: Vec<String> = u.targets.iter().map(|t| format!("{}:{}:{}", t.path, t.line, t.column)).collect();
-    assert_eq!(righe, ["App/Componenti/Scheda.razor:1:7", "App/Pagine/Home.razor:4:9"]);
-    let (l, c) = punto(&p.dir, "App/Componenti/Scheda.razor.cs", "partial class |Scheda");
-    let u = p.idx.usages("App/Componenti/Scheda.razor.cs", l, c, &vuoto, &|| false, &|_| {}).unwrap();
-    let righe: Vec<String> = u.targets.iter().map(|t| format!("{}:{}:{}", t.path, t.line, t.column)).collect();
-    assert_eq!(righe, ["App/Pagine/Home.razor:4:2", "App/Pagine/Home.razor:6:3", "App/Pagine/Home.razor:11:5"]);
-    let (l, c) = punto(&p.dir, "App/Pagine/BasePagina.cs", "class |BasePagina");
-    assert_eq!(super::tests_util::breve(&p.idx.derived("App/Pagine/BasePagina.cs", l, c, &vuoto, &|| false)), "certo App/Pagine/Home.razor:1 Component");
+fn razor_usages_and_derived() {
+    let p = shop();
+    let empty = HashMap::new();
+    let (l, c) = position(&p.dir, "App/Componenti/Scheda.razor", "public string |Titolo");
+    let u = p.idx.usages("App/Componenti/Scheda.razor", l, c, &empty, &|| false, &|_| {}).unwrap();
+    let rows: Vec<String> = u.targets.iter().map(|t| format!("{}:{}:{}", t.path, t.line, t.column)).collect();
+    assert_eq!(rows, ["App/Componenti/Scheda.razor:1:7", "App/Pagine/Home.razor:4:9"]);
+    let (l, c) = position(&p.dir, "App/Componenti/Scheda.razor.cs", "partial class |Scheda");
+    let u = p.idx.usages("App/Componenti/Scheda.razor.cs", l, c, &empty, &|| false, &|_| {}).unwrap();
+    let rows: Vec<String> = u.targets.iter().map(|t| format!("{}:{}:{}", t.path, t.line, t.column)).collect();
+    assert_eq!(rows, ["App/Pagine/Home.razor:4:2", "App/Pagine/Home.razor:6:3", "App/Pagine/Home.razor:11:5"]);
+    let (l, c) = position(&p.dir, "App/Pagine/BasePagina.cs", "class |BasePagina");
+    assert_eq!(super::tests_util::brief(&p.idx.derived("App/Pagine/BasePagina.cs", l, c, &empty, &|| false)), "certo App/Pagine/Home.razor:1 Component");
 }

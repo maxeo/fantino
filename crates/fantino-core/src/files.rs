@@ -88,21 +88,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn elenca_anche_le_cartelle_ignorate() {
+    fn lists_ignored_folders_too() {
         let dir = std::env::temp_dir().join(format!("fantino-dir-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join("bin/x.txt"), "x").unwrap();
         std::fs::write(dir.join("a.cs"), "x").unwrap();
         assert_eq!(list(&dir), ["a.cs"]);
-        let voci = list_dir(&dir, "").unwrap();
-        assert_eq!(voci, [Entry { name: "bin".into(), dir: true }, Entry { name: "a.cs".into(), dir: false }]);
+        let found = list_dir(&dir, "").unwrap();
+        assert_eq!(found, [Entry { name: "bin".into(), dir: true }, Entry { name: "a.cs".into(), dir: false }]);
         assert!(list_dir(&dir, "..").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// REQ-45: i file e le cartelle nascosti restano fuori dall'indice, anche se la root stessa è nascosta.
     #[test]
-    fn lascia_fuori_i_nascosti() {
+    fn leaves_out_hidden_files() {
         let dir = std::env::temp_dir().join(format!("fantino-nascosti-{}", std::process::id())).join(".progetto");
         std::fs::create_dir_all(dir.join(".github")).unwrap();
         std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -118,12 +118,12 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn conserva_la_barra_rovesciata_nel_nome() {
+    fn keeps_backslash_in_names() {
         assert_eq!(relative(Path::new("root"), Path::new(r"root/a\b")), r"a\b");
     }
 
     #[test]
-    fn rifiuta_percorsi_fuori_dalla_root() {
+    fn rejects_paths_outside_the_root() {
         let r = Path::new("D:/repo");
         assert!(resolve(r, "../altro.txt").is_err());
         assert!(resolve(r, "src/../../altro.txt").is_err());

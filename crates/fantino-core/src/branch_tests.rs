@@ -42,7 +42,7 @@ fn read(r: &Repo, file: &str) -> String {
 
 /// REQ-251: il corrente per primo, numeri, branch remoti senza `origin/HEAD`.
 #[test]
-fn elenco() {
+fn listing() {
     let r = base("branch-elenco");
     r.git(&["branch", "Zeta"]);
     r.git(&["branch", "alfa"]);
@@ -62,7 +62,7 @@ fn elenco() {
 
 /// REQ-253: le modifiche sui file non toccati restano, anche quelle preparate da altri programmi.
 #[test]
-fn cambio_con_modifiche_che_restano() {
+fn switch_keeps_local_changes() {
     let r = base("branch-cambio");
     assert_eq!(to(&r, "lavoro").unwrap(), Switched { name: "lavoro".into(), created: false, behind: 0, kept: false });
     assert_eq!((now(&r).as_str(), read(&r, "a.txt").as_str(), read(&r, "nuovo/c.txt").as_str()), ("lavoro", "lavoro\n", "c\n"));
@@ -82,7 +82,7 @@ fn cambio_con_modifiche_che_restano() {
 
 /// REQ-254: file modificati, nuovi o eliminati in locale che il cambio sovrascriverebbe.
 #[test]
-fn cambio_rifiutato() {
+fn switch_rejected() {
     let r = base("branch-rifiuto");
     r.write("a.txt", "mio\n");
     r.write("nuovo/c.txt", "mio\n");
@@ -102,7 +102,7 @@ fn cambio_rifiutato() {
 
 /// REQ-255: branch remoto senza locale, con locale collegato e con locale non collegato.
 #[test]
-fn branch_remoto() {
+fn remote_branch() {
     let r = base("branch-remoto");
     r.git(&["push", "-q", "origin", "lavoro:gruppo/nuova"]);
     assert_eq!(remote(&r, "origin/gruppo/nuova").unwrap(), Switched { name: "gruppo/nuova".into(), created: true, behind: 0, kept: false });
@@ -123,7 +123,7 @@ fn branch_remoto() {
 
 /// REQ-256, REQ-257.
 #[test]
-fn creazione() {
+fn creation() {
     let r = base("branch-creazione");
     r.write("a.txt", "mio\n");
     create(&r.env, &r.dir, "nuova/funzione", true).unwrap();
@@ -140,7 +140,7 @@ fn creazione() {
 
 /// REQ-258: commit con HEAD staccato.
 #[test]
-fn head_staccato() {
+fn detached_head() {
     let r = base("branch-staccato");
     r.git(&["switch", "-q", "--detach"]);
     assert_eq!(list(&r.env, &r.dir, false).unwrap().current, "");
@@ -159,7 +159,7 @@ fn head_staccato() {
 }
 
 #[test]
-fn aperto_in_un_altra_cartella() {
+fn checked_out_in_another_folder() {
     let r = base("branch-altrove");
     let other = r.dir.with_file_name("altra");
     r.git(&["worktree", "add", "-q", other.to_str().unwrap(), "lavoro"]);
@@ -173,7 +173,7 @@ fn aperto_in_un_altra_cartella() {
 /// Un file bloccato a metà aggiornamento: tutto torna com'era.
 #[cfg(windows)]
 #[test]
-fn file_bloccato() {
+fn locked_file() {
     use std::os::windows::fs::OpenOptionsExt;
     let r = base("branch-bloccato");
     r.git(&["switch", "-q", "lavoro"]);
@@ -190,7 +190,7 @@ fn file_bloccato() {
 
 /// REQ-301: 2.000 branch.
 #[test]
-fn duemila_branch() {
+fn two_thousand_branches() {
     let r = base("branch-molti");
     let id = r.git(&["rev-parse", "HEAD"]);
     let mut packed = String::from("# pack-refs with: peeled fully-peeled sorted \n");
@@ -205,7 +205,7 @@ fn duemila_branch() {
 }
 
 #[test]
-fn arrivo_spostato_durante_il_cambio() {
+fn target_moved_during_switch() {
     let r = base("branch-arrivo");
     r.hook("post-index-change", "if test -f nuovo/c.txt; then git update-ref refs/heads/lavoro main; fi");
     assert_eq!(to(&r, "lavoro"), Err(BranchError::Moved));
@@ -214,7 +214,7 @@ fn arrivo_spostato_durante_il_cambio() {
 }
 
 #[test]
-fn non_elimina_il_branch_spostato_da_altri() {
+fn keeps_a_branch_moved_by_others() {
     let r = base("branch-concorrenza");
     r.git(&["update-ref", "refs/remotes/origin/terzo", "lavoro"]);
     r.hook("post-index-change", "if test -f nuovo/c.txt; then git update-ref refs/heads/terzo main && git symbolic-ref HEAD refs/heads/terzo-altro; fi");
@@ -224,7 +224,7 @@ fn non_elimina_il_branch_spostato_da_altri() {
 }
 
 #[test]
-fn senza_commit_non_crea_il_branch_corrente() {
+fn without_commits_does_not_create_the_current_branch() {
     let r = base("branch-vuoto");
     r.git(&["switch", "-q", "--orphan", "vuoto"]);
     r.git(&["update-ref", "refs/remotes/origin/vuoto", "lavoro"]);
@@ -234,7 +234,7 @@ fn senza_commit_non_crea_il_branch_corrente() {
 }
 
 #[test]
-fn ritorno_impossibile_se_un_file_cambia() {
+fn rollback_impossible_if_a_file_changes() {
     let r = base("branch-ritorno");
     r.hook("post-index-change", "if test -f nuovo/c.txt; then echo esterno > a.txt; git symbolic-ref HEAD refs/heads/altro; fi");
     let Err(BranchError::Failed { message, .. }) = to(&r, "lavoro") else { panic!() };
@@ -243,7 +243,7 @@ fn ritorno_impossibile_se_un_file_cambia() {
 }
 
 #[test]
-fn remoto_con_barra_e_branch_omonimo_di_tag_e_file() {
+fn remote_with_slash_and_branch_named_like_tag_and_file() {
     let r = base("branch-barra");
     r.git(&["remote", "rename", "origin", "gruppo/origin"]);
     r.git(&["update-ref", "refs/remotes/gruppo/origin/prova", "lavoro"]);
@@ -258,7 +258,7 @@ fn remoto_con_barra_e_branch_omonimo_di_tag_e_file() {
 }
 
 #[test]
-fn indice_svuotato_da_eliminazioni_preparate() {
+fn index_emptied_by_staged_deletions() {
     let r = base("branch-indice-vuoto");
     r.git(&["switch", "-qc", "aggiunta"]);
     r.write("altro", "altro\n");
@@ -272,7 +272,7 @@ fn indice_svuotato_da_eliminazioni_preparate() {
 }
 
 #[test]
-fn non_elimina_un_branch_sostituito() {
+fn keeps_a_replaced_branch() {
     let r = base("branch-sostituito");
     let g = Git { top: &r.dir, env: &r.env };
     let id = r.git(&["rev-parse", "main"]);
@@ -284,7 +284,7 @@ fn non_elimina_un_branch_sostituito() {
 }
 
 #[test]
-fn configurazione_bloccata_durante_il_cambio() {
+fn config_locked_during_switch() {
     let r = base("branch-config");
     r.git(&["update-ref", "refs/remotes/origin/terzo", "lavoro"]);
     r.hook("post-index-change", "if test -f nuovo/c.txt; then echo occupato > .git/config.lock; fi");
@@ -296,7 +296,7 @@ fn configurazione_bloccata_durante_il_cambio() {
 }
 
 #[test]
-fn ripristino_fallito_non_parla_di_pull() {
+fn failed_rollback_does_not_mention_pull() {
     let r = base("branch-filtro");
     r.write(".git/info/attributes", "a.txt filter=prova\n");
     r.git(&["config", "filter.prova.clean", "cat"]);

@@ -295,7 +295,7 @@ mod tests {
     use std::sync::Mutex;
 
     #[test]
-    fn trova_un_blocco_su_piu_righe_con_crlf_e_lf() {
+    fn finds_a_multiline_block_with_crlf_and_lf() {
         let dir = std::env::temp_dir().join(format!("fantino-blocco-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("crlf.cs"), "switch (x)\r\n{\r\n  a = \"*\";\r\n  break;\r\n}\r\n").unwrap();
@@ -306,27 +306,27 @@ mod tests {
         run(&dir, &q, || false, |h| v.lock().unwrap().extend(h)).unwrap();
         let mut v = v.into_inner().unwrap();
         v.sort_by(|a, b| a.path.cmp(&b.path));
-        let trovati: Vec<_> = v.iter().map(|h| (h.path.as_str(), h.line, h.end_line, h.text.as_str())).collect();
-        assert_eq!(trovati, [("crlf.cs", 3, 5, "a = \"*\";"), ("lf.cs", 2, 4, "a = \"*\";")]);
+        let found: Vec<_> = v.iter().map(|h| (h.path.as_str(), h.line, h.end_line, h.text.as_str())).collect();
+        assert_eq!(found, [("crlf.cs", 3, 5, "a = \"*\";"), ("lf.cs", 2, 4, "a = \"*\";")]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn filtra_per_tipo_e_rispetta_il_limite() {
+    fn filters_by_type_and_respects_the_limit() {
         let dir = std::env::temp_dir().join(format!("fantino-search-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.cs"), "class Uno {}\nclass Due {}\n").unwrap();
         std::fs::write(dir.join("b.txt"), "class Tre\n").unwrap();
-        let cerca = |q: Query| {
+        let run_query = |q: Query| {
             let v = Mutex::new(vec![]);
             run(&dir, &q, || false, |h| v.lock().unwrap().extend(h)).unwrap();
             v.into_inner().unwrap()
         };
         let base = Query { text: "CLASS".into(), limit: 100, ..Default::default() };
-        assert_eq!(cerca(base.clone()).len(), 3);
-        assert_eq!(cerca(Query { mask: "*.cs".into(), ..base.clone() }).len(), 2);
-        assert_eq!(cerca(Query { limit: 1, ..base.clone() }).len(), 1);
-        assert_eq!(cerca(Query { case_sensitive: true, ..base }).len(), 0);
+        assert_eq!(run_query(base.clone()).len(), 3);
+        assert_eq!(run_query(Query { mask: "*.cs".into(), ..base.clone() }).len(), 2);
+        assert_eq!(run_query(Query { limit: 1, ..base.clone() }).len(), 1);
+        assert_eq!(run_query(Query { case_sensitive: true, ..base }).len(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -352,7 +352,7 @@ mod tests {
     }
 
     #[test]
-    fn cerca_in_windows_1252_e_utf16_ed_esclude_binari_con_zero_tardivo() {
+    fn searches_windows_1252_and_utf16_and_skips_binaries_with_late_zero() {
         let dir = project("codifiche-ricerca");
         std::fs::write(dir.join("uno.txt"), b"citt\xe0").unwrap();
         let wide: Vec<_> = "\u{feff}città".encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -364,7 +364,7 @@ mod tests {
 
     /// REQ-144: senza la casella restano fuori nascosti, ignorati da Git, bin, obj e i binari; con la casella entrano.
     #[test]
-    fn esclude_o_comprende_i_file_fuori_indice() {
+    fn excludes_or_includes_untracked_files() {
         let dir = project("fuori-indice");
         std::process::Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap();
         write(&dir, ".gitignore", "Generato.cs\nlog/\n");
@@ -388,7 +388,7 @@ mod tests {
 
     /// REQ-143: ambito Progetto o Cartella, sempre dentro la root.
     #[test]
-    fn cerca_solo_nella_cartella_scelta() {
+    fn searches_only_in_the_chosen_folder() {
         let dir = project("ambito");
         for f in ["App/Pagine/Ordini.razor", "App/App.cs", "App.Test/Prova.cs", "Leggimi.md"] {
             write(&dir, f, "ordine\n");
@@ -405,7 +405,7 @@ mod tests {
     /// REQ-145: la parte trovata, in unità UTF-16, tiene conto degli spazi tolti, dei caratteri fuori dal piano base,
     /// delle righe vuote prima del blocco e del taglio delle righe lunghe.
     #[test]
-    fn indica_la_parte_trovata_nella_riga_mostrata() {
+    fn marks_the_match_in_the_shown_line() {
         let at = |block: &str, part: &str| {
             let start = block.find(part).unwrap();
             excerpt(block, Some(start..start + part.len()))
@@ -427,7 +427,7 @@ mod tests {
 
     /// REQ-145: con espressioni regolari, maiuscole e parola intera la parte evidenziata è quella trovata davvero.
     #[test]
-    fn evidenzia_con_espressioni_maiuscole_e_parola_intera() {
+    fn highlights_with_regex_case_and_whole_word() {
         let dir = project("evidenza");
         write(&dir, "a.cs", "    int contatore = conta(Ordini.Count);\n");
         let hits = |q: Query| {
@@ -457,7 +457,7 @@ mod tests {
 
     /// REQ-6, REQ-150, REQ-151: errori dell'espressione regolare e del filtro in italiano.
     #[test]
-    fn spiega_in_italiano_espressioni_e_filtri_non_validi() {
+    fn explains_invalid_regexes_and_filters_in_italian() {
         let dir = project("errori");
         write(&dir, "a.cs", "x\n");
         let err = |q: Query| run(&dir, &Query { limit: 10, ..q }, || false, |_| {}).unwrap_err();
@@ -477,7 +477,7 @@ mod tests {
 
     /// La ricerca non esce dalla cartella del progetto attraverso collegamenti simbolici o junction.
     #[test]
-    fn non_segue_i_collegamenti_fuori_dal_progetto() {
+    fn does_not_follow_links_outside_the_project() {
         let base = project("collegamenti");
         let (dir, outside) = (base.join("progetto"), base.join("fuori"));
         write(&dir, "A.cs", "segreto no\n");

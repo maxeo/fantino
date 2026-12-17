@@ -173,13 +173,13 @@ Fuori da questa funzione: comandi di navigazione per gli agenti, «Go to Symbol�
 
 ## Correttezza
 
-La correttezza si misura con uno strumento di prova, `tools/prove/navigazione`, che non fa parte di Fantino: confronta i
+La correttezza si misura con uno strumento di prova, `tools/e2e/navigation`, che non fa parte di Fantino: confronta i
 risultati di Fantino con quelli di un compilatore C# completo (Roslyn), usato solo dallo strumento per sapere la risposta
 giusta. I casi si scelgono a caso tra gli usi di nomi dichiarati nel progetto, con un seme fisso, così la misura si ripete
 uguale.
 
 REQ-581: il campione è fatto di tre parti:
-- **progetto finto**: una soluzione nel repository di Fantino, `tools/prove/navigazione/finto`, con almeno un caso per ogni regola di REQ-520 - REQ-558 e per ogni messaggio di REQ-562, con il risultato atteso scritto accanto al caso in un commento (`// vai <nome>: <atteso>` in C#, `@* vai <nome>: <atteso> *@` in Razor); i casi che il compilatore rifiuta, per esempio un progetto non referenziato, stanno in cartelle `NonCompilato` escluse dalla compilazione;
+- **progetto finto**: una soluzione nel repository di Fantino, `tools/e2e/navigation/fixture`, con almeno un caso per ogni regola di REQ-520 - REQ-558 e per ogni messaggio di REQ-562, con il risultato atteso scritto accanto al caso in un commento (`// vai <nome>: <atteso>` in C#, `@* vai <nome>: <atteso> *@` in Razor); i casi che il compilatore rifiuta, per esempio un progetto non referenziato, stanno in cartelle `NotCompiled` escluse dalla compilazione;
 - **progetti pubblici**: [dotnet/eShop](https://github.com/dotnet/eShop) per una soluzione con più progetti .NET, `ProjectReference` e Blazor, e [MudBlazor](https://github.com/MudBlazor/MudBlazor) per componenti Razor, generici, parametri e code-behind, fissati a un commit scritto nello strumento;
 - **progetto di riferimento** della fase 1, misurato sul PC di chi sviluppa, senza pubblicare nomi o codice.
 Per i progetti pubblici e per quello di riferimento i casi sono 500 usi per progetto, di cui almeno 100 in file Razor quando il progetto ne ha.
@@ -187,7 +187,7 @@ REQ-582: un caso di dichiarazione è **giusto** se il risultato è certo e coinc
 REQ-583: gli obiettivi sono, per ogni progetto del campione: casi giusti almeno il 95%; casi sbagliati con risultato certo al massimo l'1%; casi mancati al massimo il 3%. Nel progetto finto tutti i casi danno il risultato atteso.
 REQ-584: per gli utilizzi si scelgono 50 simboli per progetto. Gli utilizzi certi e possibili insieme comprendono almeno il 98% degli utilizzi trovati dal compilatore; tra gli utilizzi certi, almeno il 99% sono anche utilizzi per il compilatore.
 REQ-585: per Ctrl+U e Ctrl+Alt+B si scelgono 50 tipi e 50 membri per progetto: i risultati certi coincidono con quelli del compilatore almeno nel 95% dei casi, e nessun risultato giusto manca dall'insieme di certi e possibili in più del 2% dei casi.
-REQ-586: lo strumento scrive un rapporto con le percentuali e l'elenco dei casi sbagliati e mancati, con file, riga, nome, risultato di Fantino e del compilatore. Il rapporto dei progetti pubblici si conserva nel repository a ogni blocco, in `tools/prove/navigazione/rapporti`; quello del progetto di riferimento contiene solo le percentuali. Gli utilizzi nei tag dei componenti, che il compilatore non riporta al file `.razor`, e i risultati nei file che la soluzione non compila non entrano nel conto di REQ-584 e REQ-585.
+REQ-586: lo strumento scrive un rapporto con le percentuali e l'elenco dei casi sbagliati e mancati, con file, riga, nome, risultato di Fantino e del compilatore. Il rapporto dei progetti pubblici si conserva nel repository a ogni blocco, in `tools/e2e/navigation/reports`; quello del progetto di riferimento contiene solo le percentuali. Gli utilizzi nei tag dei componenti, che il compilatore non riporta al file `.razor`, e i risultati nei file che la soluzione non compila non entrano nel conto di REQ-584 e REQ-585.
 
 ## Prestazioni
 
@@ -267,7 +267,7 @@ blocco aggiorna nei documenti delle fasi precedenti i requisiti che tocca.
 
 | Blocco | Contenuto | Requisiti |
 |---|---|---|
-| 1. Indice e strumento di prova | Lettura dei file C#, Razor e di progetto, stringhe e commenti, salvataggio fuori dal repository, aggiornamento per file, cambi di branch, agenti che scrivono, indice rovinato, due progetti; strumento `tools/prove/navigazione` e progetto finto con i soli casi dell'indice; misure di tempo e memoria dell'indice. | REQ-520 - REQ-535, REQ-581, REQ-586 - REQ-589, REQ-592 - REQ-594; fasi precedenti: REQ-174, REQ-482 |
+| 1. Indice e strumento di prova | Lettura dei file C#, Razor e di progetto, stringhe e commenti, salvataggio fuori dal repository, aggiornamento per file, cambi di branch, agenti che scrivono, indice rovinato, due progetti; strumento `tools/e2e/navigation` e progetto finto con i soli casi dell'indice; misure di tempo e memoria dell'indice. | REQ-520 - REQ-535, REQ-581, REQ-586 - REQ-589, REQ-592 - REQ-594; fasi precedenti: REQ-174, REQ-482 |
 | 2. Dichiarazione in C# | Ctrl+clic e Ctrl+B, sottolineatura, regole di risoluzione C#, risultati certi, possibili e assenti, tabella dei risultati, menu «Vai» e clic destro per la sola dichiarazione, posizioni visitate. | REQ-510 - REQ-519, REQ-536 - REQ-540, REQ-547 - REQ-566, REQ-574 - REQ-580 (per la dichiarazione), REQ-582, REQ-583 (casi C#), REQ-590; fasi precedenti: REQ-7, REQ-11, REQ-48, REQ-179, REQ-180, REQ-302, REQ-325 |
 | 3. Razor | Parti C# dei file Razor, `_Imports.razor`, namespace dei componenti, tag, parametri, `@bind`, `RenderFragment`, code-behind e partial. | REQ-541 - REQ-546, REQ-583 (casi Razor) |
 | 4. Utilizzi | Ricerca degli utilizzi certi e possibili, tabella progressiva, Alt+F7 e Ctrl+Alt+F7. | REQ-567 - REQ-570, REQ-584, REQ-591 |
@@ -304,5 +304,5 @@ runner, navigazione nei sorgenti dei pacchetti NuGet.
 
 | Data | Requisiti | Cosa cambia | Perché |
 |---|---|---|---|
-| 2026-12-17 | REQ-524, REQ-530, REQ-538, REQ-539, REQ-541, REQ-557, REQ-571, REQ-572, REQ-581, REQ-586, scelta 2 | Nomi usati come insieme compatto per file; file nuovi con l'elenco completo; namespace di `ImplicitUsings` dall'SDK e namespace non importati come possibili; tipo restituito dei membri del progetto, `var`, indizi dai generici esterni; tag helper delle pagine `.cshtml`; regola del compilatore per `Colore.Rosso`; regole e messaggi di classe madre e derivate per i membri; progetto finto in `tools/prove/navigazione/finto`; rapporti in `tools/prove/navigazione/rapporti` | Motore della navigazione: scelte più semplici o necessarie emerse scrivendo il codice e misurando eShop e MudBlazor |
+| 2026-12-17 | REQ-524, REQ-530, REQ-538, REQ-539, REQ-541, REQ-557, REQ-571, REQ-572, REQ-581, REQ-586, scelta 2 | Nomi usati come insieme compatto per file; file nuovi con l'elenco completo; namespace di `ImplicitUsings` dall'SDK e namespace non importati come possibili; tipo restituito dei membri del progetto, `var`, indizi dai generici esterni; tag helper delle pagine `.cshtml`; regola del compilatore per `Colore.Rosso`; regole e messaggi di classe madre e derivate per i membri; progetto finto in `tools/e2e/navigation/fixture`; rapporti in `tools/e2e/navigation/reports` | Motore della navigazione: scelte più semplici o necessarie emerse scrivendo il codice e misurando eShop e MudBlazor |
 | 2026-12-17 | REQ-510 - REQ-595 | Prima stesura dei requisiti della fase 5: indice leggero, regole di risoluzione per C# e Razor, risultati certi, possibili e assenti, tabella dei risultati, utilizzi, classe madre e derivate, posizioni visitate, misura della correttezza e delle prestazioni; fatti verificati, requisiti delle fasi precedenti che cambiano e scelte fatte da rivedere | Avvio della fase 5 del piano |

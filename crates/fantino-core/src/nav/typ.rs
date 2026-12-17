@@ -239,23 +239,23 @@ pub(crate) fn parse_text(text: &str) -> Option<TypeName> {
 mod tests {
     use super::*;
 
-    fn tipo(src: &str) -> Option<String> {
+    fn type_text(src: &str) -> Option<String> {
         let t = tokens(src);
         parse_type(&t, 0).map(|e| text(&t, 0, e))
     }
 
     #[test]
-    fn riconosce_i_tipi_scritti() {
-        assert_eq!(tipo("global::Sistema.Ordini.Ordine<int, List<string>>? x"), Some("Sistema.Ordini.Ordine<int,List<string>>?".into()));
-        assert_eq!(tipo("(int a, string b) t"), Some("(int a,string b)".into()));
-        assert_eq!(tipo("int[,][] m"), Some("int[,][]".into()));
-        assert_eq!(tipo("ref readonly Punto p"), Some("Punto".into()));
-        assert_eq!(tipo("a < b"), Some("a".into()));
-        assert_eq!(tipo("= 3"), None);
+    fn recognizes_written_types() {
+        assert_eq!(type_text("global::Sistema.Ordini.Ordine<int, List<string>>? x"), Some("Sistema.Ordini.Ordine<int,List<string>>?".into()));
+        assert_eq!(type_text("(int a, string b) t"), Some("(int a,string b)".into()));
+        assert_eq!(type_text("int[,][] m"), Some("int[,][]".into()));
+        assert_eq!(type_text("ref readonly Punto p"), Some("Punto".into()));
+        assert_eq!(type_text("a < b"), Some("a".into()));
+        assert_eq!(type_text("= 3"), None);
     }
 
     #[test]
-    fn legge_il_testo_normalizzato() {
+    fn reads_normalized_text() {
         let t = parse_text("Sistema.Ordini.Ordine<int,List<string>>?").unwrap();
         assert_eq!(t.name, "Ordine");
         assert_eq!(t.args, ["int", "List<string>"]);
@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn distingue_generici_e_confronti() {
+    fn distinguishes_generics_from_comparisons() {
         let t = tokens("Crea<Ordine>(x)");
         assert_eq!(generic_in_expr(&t, 1), Some(4));
         let t = tokens("a < b && c > d");

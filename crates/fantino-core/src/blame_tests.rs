@@ -29,7 +29,7 @@ fn authors(b: &Blame) -> Vec<Option<&str>> {
 /// REQ-130, REQ-131, REQ-133: autore per riga, messaggio completo, righe non committate; primo commit senza genitore,
 /// file con CRLF e nome con spazi e accenti.
 #[test]
-fn annota_le_righe_anche_con_testo_non_salvato() {
+fn annotates_lines_even_with_unsaved_text() {
     let d = repo("righe");
     run(&d, &["init", "-q"]);
     run(&d, &["config", "core.autocrlf", "false"]);
@@ -68,7 +68,7 @@ fn annota_le_righe_anche_con_testo_non_salvato() {
 
 /// REQ-134: file nuovo, ignorato, progetto senza Git; il file rinominato e non ancora committato segue il vecchio nome.
 #[test]
-fn distingue_i_file_senza_blame() {
+fn distinguishes_files_without_blame() {
     let d = repo("stato");
     assert_eq!(state(&d, "src/a.cs"), State::NotRepo);
     run(&d, &["init", "-q"]);
@@ -97,7 +97,7 @@ fn distingue_i_file_senza_blame() {
 
 /// Il codice del commit non può diventare un'opzione di git.
 #[test]
-fn rifiuta_codici_non_validi() {
+fn rejects_invalid_hashes() {
     let d = repo("codici");
     for bad in ["--output=x", "HEAD", "abc;rm", "-1234567", "12345", ""] {
         assert!(commit_files(&d, bad).is_err(), "{bad}");
@@ -106,7 +106,7 @@ fn rifiuta_codici_non_validi() {
 }
 
 #[test]
-fn legge_il_blame_incrementale() {
+fn reads_incremental_blame() {
     let zero = "0".repeat(40);
     let a = "a".repeat(40);
     let out = format!(
@@ -119,7 +119,7 @@ fn legge_il_blame_incrementale() {
 }
 
 #[test]
-fn sottocartella_nome_con_trattino_e_autocrlf() {
+fn subfolder_name_with_dash_and_autocrlf() {
     let d = repo("sotto");
     run(&d, &["init", "-q"]);
     run(&d, &["config", "core.autocrlf", "true"]);
@@ -139,7 +139,7 @@ fn sottocartella_nome_con_trattino_e_autocrlf() {
 }
 
 #[test]
-fn confronto_di_un_merge_rispetto_al_primo_genitore() {
+fn diffs_a_merge_against_its_first_parent() {
     let d = repo("merge");
     run(&d, &["init", "-q"]);
     run(&d, &["config", "user.name", "A"]);

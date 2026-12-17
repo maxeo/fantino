@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Data/Data.csproj" />
+  <Project Path="Web/Web.csproj" />
+  <Project Path="App/App.csproj" />
+  <Project Path="Isolated/Isolated.csproj" />
+</Solution>

@@ -27,7 +27,7 @@ fn run(r: &Repo, plan: &Plan) -> Result<(), PushError> {
 
 /// REQ-241, REQ-242, REQ-245: primo push di un branch nuovo, che diventa collegato, poi i commit da inviare.
 #[test]
-fn branch_nuovo_e_commit_da_inviare() {
+fn new_branch_and_commits_to_push() {
     let (r, bare) = with_remote("push-nuovo");
     let p = plan(&r.env, &r.dir, None).unwrap();
     assert_eq!((p.branch.as_str(), p.remote.as_str(), p.target.as_str(), p.new, p.choose, p.total), ("main", "origin", "main", true, false, 1));
@@ -50,7 +50,7 @@ fn branch_nuovo_e_commit_da_inviare() {
 
 /// REQ-243, REQ-244: il remoto ha commit che il branch non ha; il push non è mai forzato.
 #[test]
-fn rifiutato_se_il_remoto_ha_commit_nuovi() {
+fn rejected_if_the_remote_has_new_commits() {
     let (r, bare) = with_remote("push-indietro");
     run(&r, &plan(&r.env, &r.dir, None).unwrap()).unwrap();
     let other = bare.parent().unwrap().join("altro");
@@ -68,7 +68,7 @@ fn rifiutato_se_il_remoto_ha_commit_nuovi() {
 
 /// REQ-244: rifiutato da un controllo del server.
 #[test]
-fn rifiutato_da_un_hook_del_remoto() {
+fn rejected_by_a_remote_hook() {
     let (r, bare) = with_remote("push-hook");
     hook_in(&bare.join("hooks"), "pre-receive", "echo 'Il branch main è protetto' >&2\nexit 1");
     match run(&r, &plan(&r.env, &r.dir, None).unwrap()) {
@@ -82,7 +82,7 @@ fn rifiutato_da_un_hook_del_remoto() {
 
 /// REQ-242, REQ-246: senza remoti, con HEAD staccato, con più remoti senza `origin`.
 #[test]
-fn senza_remoti_staccato_e_scelta_del_remoto() {
+fn no_remotes_detached_and_remote_choice() {
     let r = Repo::new(temp("push-casi").join("repo"), true);
     commit(&r, "a.txt", "base");
     assert_eq!(plan(&r.env, &r.dir, None).unwrap_err(), PushError::NoRemotes);
@@ -97,7 +97,7 @@ fn senza_remoti_staccato_e_scelta_del_remoto() {
 
 /// REQ-248: remoto che non si raggiunge.
 #[test]
-fn remoto_irraggiungibile() {
+fn unreachable_remote() {
     let (r, bare) = with_remote("push-lontano");
     std::fs::rename(&bare, bare.with_extension("spostato")).unwrap();
     match run(&r, &plan(&r.env, &r.dir, None).unwrap()) {
@@ -108,7 +108,7 @@ fn remoto_irraggiungibile() {
 
 /// REQ-247: «Annulla» ferma Git e i processi che ha avviato, anche un hook che non finisce.
 #[test]
-fn annullamento() {
+fn cancellation() {
     let (r, bare) = with_remote("push-annulla");
     r.hook("pre-push", "sleep 60");
     let p = plan(&r.env, &r.dir, None).unwrap();
@@ -126,7 +126,7 @@ fn annullamento() {
 
 /// Esiti riconosciuti dai messaggi in lingua C.
 #[test]
-fn riconosce_gli_esiti() {
+fn recognizes_outcomes() {
     let out = |err: &str, out: &str| Output { ok: false, stdout: out.as_bytes().to_vec(), stderr: err.as_bytes().to_vec() };
     assert!(matches!(classify(&out("fatal: Authentication failed for 'http://h/r.git/'\n", "")), Err(PushError::Denied { .. })));
     assert!(matches!(classify(&out("fatal: unable to access 'http://h/r.git/': The requested URL returned error: 403\n", "")), Err(PushError::Denied { .. })));
@@ -140,7 +140,7 @@ fn riconosce_gli_esiti() {
 }
 
 #[test]
-fn non_invia_un_piano_superato() {
+fn does_not_push_an_outdated_plan() {
     let (r, bare) = with_remote("push-piano");
     let p = plan(&r.env, &r.dir, None).unwrap();
     r.git(&["checkout", "-qb", "altro"]);
@@ -155,7 +155,7 @@ fn non_invia_un_piano_superato() {
 }
 
 #[test]
-fn remoto_locale_push_remote_e_tag_omonimo() {
+fn local_remote_push_remote_and_same_named_tag() {
     let (r, bare) = with_remote("push-config");
     r.git(&["config", "branch.main.remote", "."]);
     r.git(&["config", "branch.main.merge", "refs/heads/locale"]);
@@ -173,7 +173,7 @@ fn remoto_locale_push_remote_e_tag_omonimo() {
 }
 
 #[test]
-fn rifiuto_diverso_da_un_branch_indietro() {
+fn rejection_other_than_a_branch_behind() {
     let out = Output { ok: false, stdout: b"!\ta:b\t[rejected] (stale info)\n".to_vec(), stderr: vec![] };
     assert!(matches!(classify(&out), Err(PushError::Rejected { .. })));
 }

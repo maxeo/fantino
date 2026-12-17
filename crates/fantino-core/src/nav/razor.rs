@@ -135,12 +135,12 @@ pub(crate) fn parse<'a>(src: &'a str, stem: &str, component: bool) -> (Syntax<'a
 mod tests {
     use super::*;
 
-    fn nomi(s: &Syntax) -> Vec<String> {
+    fn names(s: &Syntax) -> Vec<String> {
         s.decls.iter().map(|d| format!("{:?} {}", d.kind, d.name)).collect()
     }
 
     #[test]
-    fn legge_membri_direttive_e_tag() {
+    fn reads_members_directives_and_tags() {
         let src = r#"@page "/ordini"
 @using Sistema.Ordini
 @inherits BaseOrdini<int>
@@ -160,7 +160,7 @@ mod tests {
 }
 "#;
         let (s, info) = parse(src, "Ordini", true);
-        assert_eq!(nomi(&s), ["Component Ordini", "TypeParameter TElemento", "Property Servizio", "Property Titolo", "Field totale", "Method Salva"]);
+        assert_eq!(names(&s), ["Component Ordini", "TypeParameter TElemento", "Property Servizio", "Property Titolo", "Field totale", "Method Salva"]);
         assert_eq!(s.decls[0].bases, ["BaseOrdini<int>", "IDisposable"]);
         assert_eq!(s.decls[3].mods & m::PARAMETER, m::PARAMETER);
         assert_eq!(s.usings[0].target, "Sistema.Ordini");
@@ -176,11 +176,11 @@ mod tests {
     }
 
     #[test]
-    fn graffe_di_blocco_e_markup_nel_codice() {
+    fn block_braces_and_markup_in_code() {
         let src = "@{ var a = 1; }\n<p>@a</p>\n@foreach (var x in Elenco) { <li>@x.Nome</li> @{ var y = x; } }\n@code { RenderFragment F => @<b>@Nome</b>; }";
         let (s, info) = parse(src, "P", true);
         let render: Vec<&str> = s.toks[info.render.0 as usize..info.render.1 as usize].iter().map(|t| t.t).collect();
         assert_eq!(render.join(" "), "var a = 1 ; a ; foreach ( var x in Elenco ) { x . Nome ; ; { var y = x ; } }");
-        assert_eq!(nomi(&s), ["Component P", "Property F"]);
+        assert_eq!(names(&s), ["Component P", "Property F"]);
     }
 }
