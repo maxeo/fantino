@@ -30,12 +30,14 @@ export function addMenu(provider: MenuProvider): void {
   providers.push(provider);
 }
 
-/** Menu di una voce `at` della barra `area`, al posto di quello aperto; `onClose` quando si chiude senza aprirne un altro. */
-export function openMenu(area: Element, at: Element, items: MenuItem[], onClose: () => void): void {
+/** Menu di una voce `at` della barra `area`, al posto di quello aperto; `onClose` quando si chiude senza aprirne un altro.
+ * `keyboard`: la prima voce è già scelta e si cambia con le frecce. */
+export function openMenu(area: Element, at: Element, items: MenuItem[], onClose: () => void, keyboard = false): void {
   const r = at.getBoundingClientRect();
   show(items, r.left, r.bottom + 2);
   owner = area;
   closed = onClose;
+  if (keyboard) menu!.querySelector<HTMLButtonElement>("button:enabled")?.focus();
 }
 
 /** Apre `p` al posto di quello aperto, che non avvisa chi l'ha aperto; si chiude come i menu. */
@@ -62,6 +64,13 @@ function show(items: MenuItem[], x: number, y: number, nested = false): void {
     // Non "auto": su Linux il menu si apre premendo il tasto destro e si richiuderebbe al rilascio.
     menu.popover = "manual";
     menu.ontoggle = () => { if (!menu!.matches(":popover-open")) menu!.replaceChildren(); };
+    menu.addEventListener("keydown", (e) => {
+      const step = ["ArrowUp", "ArrowDown"].indexOf(e.key);
+      if (step < 0) return;
+      const all = [...menu!.querySelectorAll<HTMLButtonElement>("button:enabled")];
+      all[(all.indexOf(document.activeElement as HTMLButtonElement) + (step ? 1 : -1) + all.length) % all.length]?.focus();
+      e.preventDefault();
+    });
     document.body.append(menu);
   }
   const m = menu;

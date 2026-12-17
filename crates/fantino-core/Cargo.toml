@@ -13,6 +13,7 @@ serde = { version = "1", features = ["derive"] }
 roxmltree = "0.21.3"
 serde_json = "1.0.157"
 
+# Rinomina che non sostituisce mai un file esistente (REQ-289) e proprietario del Cestino.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

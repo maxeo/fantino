@@ -2,8 +2,10 @@
 pub mod blame;
 pub mod branch;
 pub mod commit;
+pub mod csproj;
 pub mod discard;
 pub mod document;
+pub mod entries;
 pub mod files;
 pub mod git;
 pub mod nav;

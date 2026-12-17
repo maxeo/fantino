@@ -1,10 +1,10 @@
-# Fantino - piano dell'IDE leggero per progetti .NET
+# Fantino - piano dell'IDE leggero
 
 Stato: **fase 1 conclusa, fase 2 in corso**. 16/12/2026. I requisiti sono negli SRS della [fase 1](spec/srs.md) e della [fase 2](spec/srs-fase2.md).
 
 ## 1. Obiettivo
 
-Un programma leggero per il lavoro quotidiano sui progetti .NET: leggere il codice, cercare, navigare, fare piccole modifiche, gestire Git e NuGet, compilare e avviare. Rider resta installato per refactoring e analisi avanzata.
+Un programma leggero per il lavoro quotidiano sul codice, in molti linguaggi e con un supporto in più per i progetti .NET: leggere il codice, cercare, navigare, fare piccole modifiche, gestire Git e NuGet, compilare e avviare. Rider resta installato per refactoring e analisi avanzata.
 
 Il codice è scritto in buona parte da agenti, quindi contano soprattutto la lettura, la revisione delle modifiche e la possibilità per un agente di mostrare qualcosa nella finestra aperta.
 

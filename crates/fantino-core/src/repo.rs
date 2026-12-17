@@ -101,11 +101,13 @@ pub fn parse_status(bytes: &[u8]) -> Head {
             let rename = f.starts_with('2');
             let mut parts = f.splitn(if rename { 10 } else { 9 }, ' ');
             let xy = parts.nth(1).unwrap_or("..").as_bytes();
+            // Rinominato senza altri cambiamenti: il contenuto preparato è quello dell'ultimo commit (REQ-281).
+            let moved = parts.nth(4).zip(parts.next()).is_some_and(|(head, index)| rename && head == index);
             let path = parts.last().unwrap_or("").to_string();
             if rename {
                 fields.next();
             }
-            if xy.len() == 2 && xy[0] != b'.' && xy[1] != b'.' {
+            if xy.len() == 2 && xy[0] != b'.' && xy[1] != b'.' && !moved {
                 h.prepared.insert(path);
             }
         } else if f.starts_with("u ") {
@@ -128,6 +130,7 @@ mod tests {
 1 M. N... 100644 100644 100644 a b src/solo stage.cs\0\
 1 .M N... 100644 100644 100644 a b src/solo disco.cs\0\
 2 RM N... 100644 100644 100644 a b R100 nuovo.cs\0vecchio.cs\0\
+2 RM N... 100644 100644 100644 a a R100 solo rinominato.cs\0prima.cs\0\
 1 AD N... 000000 100644 000000 0 b tolto.cs\0\
 u UU N... 100644 100644 100644 100644 a b c in conflitto.cs\0";
         let h = parse_status(out);

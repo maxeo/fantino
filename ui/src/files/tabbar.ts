@@ -1,6 +1,7 @@
 // Riga delle schede dei file: nomi, segni, scorrimento ed elenco di tutti i file aperti.
-import { span } from "../api";
+import { copyPath, showInFolder, span } from "../api";
 import { icon } from "../explorer/icons";
+import type { MenuItem } from "../menu/context";
 import { type Tab, fileName, readonlyReason, reason } from "./tab";
 
 export interface TabEvents {
@@ -106,4 +107,24 @@ export class TabBar {
     this.list.style.top = `${r.bottom + 2}px`;
     this.list.style.left = `${Math.max(4, r.right - this.list.offsetWidth)}px`;
   }
+}
+
+export interface TabMenuEvents {
+  /** Il progetto non esiste più su disco (REQ-30). */
+  missing: boolean;
+  alone: boolean;
+  status: (text: string) => void;
+  close: () => void;
+  others: () => void;
+}
+
+/** Menu del clic destro di una scheda. */
+export function tabMenu(t: Tab, on: TabMenuEvents): MenuItem[] {
+  const gone = t.kind === "file" ? t.problem?.kind === "deleted" : t.change.kind === "deleted";
+  return [
+    { label: "Copia percorso", run: () => void copyPath(t.root, t.path).catch((e) => on.status(String(e))) },
+    { label: "Mostra nella cartella", disabled: gone || on.missing, run: () => void showInFolder(t.root, t.path).catch((e) => on.status(String(e))) },
+    { label: "Chiudi", keys: "Ctrl+W", separator: true, run: on.close },
+    { label: "Chiudi le altre", disabled: on.alone, run: on.others },
+  ];
 }

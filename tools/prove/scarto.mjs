@@ -263,7 +263,7 @@ await pilota({ repo, out, recent: [repo], data }, async ({ js, until, key, type,
 
   // Gli altri casi.
   q = await ask("nuovo nome.txt");
-  check("REQ-224 file rinominato", q.text === "Il file torna a chiamarsi vecchio.txt: si perde 1 riga aggiunta.|Si perde anche la versione preparata da un altro programma.", q.text);
+  check("REQ-224 file rinominato", q.text === "Il file torna a chiamarsi vecchio.txt: si perde 1 riga aggiunta.", q.text);
   await discard("nuovo nome.txt");
   check("REQ-225 file rinominato", read("vecchio.txt") === lines(12) && !existsSync(join(repo, "nuovo nome.txt")));
   q = await ask("foto.bin");

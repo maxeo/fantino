@@ -11,7 +11,7 @@
     "active": true,
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "category": "DeveloperTool",
-    "shortDescription": "IDE leggero per progetti .NET",
+    "shortDescription": "IDE leggero per molti linguaggi",
     "license": "MIT",
     "windows": { "nsis": { "installMode": "currentUser", "languages": ["Italian", "English"] } },
     "linux": { "deb": { "depends": ["git"] }, "rpm": { "depends": ["git"] } }

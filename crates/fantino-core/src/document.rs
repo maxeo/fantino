@@ -42,7 +42,7 @@ pub enum Saved {
 }
 
 /// Anche un collegamento reindirizzato a un file identico cambia versione.
-fn version_of(path: &Path, bytes: &[u8]) -> String {
+pub(crate) fn version_of(path: &Path, bytes: &[u8]) -> String {
     use std::hash::{DefaultHasher, Hasher};
     let mut h = DefaultHasher::new();
     std::hash::Hash::hash(path, &mut h);
@@ -230,20 +230,27 @@ fn recover(path: &Path, tmp: &Path, bytes: &[u8]) -> Result<Saved, String> {
     Ok(Saved::Saved { version: version_of(path, bytes) })
 }
 
-#[cfg(target_os = "linux")]
+/// Rinomina o sposta senza mai sostituire la destinazione.
+#[cfg(not(windows))]
 pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let from = CString::new(from.as_os_str().as_bytes())?;
-    let to = CString::new(to.as_os_str().as_bytes())?;
-    // SAFETY: i percorsi restano validi fino al ritorno. Non sostituisce file esistenti.
-    let rc = unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
-    if rc == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
-    fs::hard_link(from, to)?;
-    fs::remove_file(from)
+    #[cfg(target_os = "linux")]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let (a, b) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
+        // SAFETY: due percorsi terminati da zero e vivi fino al ritorno.
+        if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        // Alcuni file system non conoscono questa richiesta: resta il controllo subito prima.
+        if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)) {
+            return Err(e);
+        }
+    }
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
 }
 
 #[cfg(not(windows))]
