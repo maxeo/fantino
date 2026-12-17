@@ -295,7 +295,7 @@ configurazioni insieme, input alla console dell'app, hot reload e `dotnet watch`
 WebAssembly autonome, aggancio a un processo, errori mostrati nel testo dei file. Per gli agenti restano fuori: modifiche
 ai file, applicazione delle proposte, operazioni Git, arresto di app e compilazioni, accesso da altri computer, MCP via
 HTTP, risorse e prompt MCP, permessi per agente. Per l'installazione restano fuori: firma del codice, installazione automatica degli aggiornamenti per la versione
-portatile e per Linux, MSI, AppImage, Flatpak, Snap, Mac e ARM. Restano sempre esclusi refactoring, completamento, analisi in tempo reale,
+portatile e per Linux, MSI, AppImage, Flatpak, Snap, Mac e ARM. Restano sempre esclusi refactoring, completamento semantico, analisi in tempo reale,
 designer WinForms, database, plugin, test runner, navigazione nei sorgenti dei pacchetti NuGet.
 
 ## Registro delle modifiche

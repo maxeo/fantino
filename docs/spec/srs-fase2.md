@@ -152,8 +152,8 @@ Fuori da questa funzione: grafo dei branch, filtri per autore, data o percorso d
 
 ## File e cartelle dall'albero
 
-REQ-273: nel menu del clic destro dell'albero (REQ-176) compaiono, prima delle voci della fase 1: «Nuovo file...» e «Nuova cartella...»; poi, separate, «Rinomina...» (Maiusc+F6), «Sposta...» (F6) ed «Elimina» (Canc); poi «Mostra cronologia» (REQ-268). Alt+Ins sulla riga attiva apre un menu con «Nuovo file...» e «Nuova cartella...». Sulla radice e, nella vista Soluzione, sui progetti .NET compaiono solo «Nuovo file...» e «Nuova cartella...», e le scorciatoie di rinomina, spostamento ed eliminazione non hanno effetto.
-REQ-274: il file o la cartella nuovi nascono nella cartella selezionata, nella cartella del file selezionato, nella cartella del progetto .NET selezionato o, sulla radice, nella cartella della soluzione o del progetto.
+REQ-273: il menu del clic destro dell'albero (REQ-176) propone solo le azioni che hanno senso sull'elemento cliccato. Su una cartella, su un progetto .NET della vista Soluzione e sulla radice della vista Cartella ci sono «Nuovo file...» e «Nuova cartella...»; su un file no, nemmeno se ha file collegati raggruppati sotto (REQ-46), e nemmeno sulla radice della vista Soluzione, perché la soluzione è un file e non una cartella. Su file e cartelle seguono, separate, «Rinomina...» (Maiusc+F6), «Sposta...» (F6) ed «Elimina» (Canc), poi «Mostra cronologia» (REQ-268); su radice e progetti .NET queste voci non ci sono. Poi vengono le voci della fase 1. Le scorciatoie valgono sulla riga attiva solo dove c'è la voce: Alt+Ins apre un menu con «Nuovo file...» e «Nuova cartella...» e su un file o sulla radice della vista Soluzione non ha effetto; Maiusc+F6, F6 e Canc su radice e progetti .NET non hanno effetto. (da fare il cambio per file e radice della vista Soluzione)
+REQ-274: il file o la cartella nuovi nascono nella cartella selezionata, nella cartella del progetto .NET selezionato o, sulla radice della vista Cartella, nella cartella aperta.
 REQ-275: «Nuovo file...» apre la finestra «Nuovo file» con la scritta «in <percorso della cartella>», la casella «Nome» con il cursore dentro e i pulsanti «Crea» e «Annulla»; Invio vale «Crea», Esc «Annulla». Un nome con `/` crea anche le cartelle intermedie, per esempio `Servizi/Ordini.cs`; una cartella che esiste già con maiuscole diverse si usa com'è scritta su disco.
 REQ-276: il file creato è vuoto, in UTF-8 senza BOM, e gli a capo scritti sono CRLF su Windows e LF su Linux. Si apre in una scheda con il cursore nel testo, l'albero lo evidenzia (REQ-48) ed è verde nell'albero e nella vista Modifiche (REQ-51). Se il file è fuori indice, per esempio perché ignorato da Git, la barra di stato dice «<nome> è fuori indice» e vale REQ-49.
 REQ-277: «Nuova cartella...» apre la finestra «Nuova cartella», uguale a quella di REQ-275 con il pulsante «Crea». La cartella creata viene selezionata nell'albero. Le cartelle vuote si vedono nell'albero, ma non nella vista Modifiche, perché Git conosce solo i file.
@@ -178,6 +178,16 @@ REQ-295: nella vista Cartelle si possono rinominare, spostare ed eliminare anche
 REQ-296: le operazioni valgono allo stesso modo per gli elementi fuori indice mostrati con «Mostra tutti i file».
 
 Fuori da questa funzione: trascinamento dei file, copia e incolla di file e cartelle, duplicazione, operazioni su più elementi selezionati insieme, modelli di file come classe C# o componente Razor (vedi «Scelte confermate»), aggiornamento di namespace, classi e riferimenti, rinomina di progetti .NET e soluzioni con aggiornamento dei riferimenti, annullamento delle operazioni sui file con Ctrl+Z.
+
+## Scrittura nel testo
+
+REQ-305: nel testo di un file Tab aggiunge un livello di indentazione: senza selezione lo inserisce al cursore, con una selezione su più righe indenta tutte quelle righe. Maiusc+Tab toglie un livello alle righe del cursore o della selezione. Il livello è quello che il file usa già: tab se le righe sono indentate con tab, altrimenti il numero di spazi più frequente fra un livello e il successivo; in un file vuoto o senza righe indentate sono 4 spazi, o un tab in Go e nei Makefile. I tab si mostrano larghi 4 colonne. Invio porta la riga nuova all'indentazione della riga di prima, con un livello in più dopo una `{`, `[` o `(` rimasta aperta e, in Python e YAML, dopo i due punti a fine riga; digitando una parentesi chiusa all'inizio di una riga, la riga torna all'indentazione della riga con la parentesi aperta. Tab non sposta mai lo stato attivo fuori dal testo. Con l'elenco del completamento aperto, Tab vale REQ-308. (da fare)
+REQ-306: digitando `(`, `[` o `{` si inserisce anche la parentesi chiusa dopo il cursore. Nei linguaggi di codice lo stesso vale per le virgolette che il linguaggio usa per stringhe e caratteri (`"`, `'`, `` ` ``), ma non nei commenti, in Markdown e nel testo semplice, e non per un apostrofo scritto subito dopo una lettera. Digitando la chiusura proprio prima di una chiusura inserita così, il cursore la scavalca senza raddoppiarla; Backspace fra una coppia vuota appena inserita la toglie tutta. Con una selezione, una parentesi aperta o una virgoletta racchiudono la selezione. Con il cursore accanto a una parentesi, questa e la sua corrispondente sono evidenziate; una parentesi senza corrispondente è evidenziata in rosso. (da fare)
+REQ-307: come in Rider, Ctrl+D duplica la riga del cursore sotto di essa o, con una selezione, ripete la selezione subito dopo; Ctrl+Y elimina le righe del cursore o della selezione; Ctrl+Shift+freccia su e giù spostano di una riga le righe del cursore o della selezione. Ctrl+/ mette il commento di riga del linguaggio all'inizio delle righe del cursore o della selezione, allineato alla riga meno indentata, e lo toglie se sono tutte già commentate; Ctrl+Shift+/ racchiude la selezione nel commento a blocco o lo toglie. Nei linguaggi che hanno solo il commento a blocco, come HTML, XML e Markdown, anche Ctrl+/ usa quello; nei file senza commenti, come JSON e testo semplice, le due scorciatoie non hanno effetto. Home porta il cursore al primo carattere non vuoto della riga e, premuto di nuovo, all'inizio della riga. (da fare)
+REQ-308: nei file dei linguaggi colorati (REQ-113, REQ-114, REQ-186), mentre si scrive una parola, dalla seconda lettera compare sotto il cursore l'elenco delle parole chiave e dei tipi predefiniti di quel linguaggio che iniziano con le lettere scritte: per esempio in C# scrivendo `pu` compare `public`, in Python scrivendo `im` compare `import`. L'elenco viene solo dal linguaggio, non dai nomi del file o del progetto. Nei linguaggi che non distinguono maiuscole e minuscole, come SQL e Visual Basic, la ricerca non le distingue e la parola si inserisce nella forma abituale del linguaggio, in SQL in maiuscolo se le lettere scritte sono maiuscole. Continuando a scrivere l'elenco si restringe e sparisce se nessuna parola corrisponde; frecce su e giù scelgono, Invio o Tab sostituiscono le lettere scritte con la parola scelta, Esc chiude l'elenco. Ctrl+Spazio apre l'elenco anche prima della seconda lettera. L'elenco non compare nei commenti, nelle stringhe, in Markdown fuori dai blocchi di codice e nel testo semplice; nei blocchi di codice Markdown e nelle parti di codice di Razor e HTML usa il linguaggio di quella parte. (da fare)
+REQ-309: con il cursore dentro una parola, o con una parola intera selezionata, le altre uguali nel file sono evidenziate con uno sfondo leggero, distinguendo maiuscole e minuscole e solo come parole intere, finché il cursore non esce dalla parola. (da fare)
+
+Tutti i comandi di REQ-305 - REQ-308 agiscono su ogni cursore (REQ-179) e si annullano con un solo Ctrl+Z (REQ-97).
 
 ## Prestazioni
 
@@ -207,6 +217,9 @@ REQ-301: con 2.000 branch il menu del branch si apre entro 0,5 secondi e la rice
 | REQ-176 | Il menu dell'albero ha le voci di REQ-273 e «Mostra cronologia»; il menu dei file del progetto attivo nella vista Modifiche ha «Scarta modifiche...» (REQ-223) e «Mostra cronologia» (REQ-268). |
 | REQ-177 | Il menu della scheda del file ha «Mostra cronologia» (REQ-268). |
 | REQ-176 | Nella vista Modifiche anche le cartelle hanno un menu (REQ-304). |
+| REQ-176 | Nell'albero le voci di creazione compaiono solo su cartelle, progetti .NET e radice della vista Cartella (REQ-273). |
+| REQ-7 | Tab e Maiusc+Tab indentano (REQ-305); Ctrl+D, Ctrl+Y, Ctrl+Shift+freccia su e giù, Ctrl+/, Ctrl+Shift+/ (REQ-307) e Ctrl+Spazio (REQ-308) fanno quello che fanno in Rider. Ctrl+G resta senza effetto. |
+| REQ-93 | Scrivendo valgono indentazione, parentesi, comandi di riga, completamento delle parole chiave ed evidenziazione delle parole uguali (REQ-305 - REQ-309). |
 
 ## Scelte confermate
 
@@ -235,6 +248,7 @@ blocco aggiorna in srs.md i requisiti della fase 1 che tocca.
 | 5. File dall'albero | Creare, rinominare, spostare, eliminare, file collegati, file di progetto. | REQ-273 - REQ-296; fase 1: REQ-7 e REQ-77 (Alt+Ins, Maiusc+F6, F6, Canc), REQ-176 (albero) |
 | 6. Cronologia | Pannello Git, cronologia del repository e del file, dettaglio, confronto, ricerca. | REQ-260 - REQ-272, REQ-298, REQ-299, REQ-302 (cronologia e «Git» in «Visualizza»); fase 1: REQ-4, REQ-7 (Alt+9), REQ-72 (icona Git), REQ-90 (nome della scheda), REQ-176 e REQ-177 («Mostra cronologia») |
 | 7. Modifiche ad albero | Pulsante «Raggruppa per cartella», cartelle con caselle, totali e menu. | REQ-303, REQ-304; fase 1: REQ-162, REQ-176 (cartelle nella vista Modifiche) |
+| 8. Scrittura nel testo | Tab e indentazione, parentesi, comandi di riga, completamento delle parole chiave, parole uguali; menu dell'albero secondo l'elemento. | REQ-305 - REQ-309, REQ-273, REQ-274; fase 1: REQ-7, REQ-93, REQ-176 (menu dell'albero) |
 
 Il blocco 1 è possibile per primo: il commit e il push si fanno con il Git installato senza bisogno degli altri blocchi;
 la parte più delicata è la finestra di REQ-202, che va fatta subito perché senza di essa un push che chiede la password
@@ -247,7 +261,7 @@ Build, avvio, debugger attaccato, comandi per gli agenti e installer (fase 3); N
 commit di parti di file, tag, eliminazione, rinomina e unione di branch, grafo dei branch, operazioni sui commit della
 cronologia, creazione di un repository, configurazione di credenziali e remoti. Per i file restano fuori: trascinamento,
 copia e incolla, operazioni su più elementi insieme, modelli di file, aggiornamento del codice dopo una rinomina.
-Restano sempre esclusi refactoring, completamento, analisi in tempo reale, designer WinForms, database, plugin, test
+Restano sempre esclusi refactoring, completamento semantico, analisi in tempo reale, designer WinForms, database, plugin, test
 runner, navigazione nei sorgenti dei pacchetti NuGet.
 
 ## Registro delle modifiche
@@ -263,3 +277,5 @@ runner, navigazione nei sorgenti dei pacchetti NuGet.
 | 2026-12-17 | REQ-224, REQ-225, REQ-230 | Salvataggio prima della conferma, esito nella barra di stato, scorrimento orizzontale | Blocco 4: casi non descritti |
 | 2026-12-17 | REQ-275, REQ-277, REQ-282, REQ-283, REQ-293 | Maiuscole delle cartelle intermedie, cartelle vuote nell'albero e nell'eliminazione, casella vuota in «Sposta», testo dell'avviso dopo un'eliminazione | Blocco 5: casi non descritti |
 | 2026-12-17 | Aggiunti REQ-303, REQ-304 | Vista Modifiche ad albero, attiva all'inizio e disattivabile; blocco 7 | Richiesta dell'utente |
+| 2026-12-17 | Aggiunti REQ-305 - REQ-309 | Tab e indentazione, chiusura ed evidenziazione delle parentesi, comandi di riga di Rider, completamento delle parole chiave del linguaggio, parole uguali evidenziate; blocco 8. Da fare | Richiesta dell'utente dopo un controllo dell'editor |
+| 2026-12-17 | REQ-273, REQ-274 | Il menu dell'albero propone di creare solo su cartelle, progetti .NET e radice della vista Cartella, non su file e soluzione. Da fare | Richiesta dell'utente |

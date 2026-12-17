@@ -288,7 +288,7 @@ dipendenti da altri, Set Next Statement, Smart Step Into, passo indietro, Edit a
 processo, debug di .NET Framework e a 32 bit (REQ-364, REQ-370), debug remoto, in Docker o in WSL, eccezioni scelte per
 tipo, valori nel testo e al passaggio del mouse, visualizzatori di dati, viste semplificate di liste e dizionari, nomi dei
 metodi ripuliti, breakpoint nel repository o importati da Rider, comandi del debugger per gli agenti, breakpoint in
-JavaScript e negli altri linguaggi. Restano sempre esclusi refactoring, completamento, analisi in tempo reale, designer
+JavaScript e negli altri linguaggi. Restano sempre esclusi refactoring, completamento semantico, analisi in tempo reale, designer
 WinForms, database, plugin, test runner, navigazione nei sorgenti dei pacchetti NuGet.
 
 ## Registro delle modifiche

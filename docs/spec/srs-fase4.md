@@ -245,7 +245,7 @@ creazione di pacchetti, `dotnet tool`, riferimenti con condizioni aggiunti da Fa
 simili, conversione da packages.config e verso la gestione centralizzata, pinning dei transitivi, motivo dei transitivi,
 README, note di versione e licenze dei pacchetti, controllo periodico dei feed; nell'aggiornamento su più repository
 restano fuori commit, push, pull, branch, compilazione e test, repository diversi dai recenti, più pacchetti o più
-repository insieme. Restano sempre esclusi refactoring, completamento, analisi in tempo reale, designer WinForms,
+repository insieme. Restano sempre esclusi refactoring, completamento semantico, analisi in tempo reale, designer WinForms,
 database, plugin, test runner, navigazione nei sorgenti dei pacchetti NuGet.
 
 ## Registro delle modifiche
