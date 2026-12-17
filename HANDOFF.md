@@ -18,11 +18,11 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 | Blocco | Stato |
 |---|---|
-| 1. Commit e push | pubblicato con revisione (`fecd85d`, `ba07774`) |
+| 1. Commit e push | pubblicato con revisione (`c752470`, `539fd8f`) |
 | 2. Fetch e pull | pubblicato con revisione |
-| 3. Branch | pubblicato con revisione (`fc5f10c`) |
-| 4. Scarto e confronto affiancato | pubblicato con revisione (`ce6cf76`, `e3d6738`) |
-| 5. File dall'albero | pubblicato (`aae6965`), revisione pubblicata (`c97df6a`) |
+| 3. Branch | pubblicato con revisione (`dc3a5e9`) |
+| 4. Scarto e confronto affiancato | pubblicato con revisione (`2f62822`, `ef78dab`) |
+| 5. File dall'albero | pubblicato (`e83f1d9`), revisione pubblicata (`b790968`) |
 | 6. Cronologia | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
 | 7. Modifiche ad albero | solo requisiti (REQ-303, REQ-304) |
 | 8. Scrittura nel testo | solo requisiti (REQ-305 - REQ-309, REQ-273, REQ-274) |
@@ -107,7 +107,8 @@ Si riprende solo quando lo dice l'utente.
 - Commit:
   - messaggio in italiano: prima riga al passato entro 60 caratteri, riga vuota, elenco con trattini;
   - senza `Co-Authored-By` né «Generated with»;
-  - mai force-push: si dà il comando all'utente.
+  - autore con la mail personale dell'utente, mai quella di lavoro: controllare `git config user.email` su ogni PC;
+  - mai force-push senza una richiesta dell'utente. Il 17/12/2026 la storia è stata riscritta, su sua richiesta, per cambiare la mail: i codici dei commit di prima non valgono più e le copie locali vanno riallineate.
 - Il repository è pubblico:
   - niente codice, schermate o nomi aziendali, né percorsi del PC o dati personali;
   - `docs/schermate/` è in `.gitignore`;
