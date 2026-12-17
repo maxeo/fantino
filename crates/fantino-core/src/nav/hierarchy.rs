@@ -135,7 +135,7 @@ fn same_member(r: &Resolver, a: D, b: D) -> bool {
 fn base_list(r: &Resolver, t: D, certain: bool) -> Vec<(D, usize, bool)> {
     let mut out = vec![];
     for (v, c) in r.base_types(t) {
-        let sure = certain && c && v.len() == 1;
+        let sure = certain && c && r.one_symbol(&v);
         out.extend(v.into_iter().map(|b| (b, 1, sure)));
     }
     out
@@ -152,7 +152,10 @@ fn base_members(r: &Resolver, s: D, certain: bool) -> Vec<(D, usize, bool)> {
     if r.decl(owner).kind == Kind::Interface && x.mods & m::EXPLICIT == 0 {
         return out;
     }
-    let mut class_done = x.mods & m::OVERRIDE == 0;
+    // Un `override` implementa solo le interfacce scritte sul suo tipo; quelle ereditate le implementa il membro
+    // sovrascritto.
+    let over = x.mods & m::OVERRIDE != 0;
+    let mut class_done = !over;
     let mut iface_done = false;
     let mut level: Vec<(D, bool)> = vec![(owner, certain)];
     let mut seen: Vec<D> = r.parts(owner);
@@ -173,7 +176,7 @@ fn base_members(r: &Resolver, s: D, certain: bool) -> Vec<(D, usize, bool)> {
         let mut iface_hit = false;
         for &(b, sure) in &next {
             let iface = r.decl(b).kind == Kind::Interface;
-            if if iface { iface_done } else { class_done } {
+            if if iface { iface_done || over && depth > 1 } else { class_done } {
                 continue;
             }
             let hits: Vec<D> = r.parts(b).into_iter().flat_map(|p| r.children(p).collect::<Vec<_>>()).filter(|&k| same_member(r, k, s) && r.decl(k).mods & m::EXPLICIT == 0).collect();
@@ -215,7 +218,7 @@ fn derived_types(r: &Resolver, syms: &[D], certain: bool, cancel: Cancel) -> Vec
                 }
                 for (v, c) in r.base_types(d) {
                     let Some(&(_, pc)) = level.iter().find(|&&(t, _)| r.parts(t).iter().any(|p| v.contains(p))) else { continue };
-                    let sure = pc && c && v.len() == 1;
+                    let sure = pc && c && r.one_symbol(&v);
                     seen.extend(r.parts(d));
                     out.push((d, depth, sure));
                     next.push((d, sure));
@@ -308,7 +311,7 @@ impl Resolver<'_> {
             let mut next = vec![];
             for &t in &level {
                 for (v, c) in self.base_types(t) {
-                    certain &= c && v.len() == 1;
+                    certain &= c && self.one_symbol(&v);
                     for b in v {
                         for p in self.parts(b) {
                             if !seen.contains(&p) && !next.contains(&p) {

@@ -314,7 +314,7 @@ impl Ctx<'_, '_> {
                     receivers.extend(v.iter().copied());
                     let (found, bc) = r.members(v, name);
                     if !found.is_empty() {
-                        certain &= c & bc && v.len() == 1 || c & bc && v.iter().all(|&x| r.parts(v[0]).contains(&x));
+                        certain &= c & bc && r.one_symbol(v);
                         cands.extend(found);
                     } else {
                         externals.extend(r.external_bases(v));

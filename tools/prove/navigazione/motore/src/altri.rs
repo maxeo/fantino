@@ -69,10 +69,16 @@ pub fn esegui(root: &Path, file: &Path, rapporto: &Path, pubblico: bool) {
     let visto = |t: &Target| compilati.is_empty() || compilati.contains(t.path.as_str());
     let mut fuori = 0;
     let mut tempi = vec![];
+    let mut prime_righe: f64 = 0.0;
+    let mut testi: Vec<Option<String>> = vec![None; elenco.len()];
     for u in &altri.usages {
         let t = Instant::now();
-        let esito = idx.usages(&u.path, u.line, u.column, &vuoto, &|| false, &|_| {});
-        tempi.push((t.elapsed().as_secs_f64() * 1000.0, u.expected.len()));
+        let prima = std::sync::Mutex::new(None::<f64>);
+        let esito = idx.usages(&u.path, u.line, u.column, &vuoto, &|| false, &|_| {
+            prima.lock().unwrap().get_or_insert(t.elapsed().as_secs_f64() * 1000.0);
+        });
+        prime_righe = prime_righe.max(prima.into_inner().unwrap().unwrap_or(0.0));
+        tempi.push((t.elapsed().as_secs_f64() * 1000.0, occorrenze(root, &elenco, &u.name, &mut testi)));
         let veri: HashSet<(&str, u32, u32)> = u.expected.iter().map(|p| (p.path.as_str(), p.line, p.column)).collect();
         attesi += veri.len();
         let targets = match esito {
@@ -132,11 +138,12 @@ pub fn esegui(root: &Path, file: &Path, rapporto: &Path, pubblico: bool) {
 
     tempi.sort_by(|a, b| a.0.total_cmp(&b.0));
     let fino_mille = tempi.iter().filter(|t| t.1 <= 1000).map(|t| t.0).fold(0.0, f64::max);
+    let (lento, volte) = tempi.last().copied().unwrap_or_default();
     let mut out = String::new();
     let _ = writeln!(out, "| Utilizzi | Simboli | Usi del compilatore | Trovati tra certi e possibili | Certi giusti |\n|---|---|---|---|---|");
     let _ = writeln!(out, "| Totale | {} | {attesi} | {:.1}% | {:.1}% |", altri.usages.len(), pc(trovati, attesi), pc(certi_giusti, certi));
     let _ = writeln!(out, "\nFuori dal conto: {nei_tag} utilizzi nei tag dei componenti, che il compilatore non riporta, e {fuori} in file che la soluzione non compila.");
-    let _ = writeln!(out, "\nTempo della ricerca completa: massimo {fino_mille:.0} ms con al più 1.000 usi del nome.\n");
+    let _ = writeln!(out, "\nTempo della ricerca completa: massimo {fino_mille:.0} ms per i nomi che compaiono al più 1.000 volte; la ricerca più lunga {lento:.0} ms, per un nome che compare {volte} volte; le prime righe arrivano al più dopo {prime_righe:.0} ms.\n");
     let _ = writeln!(out, "| Gerarchia | Casi | Certi uguali al compilatore | Con un risultato giusto mancante |\n|---|---|---|---|");
     for (i, nome) in ["Tipi, Ctrl+U", "Tipi, Ctrl+Alt+B", "Membri, Ctrl+U", "Membri, Ctrl+Alt+B"].iter().enumerate() {
         let c = &conti[i];
@@ -172,4 +179,18 @@ fn in_tag(root: &Path, righe: &mut HashMap<String, Vec<String>>, t: &Target) -> 
     let Some(line) = l.get(t.line as usize - 1) else { return false };
     let before: String = line.encode_utf16().take(t.column as usize - 1).map(|u| char::from_u32(u as u32).unwrap_or(' ')).collect();
     before.ends_with('<') || before.ends_with("</")
+}
+
+/// Volte in cui il nome compare come parola intera nei file C# e Razor (REQ-591).
+fn occorrenze(root: &Path, elenco: &[String], nome: &str, testi: &mut [Option<String>]) -> usize {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut n = 0;
+    for (i, rel) in elenco.iter().enumerate() {
+        if !(rel.ends_with(".cs") || rel.ends_with(".razor") || rel.ends_with(".cshtml")) {
+            continue;
+        }
+        let t = testi[i].get_or_insert_with(|| std::fs::read_to_string(root.join(rel)).unwrap_or_default());
+        n += t.match_indices(nome).filter(|&(p, _)| !t[..p].chars().next_back().is_some_and(ident) && !t[p + nome.len()..].chars().next().is_some_and(ident)).count();
+    }
+    n
 }

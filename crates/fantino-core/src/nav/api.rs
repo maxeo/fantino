@@ -106,7 +106,7 @@ impl Ctx<'_, '_> {
                 Found::certain(self.r.parts(owner))
             } else {
                 let (v, c) = self.r.base_types(owner).into_iter().next()?;
-                let sure = c && v.len() == 1;
+                let sure = c && self.r.one_symbol(&v);
                 Found { cands: v, certain: sure, reason: (!sure).then(|| R_MANY.to_string()) }
             }
         };

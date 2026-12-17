@@ -2,7 +2,8 @@
 //! Uso: `prova-navigazione misura <cartella>` oppure
 //! `prova-navigazione casi <cartella> <casi.json> <rapporto.md> [--solo-percentuali]` oppure
 //! `prova-navigazione altri <cartella> <altri.json> <rapporto.md> [--solo-percentuali]` oppure
-//! `prova-navigazione finto [cartella]` (di solito `tools/prove/navigazione/finto`).
+//! `prova-navigazione finto [cartella]` (di solito `tools/prove/navigazione/finto`) oppure
+//! `prova-navigazione vai <cartella> <file> <riga> <colonna> [dichiarazione|madre|derivate|utilizzi]` per un caso solo.
 mod altri;
 mod casi;
 mod finto;
@@ -25,6 +26,7 @@ fn main() {
             let dir = args.get(2).map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../finto"), std::path::PathBuf::from);
             std::process::exit((finto::esegui(&dir) > 0) as i32);
         }
+        Some("vai") => vai(Path::new(&args[2]), &args[3], args[4].parse().unwrap(), args[5].parse().unwrap(), args.get(6).map_or("dichiarazione", String::as_str)),
         Some("altri") => altri::esegui(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), args.get(5).is_none_or(|a| a != "--solo-percentuali")),
         _ => eprintln!("uso: prova-navigazione misura|casi|altri <cartella> ..."),
     }
@@ -85,4 +87,20 @@ fn token(root: &Path, file: &str, da: usize, a: usize) {
             println!("{l}");
         }
     }
+}
+
+/// Esito completo di un caso, per capire un errore del rapporto.
+fn vai(root: &Path, path: &str, line: u32, column: u32, cosa: &str) {
+    let idx = nav::Index::build(root, &files::list(root), &|| false, &|_, _| {}).unwrap();
+    let vuoto = std::collections::HashMap::new();
+    let esito = match cosa {
+        "madre" => serde_json::to_string_pretty(&idx.bases(path, line, column, &vuoto)),
+        "derivate" => serde_json::to_string_pretty(&idx.derived(path, line, column, &vuoto, &|| false)),
+        "utilizzi" => match idx.usages(path, line, column, &vuoto, &|| false, &|_| {}) {
+            Ok(u) => serde_json::to_string_pretty(&u),
+            Err(l) => serde_json::to_string_pretty(&l),
+        },
+        _ => serde_json::to_string_pretty(&idx.declaration(path, line, column, &vuoto)),
+    };
+    println!("{}", esito.unwrap());
 }

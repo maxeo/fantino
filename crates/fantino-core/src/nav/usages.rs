@@ -205,4 +205,9 @@ impl Resolver<'_> {
     pub fn symbol(&self, d: D) -> Vec<D> {
         self.parts(d)
     }
+
+    /// Vero se i candidati sono un solo simbolo, anche con più parti (REQ-559).
+    pub fn one_symbol(&self, v: &[D]) -> bool {
+        v.first().is_some_and(|&a| v.len() == 1 || v.iter().all(|x| self.parts(a).contains(x)))
+    }
 }
