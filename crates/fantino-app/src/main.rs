@@ -305,7 +305,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start, instance::take_requests, current, open_project, leave_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search, cancel_search,
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
-            preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push,
+            preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
             gitops::git_cancel, gitops::git_answer
         ])
         .run(tauri::generate_context!())

@@ -105,13 +105,13 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   // REQ-234, REQ-302: menu del branch e menu «Git» con le sole azioni di questo blocco.
   await js(`tab("Officina").querySelector(".branch").click()`);
   await until(`!!qs("#menu:popover-open button")`);
-  check("REQ-234 menu del branch sotto il nome", (await js(`items().join("|")`)) === "Push...Ctrl+Shift+K|Commit...Ctrl+K", await js(`items().join("|")`));
+  check("REQ-234 menu del branch sotto il nome", (await js(`items().join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K", await js(`items().join("|")`));
   await shot("push-menu-branch");
   await key("Escape");
   await until(`!qs("#menu:popover-open")`);
   await js(`gitMenu()`);
   await until(`!!qs("#menu:popover-open button")`);
-  check("REQ-302 menu «Git» dopo «Visualizza»", (await js(`[...document.querySelectorAll("#menubar button")].map((b) => b.textContent).join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti" && (await js(`items().join("|")`)) === "Push...Ctrl+Shift+K|Commit...Ctrl+K");
+  check("REQ-302 menu «Git» dopo «Visualizza»", (await js(`[...document.querySelectorAll("#menubar button")].map((b) => b.textContent).join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti" && (await js(`items().join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K");
   await key("Escape");
   await key("Escape");
 
@@ -151,11 +151,11 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   check("REQ-233 numeri in entrambi i versi", (await js(`tab("Officina").querySelector(".sync").title`)) === "1 commit da inviare a origin/main, 1 da ricevere");
   await pushKey();
   await until(`!!qs("dialog.push[open]")`);
-  check("REQ-243 avviso nella finestra (senza «Pull», del blocco 2)", (await js(`qs("dialog.push .warn").textContent`)) === "Il branch remoto ha 1 commit che non hai: il push sarà rifiutato. Fai prima un pull.");
+  check("REQ-243 avviso nella finestra con «Pull»", (await js(`qs("dialog.push .warn .text").textContent`)) === "Il branch remoto ha 1 commit che non hai: il push sarà rifiutato. Fai prima un pull." && await js(`!qs("dialog.push .warn button").hidden`));
   await shot("push-indietro");
   await js(`qs("dialog.push .primary").click()`);
   await until(`alertText().includes("Push rifiutato")`);
-  check("REQ-244 rifiutato perché il remoto ha commit nuovi", (await js(`alertText()`)).includes("Il branch remoto ha commit che non hai. Fai prima un pull."), await js(`alertText()`));
+  check("REQ-244 rifiutato perché il remoto ha commit nuovi, con «Pull»", (await js(`alertText()`)).includes("Il branch remoto ha commit che non hai. Fai prima un pull.") && (await js(`qs("#alert .primary")?.textContent`)) === "Pull", await js(`alertText()`));
   await shot("push-rifiutato");
 
   // REQ-244: rifiutato da un controllo del server.
@@ -257,7 +257,7 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   await until(`qs(".tab.on .branch")?.textContent === "main"`);
   await js(`gitMenu()`);
   await until(`!!qs("#menu:popover-open button")`);
-  check("REQ-242 senza remoti", (await js(`items()[0]`)) === "Push...Ctrl+Shift+K [Il repository non ha remoti]", await js(`items()[0]`));
+  check("REQ-242 senza remoti", (await js(`items()[1]`)) === "Push...Ctrl+Shift+K [Il repository non ha remoti]", await js(`items()[1]`));
   await key("Escape");
   await key("Escape");
   await pushKey();
@@ -267,7 +267,7 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   await until(`!qs(".tab.on .branch")`);
   await js(`gitMenu()`);
   await until(`!!qs("#menu:popover-open button")`);
-  check("REQ-246 HEAD staccato", (await js(`items()[0]`)) === "Push...Ctrl+Shift+K [Non sei su un branch]", await js(`items()[0]`));
+  check("REQ-246 HEAD staccato", (await js(`items()[1]`)) === "Push...Ctrl+Shift+K [Non sei su un branch]", await js(`items()[1]`));
   await key("Escape");
   await key("Escape");
 

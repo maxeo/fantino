@@ -191,23 +191,41 @@ pub fn classify(out: &Output) -> Result<(), PushError> {
     if out.ok {
         return Ok(());
     }
-    let err = String::from_utf8_lossy(&out.stderr);
+    match trouble(&String::from_utf8_lossy(&out.stderr)) {
+        Some(Trouble::Denied) => Err(PushError::Denied { details }),
+        Some(Trouble::Locked) => Err(PushError::Locked),
+        Some(Trouble::Unreachable(reason)) => Err(PushError::Unreachable { reason, details }),
+        None => Err(PushError::Failed { message: first_line(&details), details }),
+    }
+}
+
+/// Motivi comuni a fetch, pull e push, dai messaggi di Git in lingua C.
+#[derive(Debug, PartialEq)]
+pub enum Trouble {
+    /// REQ-204.
+    Denied,
+    /// REQ-197.
+    Locked,
+    /// REQ-248, con la riga del motivo.
+    Unreachable(String),
+}
+
+pub fn trouble(err: &str) -> Option<Trouble> {
     let has = |words: &[&str]| words.iter().any(|w| err.contains(w));
     if has(&["Authentication failed", "Permission denied", "Access denied", "returned error: 401", "returned error: 403", "could not read Username", "could not read Password"]) {
-        return Err(PushError::Denied { details });
+        return Some(Trouble::Denied);
     }
     if has(&[".lock': File exists", "cannot lock ref", "Unable to create"]) && err.contains(".lock") {
-        return Err(PushError::Locked);
+        return Some(Trouble::Locked);
     }
     const UNREACHABLE: [&str; 11] = [
         "Could not resolve", "Failed to connect", "Connection refused", "Connection timed out", "timed out", "unable to access",
         "does not appear to be a git repository", "Could not read from remote repository", "No route to host", "Network is unreachable", "not found",
     ];
-    if has(&UNREACHABLE) {
+    has(&UNREACHABLE).then(|| {
         let reason = err.lines().map(str::trim).find(|l| UNREACHABLE.iter().any(|w| l.contains(w))).unwrap_or("");
-        return Err(PushError::Unreachable { reason: first_line(reason), details });
-    }
-    Err(PushError::Failed { message: first_line(&details), details })
+        Trouble::Unreachable(first_line(reason))
+    })
 }
 
 #[cfg(test)]

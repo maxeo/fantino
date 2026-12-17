@@ -2,7 +2,7 @@
 import { span } from "../api";
 
 /** Nome ed email scritti, o `undefined` con «Annulla». */
-export function askIdentity(name: string, email: string): Promise<{ name: string; email: string } | undefined> {
+export function askIdentity(name: string, email: string, label = "Salva e fai il commit"): Promise<{ name: string; email: string } | undefined> {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm identity";
   const field = (label: string, value: string) => {
@@ -19,7 +19,7 @@ export function askIdentity(name: string, email: string): Promise<{ name: string
   const e = field("Email", email);
   const ok = document.createElement("button");
   ok.className = "primary";
-  ok.textContent = "Salva e fai il commit";
+  ok.textContent = label;
   ok.value = "ok";
   const cancel = document.createElement("button");
   cancel.textContent = "Annulla";

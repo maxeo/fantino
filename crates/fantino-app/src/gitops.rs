@@ -4,6 +4,7 @@ use crate::{App, askpass};
 use fantino_core::{
     commit::{self, CommitError, Committed, Pick},
     process::{Cancel, Env},
+    pull::{self, Fetched, PullError, Pulled, Step},
     push::{self, Plan, PushError},
 };
 use serde::Serialize;
@@ -142,6 +143,28 @@ pub fn git_push(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathB
     let (running, env) = ops.begin(&handle, root.clone(), project).map_err(fail)?;
     push::push(&env, &root, &plan, &running.op.cancel, |p| {
         let _ = progress.send(p);
+    })
+}
+
+/// REQ-235. `progress`: percentuale della ricezione degli oggetti.
+#[tauri::command(async)]
+pub fn git_fetch(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, progress: Channel<u8>) -> Result<Fetched, PullError> {
+    let fail = |message: String| PullError::Failed { message, details: String::new() };
+    let root = app.known(&root).map_err(fail)?;
+    let (running, env) = ops.begin(&handle, root.clone(), project).map_err(fail)?;
+    pull::fetch(&env, &root, &running.op.cancel, |p| {
+        let _ = progress.send(p);
+    })
+}
+
+/// REQ-236 - REQ-240. `progress`: percentuale del download e inizio dell'aggiornamento dei file, che non si annulla.
+#[tauri::command(async)]
+pub fn git_pull(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, progress: Channel<Step>) -> Result<Pulled, PullError> {
+    let fail = |message: String| PullError::Failed { message, details: String::new() };
+    let root = app.known(&root).map_err(fail)?;
+    let (running, env) = ops.begin(&handle, root.clone(), project).map_err(fail)?;
+    pull::pull(&env, &root, &running.op.cancel, |s| {
+        let _ = progress.send(s);
     })
 }
 

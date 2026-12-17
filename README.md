@@ -21,13 +21,14 @@ Nasce per chi trova Rider troppo pesante quando deve solo consultare il codice, 
 - Elenco dei file modificati rispetto all'ultimo commit, con righe aggiunte e tolte e confronto; stessi colori e numeri nell'albero
 - Blame di Git accanto alle righe
 - Commit dei file scelti con le caselle nella vista Modifiche (`Ctrl+K`, `Ctrl+Invio`), senza toccare quanto preparato da altri programmi
+- Fetch e pull (`Ctrl+T`), con merge quando serve: mai un rebase, e se i commit ricevuti toccano file modificati o sono in conflitto non cambia nulla
 - Push (`Ctrl+Shift+K`) con l'elenco dei commit da inviare, numeri ↑ e ↓ sulla scheda, richieste di password di Git dentro Fantino; Fantino non salva mai password
 
 Come si usa: [guida](docs/ux/guida.md).
 
 ## Cosa manca
 
-Il resto della fase 2 porta fetch, pull, branch, cronologia, lo scarto delle modifiche, il confronto affiancato e la gestione dei file dall'albero, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
+Il resto della fase 2 porta branch, cronologia, lo scarto delle modifiche, il confronto affiancato e la gestione dei file dall'albero, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
 
 ## Piattaforme
 

@@ -9,6 +9,8 @@ interface Running {
   /** Nome nella barra di stato, per esempio «Push». */
   name: string;
   cancellable: boolean;
+  /** Non si può più annullare: il motivo, per il suggerimento di «Annulla» (REQ-247). */
+  locked?: string;
   percent?: number;
   project: string;
   done: Promise<void>;
@@ -24,12 +26,15 @@ export function setupOps(on: { root: () => string | undefined; changed: () => vo
   changed = on.changed;
   el("gitop").querySelector("button")!.onclick = () => {
     const root = active();
-    if (root && running.get(root)?.cancellable) void gitCancel(root);
+    const r = root ? running.get(root) : undefined;
+    if (root && r?.cancellable && !r.locked) void gitCancel(root);
   };
 }
 
-/** Esegue `work` come operazione del progetto `root`; il riquadro di avviso precedente sparisce (REQ-193). */
-export async function track<T>(root: string, project: string, name: string, cancellable: boolean, work: (progress: (p: number) => void) => Promise<T>): Promise<T> {
+/** Esegue `work` come operazione del progetto `root`; il riquadro di avviso precedente sparisce (REQ-193). `work` riceve
+ * l'avanzamento e `lock`, da chiamare quando l'operazione non si può più annullare. */
+export async function track<T>(root: string, project: string, name: string, cancellable: boolean,
+  work: (progress: (p: number) => void, lock: (why: string) => void) => Promise<T>): Promise<T> {
   if (running.has(root)) throw BUSY;
   let end = () => {};
   const r: Running = { name, cancellable, project, done: new Promise((ok) => (end = ok)) };
@@ -40,6 +45,10 @@ export async function track<T>(root: string, project: string, name: string, canc
   try {
     return await work((p) => {
       r.percent = p;
+      paintOp();
+    }, (why) => {
+      r.locked = why;
+      r.percent = undefined;
       paintOp();
     });
   } finally {
@@ -60,7 +69,10 @@ export function paintOp(): void {
   box.hidden = !r;
   if (!r) return;
   box.querySelector(".text")!.textContent = `${r.name} in corso...${r.percent === undefined ? "" : ` ${r.percent}%`}`;
-  box.querySelector("button")!.hidden = !r.cancellable;
+  const cancel = box.querySelector("button")!;
+  cancel.hidden = !r.cancellable;
+  cancel.disabled = !!r.locked;
+  cancel.title = r.locked ?? "";
 }
 
 /** REQ-201: prima di chiudere i progetti `roots`, o la finestra, si attende o si interrompe la loro operazione. */
@@ -69,7 +81,7 @@ export async function closeGuard(roots = [...running.keys()]): Promise<boolean> 
     const r = running.get(root);
     if (!r) continue;
     const what = r.name.toLowerCase();
-    if (!r.cancellable) {
+    if (!r.cancellable || r.locked) {
       if (!(await confirm({ title: `Attendi la fine del ${what}`, text: `Progetto ${r.project}`, ok: "", wait: r.done }))) return false;
       continue;
     }

@@ -26,7 +26,7 @@ import { NameSearch } from "./search/names";
 import { scopesOf } from "./search/scope";
 import { setupWindow } from "./window";
 
-const NO_STATUS: Status = { branch: "", detached: false, upstream: null, ahead: 0, behind: 0, remotes: [], operation: null, changes: [] };
+const NO_STATUS: Status = { branch: "", detached: false, upstream: null, gone: false, ahead: 0, behind: 0, remotes: [], operation: null, changes: [] };
 
 /** Come si era lasciato un progetto aperto in un'altra scheda; le schede dei file le ricorda `Files`. */
 interface Left { view: string; projectView: string; all: boolean; tree: TreeState; list: ChangesState }
@@ -256,15 +256,21 @@ function gitMessage(e: unknown): string {
   return g?.kind === "failed" ? g.message : String(e);
 }
 
-async function reloadStatus(): Promise<void> {
+let reads = 0;
+let reading: Promise<void> | undefined;
+/** Rilegge lo stato Git. Se intanto parte una lettura più recente si aspetta quella: alla fine l'elenco è aggiornato. */
+const reloadStatus = (): Promise<void> => (reading = readStatus());
+
+async function readStatus(): Promise<void> {
   const id = ++statusId;
+  const read = ++reads;
   const root = repo.project.root;
   let problem: string | undefined;
   const now = await gitStatus(root).catch((e) => {
     problem = gitMessage(e);
     return NO_STATUS;
   });
-  if (id !== statusId) return;
+  if (id !== statusId) return read < reads ? reading : undefined;
   const first = readingStatus;
   readingStatus = false;
   if (!first && problem === gitProblem && JSON.stringify(now) === JSON.stringify(git)) return;

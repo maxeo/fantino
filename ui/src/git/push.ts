@@ -10,10 +10,12 @@ export interface PushEvents {
   active: () => boolean;
   status: (text: string) => void;
   refresh: () => Promise<void>;
+  /** «Pull» del riquadro «Push rifiutato» (REQ-244). */
+  pull: () => void;
 }
 
-/** Ctrl+Shift+K, «Push...» nel menu del branch e nel menu «Git». */
-export async function startPush(root: string, project: string, on: PushEvents): Promise<void> {
+/** Ctrl+Shift+K, «Push...» nel menu del branch e nel menu «Git». «pull»: scelto «Pull» nella finestra (REQ-243). */
+export async function startPush(root: string, project: string, on: PushEvents): Promise<"pull" | void> {
   let plan: Plan;
   try {
     plan = await pushPlan(root, null);
@@ -25,6 +27,7 @@ export async function startPush(root: string, project: string, on: PushEvents): 
   if (!plan.new && !plan.link && !plan.total && !plan.behind) return on.status(`Niente da inviare: ${plan.branch} è allineato a ${plan.remote}/${plan.target}`);
   const chosen = await pushDialog(root, plan);
   if (!chosen || !on.active()) return;
+  if (chosen === "pull") return "pull";
   try {
     await track(root, project, "Push", true, (p) => gitPush(root, project, chosen, p));
     on.status(`Push completato: ${chosen.total} commit su ${chosen.remote}/${chosen.target}`);
@@ -44,7 +47,7 @@ function report(root: string, remote: string, e: unknown, on: PushEvents): void 
     case "cancelled":
       on.status("Push annullato");
       return showAlert(root, { title: "Push annullato", text: "Controlla con un fetch se il remoto ha ricevuto i commit" });
-    case "behind": return showAlert(root, { title: "Push rifiutato", text: "Il branch remoto ha commit che non hai. Fai prima un pull.", details: err.details });
+    case "behind": return showAlert(root, { title: "Push rifiutato", text: "Il branch remoto ha commit che non hai. Fai prima un pull.", details: err.details, action: { label: "Pull", run: on.pull } });
     case "rejected": return showAlert(root, { title: `Push rifiutato da ${remote}`, text: err.reason, details: err.details });
     case "unreachable": return fail(`Impossibile raggiungere ${remote}: ${err.reason}`, { details: err.details });
     case "denied": return fail(`Accesso negato da ${remote}: controlla le credenziali configurate in Git`, { details: err.details });
@@ -54,14 +57,21 @@ function report(root: string, remote: string, e: unknown, on: PushEvents): void 
   }
 }
 
-/** Finestra «Push» (REQ-241, REQ-242, REQ-243): il piano scelto, o `undefined` con «Annulla». */
-function pushDialog(root: string, first: Plan): Promise<Plan | undefined> {
+/** Finestra «Push» (REQ-241, REQ-242, REQ-243): il piano scelto, «pull» o `undefined` con «Annulla». */
+function pushDialog(root: string, first: Plan): Promise<Plan | "pull" | undefined> {
   let plan = first;
   const dialog = document.createElement("dialog");
   dialog.className = "confirm push";
   const dest = document.createElement("div");
   dest.className = "dest";
-  const warn = span("warn", "");
+  const warn = document.createElement("div");
+  warn.className = "warn";
+  const warnText = span("text", "");
+  // REQ-243: chiude la finestra e avvia il pull.
+  const pull = document.createElement("button");
+  pull.textContent = "Pull";
+  pull.onclick = () => dialog.close("pull");
+  warn.append(warnText, pull);
   const list = document.createElement("div");
   list.className = "list";
   const ok = document.createElement("button");
@@ -85,7 +95,8 @@ function pushDialog(root: string, first: Plan): Promise<Plan | undefined> {
       ok.disabled = !next;
       if (!next) {
         warn.hidden = false;
-        warn.textContent = "Impossibile aggiornare la destinazione. Riapri la finestra Push.";
+        pull.hidden = true;
+        warnText.textContent = "Impossibile aggiornare la destinazione. Riapri la finestra Push.";
         return;
       }
       plan = next;
@@ -98,8 +109,9 @@ function pushDialog(root: string, first: Plan): Promise<Plan | undefined> {
       select.value = plan.remote;
       dest.replaceChildren(`${plan.branch} → `, select, ` / ${target}`);
     } else dest.textContent = `${plan.branch} → ${plan.remote}/${target}`;
-    warn.textContent = plan.behind ? `Il branch remoto ha ${plan.behind} commit che non hai: il push sarà rifiutato. Fai prima un pull.` : "";
+    warnText.textContent = plan.behind ? `Il branch remoto ha ${plan.behind} commit che non hai: il push sarà rifiutato. Fai prima un pull.` : "";
     warn.hidden = !plan.behind;
+    pull.hidden = !plan.behind;
     list.replaceChildren(...plan.commits.map((c) => {
       const row = document.createElement("div");
       row.className = "commit-row";
@@ -115,7 +127,7 @@ function pushDialog(root: string, first: Plan): Promise<Plan | undefined> {
   return new Promise((resolve) => {
     dialog.addEventListener("close", () => {
       dialog.remove();
-      resolve(dialog.returnValue === "ok" ? plan : undefined);
+      resolve(dialog.returnValue === "ok" ? plan : dialog.returnValue === "pull" ? "pull" : undefined);
     });
     dialog.showModal();
     ok.focus();

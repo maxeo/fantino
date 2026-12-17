@@ -9,6 +9,8 @@ export interface Alert {
   items?: string[];
   /** Testo completo restituito da Git, per «Dettagli». */
   details?: string;
+  /** Pulsante che chiude il riquadro e fa qualcosa, per esempio «Pull» (REQ-244). */
+  action?: { label: string; run: () => void };
 }
 
 const alerts = new Map<string, Alert>();
@@ -52,13 +54,26 @@ function paint(): void {
     list.append(...a.items.map((i) => span("item", i)));
     box.append(list);
   }
+  const buttons = document.createElement("div");
+  buttons.className = "actions";
+  if (a.action) {
+    const act = document.createElement("button");
+    act.className = "more primary";
+    act.textContent = a.action.label;
+    act.onclick = () => {
+      clearAlert(root);
+      a.action!.run();
+    };
+    buttons.append(act);
+  }
   if (a.details) {
     const more = document.createElement("button");
     more.className = "more";
     more.textContent = "Dettagli";
     more.onclick = () => showDetails(a.title, a.details!);
-    box.append(more);
+    buttons.append(more);
   }
+  if (buttons.childElementCount) box.append(buttons);
 }
 
 /** Finestra con il testo di Git, selezionabile e copiabile. */

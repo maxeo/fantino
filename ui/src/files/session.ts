@@ -220,10 +220,11 @@ export class Files {
     if (this.s) await Promise.all(fileTabs(this.s).map((t) => this.saver.save(t)));
   }
 
-  /** REQ-195: prima del commit si salvano i file scelti; restituisce quelli scritti e quelli rimasti, con il motivo. */
-  async saveFiles(paths: string[]): Promise<{ written: Map<string, string>; failed: string[] }> {
-    const want = new Set(paths);
-    const tabs = this.s && !this.missing ? fileTabs(this.s).filter((t) => want.has(t.path) && this.saver.dirty(t)) : [];
+  /** REQ-195: prima del commit si salvano i file scelti, prima del pull tutti (`paths` assente); restituisce quelli
+   * scritti e quelli rimasti, con il motivo. */
+  async saveFiles(paths?: string[]): Promise<{ written: Map<string, string>; failed: string[] }> {
+    const want = paths && new Set(paths);
+    const tabs = this.s && !this.missing ? fileTabs(this.s).filter((t) => (!want || want.has(t.path)) && this.saver.dirty(t)) : [];
     const ok = await Promise.all(tabs.map((t) => this.saver.save(t)));
     return { written: new Map(tabs.filter((_, i) => ok[i]).map((t) => [t.path, t.version!])), failed: tabs.filter((_, i) => !ok[i]).map(line) };
   }

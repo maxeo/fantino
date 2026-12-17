@@ -1,5 +1,5 @@
 // Il lato Git della finestra per il progetto attivo: area del commit, barra delle operazioni di altri programmi
-// (REQ-198), numeri sulla scheda (REQ-233), menu del branch (REQ-234) e menu «Git» (REQ-302), scorciatoie.
+// (REQ-198), numeri sulla scheda (REQ-233), menu del branch (REQ-234) e menu «Git» (REQ-302), scorciatoie, fetch e pull.
 import { type Change, type Status, el } from "../api";
 import { CommitBox } from "../changes/commitbox";
 import type { ChangesList } from "../changes/list";
@@ -10,6 +10,7 @@ import { BUSY, operationText } from "./api";
 import { runCommit } from "./commit";
 import { busy, busyRoots, paintOp, setupOps } from "./ops";
 import { setupPrompts } from "./prompt";
+import { startFetch, startPull } from "./pull";
 import { startPush } from "./push";
 
 export interface GitViewEvents {
@@ -20,7 +21,8 @@ export interface GitViewEvents {
   problem: () => string | undefined;
   list: ChangesList;
   tabs: Tabs;
-  save: (paths: string[]) => Promise<{ written: Map<string, string>; failed: string[] }>;
+  /** Salva il testo delle schede del progetto attivo: dei file `paths` o, senza, di tutti. */
+  save: (paths?: string[]) => Promise<{ written: Map<string, string>; failed: string[] }>;
   say: (text: string) => void;
   refresh: () => Promise<void>;
   /** Apre la colonna sulla vista Modifiche. */
@@ -82,10 +84,14 @@ export class GitView {
 
   /** Voci del menu del branch e del menu «Git», senza quelle dei blocchi successivi. */
   items(): MenuItem[] {
+    const pull = this.pullBlock();
     const push = this.pushBlock();
+    const fetch = this.fetchBlock();
     const commit = this.commitBlock() ?? this.notGit();
     return [
+      { label: "Pull", keys: "Ctrl+T", disabled: !!pull, title: pull, run: () => void this.pull() },
       { label: "Push...", keys: "Ctrl+Shift+K", disabled: !!push, title: push, run: () => void this.push() },
+      { label: "Fetch", disabled: !!fetch, title: fetch, run: () => void this.fetch() },
       { label: "Commit...", keys: "Ctrl+K", disabled: !!commit, title: commit, run: () => void this.focusMessage() },
     ];
   }
@@ -97,12 +103,18 @@ export class GitView {
     openMenu(at, at, this.items(), () => (this.menuAt = undefined));
   }
 
-  /** Ctrl+K e Ctrl+Shift+K; vero se il tasto è stato usato. Senza Git non hanno effetto (REQ-200). */
+  /** Ctrl+K, Ctrl+Shift+K e Ctrl+T; vero se il tasto è stato usato. Senza Git non hanno effetto (REQ-200). */
   key(e: KeyboardEvent): boolean {
     const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
-    if (!ctrl || e.code !== "KeyK") return false;
+    const pull = e.code === "KeyT" && !e.shiftKey;
+    if (!ctrl || (e.code !== "KeyK" && !pull)) return false;
     if (this.notGit()) return true;
-    if (e.shiftKey) {
+    if (pull) {
+      // REQ-237: lo stesso testo del suggerimento nella barra di stato.
+      const why = this.pullBlock();
+      if (why) this.on.say(why);
+      else void this.pull();
+    } else if (e.shiftKey) {
       const why = this.pushBlock();
       if (why) this.on.say(why);
       else void this.push();
@@ -133,17 +145,55 @@ export class GitView {
     return this.notGit() ?? this.commitBlock() ?? (s.detached ? "Non sei su un branch" : !s.remotes.length ? "Il repository non ha remoti" : undefined);
   }
 
+  /** REQ-198, REQ-237: perché il pull non si può fare adesso. */
+  private pullBlock(): string | undefined {
+    const s = this.on.status();
+    const local = s.upstream !== null && !s.upstream.includes("/");
+    return this.notGit() ?? this.commitBlock() ?? (s.detached ? "Non sei su un branch"
+      : !s.remotes.length && !local ? "Il repository non ha remoti"
+      : !s.upstream && !s.gone ? `Il branch ${s.branch} non ha un branch remoto: fai prima un push` : undefined);
+  }
+
+  /** Il fetch resta disponibile con un'operazione di un altro programma in corso (REQ-198). */
+  private fetchBlock(): string | undefined {
+    const root = this.on.repo()?.root ?? "";
+    return this.notGit() ?? (busy(root) || this.committing.has(root) || this.planning.has(root) ? BUSY
+      : !this.on.status().remotes.length ? "Il repository non ha remoti" : undefined);
+  }
+
+  private async pull(): Promise<void> {
+    const r = this.on.repo();
+    if (!r || this.pullBlock()) return;
+    // Anche mentre si salvano i file, prima dell'operazione, gli altri comandi Git restano disattivati.
+    this.planning.add(r.root);
+    this.paint();
+    try {
+      await startPull(r.root, r.name, { ...this.events(r), save: () => this.on.save() });
+    } finally {
+      this.planning.delete(r.root);
+      this.paint();
+    }
+  }
+
+  private async fetch(): Promise<void> {
+    const r = this.on.repo();
+    if (!r || this.fetchBlock()) return;
+    await startFetch(r.root, r.name, { ...this.events(r), save: async () => ({ failed: [] }) });
+  }
+
   private async push(): Promise<void> {
     const r = this.on.repo();
     if (!r || this.pushBlock()) return;
     this.planning.add(r.root);
     this.paint();
+    let pull = false;
     try {
-      await startPush(r.root, r.name, this.events(r));
+      pull = (await startPush(r.root, r.name, this.events(r))) === "pull";
     } finally {
       this.planning.delete(r.root);
       this.paint();
     }
+    if (pull) await this.pull();
   }
 
   private events(r: { root: string; path: string; name: string }) {
@@ -154,6 +204,7 @@ export class GitView {
       refresh: async () => {
         if (active()) await this.on.refresh().catch((e) => this.on.say("Aggiornamento non riuscito - " + String(e)));
       },
+      pull: () => void this.pull(),
     };
   }
 

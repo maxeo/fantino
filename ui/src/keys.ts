@@ -40,7 +40,7 @@ export function setupKeys(on: KeyEvents): void {
     else if (ctrl && !e.shiftKey && (e.key === "F4" || e.code === "KeyW")) { if (!modal) on.closeTab(); }
     else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) { if (!modal) on.find(e.code === "KeyR"); }
     else if (alt && (e.code === "Digit1" || e.code === "Digit0")) { if (!modal && !busy) on.column(e.code === "Digit0"); }
-    else if (ctrl && e.code === "KeyK") { if (!modal) on.git(e); }
+    else if (ctrl && (e.code === "KeyK" || (e.code === "KeyT" && !e.shiftKey))) { if (!modal) on.git(e); }
     else return;
     hidePanel();
     e.preventDefault();

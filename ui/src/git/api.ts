@@ -1,4 +1,4 @@
-// Operazioni Git eseguite da Fantino: commit e push. Le richieste di password arrivano come eventi.
+// Operazioni Git eseguite da Fantino: commit, fetch, pull e push. Le richieste di password arrivano come eventi.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Change } from "../api";
 
@@ -28,6 +28,23 @@ export type PushError =
   | { kind: "denied"; details: string }
   | { kind: "failed"; message: string; details: string };
 
+export interface Fetched { behind: number; news: boolean; failed: PullError[] }
+export interface Pulled { received: number; files: number; merge: boolean }
+export type PullError =
+  | { kind: "noRemotes" } | { kind: "detached" } | { kind: "cancelled" } | { kind: "locked" } | { kind: "moved" }
+  | { kind: "noUpstream"; branch: string }
+  | { kind: "gone"; upstream: string }
+  | { kind: "operation"; name: string }
+  | { kind: "unreachable"; remote: string; reason: string; details: string }
+  | { kind: "denied"; remote: string; details: string }
+  | { kind: "touched"; files: string[] }
+  | { kind: "conflict"; files: string[] }
+  | { kind: "oldGit"; version: string }
+  | { kind: "identity"; name: string; email: string }
+  | { kind: "failed"; message: string; details: string };
+/** Avanzamento del pull: percentuale del download, poi l'aggiornamento dei file. */
+export type PullStep = { percent: number } | "merging";
+
 /** Domanda di Git per la finestra «Git chiede una risposta» (REQ-202). */
 export interface Prompt { id: number; root: string; project: string; text: string; hidden: boolean }
 
@@ -42,6 +59,18 @@ export function gitPush(root: string, project: string, plan: Plan, progress: (pe
   const channel = new Channel<number>();
   channel.onmessage = progress;
   return invoke<void>("git_push", { root, project, plan, progress: channel });
+}
+
+export function gitFetch(root: string, project: string, progress: (percent: number) => void): Promise<Fetched> {
+  const channel = new Channel<number>();
+  channel.onmessage = progress;
+  return invoke<Fetched>("git_fetch", { root, project, progress: channel });
+}
+
+export function gitPull(root: string, project: string, step: (s: PullStep) => void): Promise<Pulled> {
+  const channel = new Channel<PullStep>();
+  channel.onmessage = step;
+  return invoke<Pulled>("git_pull", { root, project, progress: channel });
 }
 
 /** Testo della barra e dei suggerimenti di REQ-198. */

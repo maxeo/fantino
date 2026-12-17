@@ -7,6 +7,7 @@ pub mod git;
 pub mod nav;
 pub mod preview;
 pub mod process;
+pub mod pull;
 pub mod push;
 pub mod recent;
 pub mod repo;

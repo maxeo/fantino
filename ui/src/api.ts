@@ -15,9 +15,9 @@ export interface Change {
   /** Dimensione e data del file su disco quando l'elenco è stato letto. */
   stamp: string;
 }
-/** `upstream`: branch remoto collegato; `operation`: operazione lasciata a metà da un altro programma. */
+/** `upstream`: branch remoto collegato; `gone`: collegato ma non esiste più; `operation`: operazione lasciata a metà da un altro programma. */
 export interface Status {
-  branch: string; detached: boolean; upstream: string | null; ahead: number; behind: number;
+  branch: string; detached: boolean; upstream: string | null; gone: boolean; ahead: number; behind: number;
   remotes: string[]; operation: string | null; changes: Change[];
 }
 /** Perché lo stato Git non si può leggere. */

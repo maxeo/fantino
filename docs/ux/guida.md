@@ -50,7 +50,7 @@ aggiungi la sua cartella al PATH.
 
 - Ogni progetto aperto ha una scheda nella riga in alto. Fai clic su una scheda per cambiare progetto.
 - La scheda attiva mostra il branch Git accanto al nome e, se ci sono, i commit da inviare («↑2») e da ricevere
-  («↓3»). Un clic sul branch apre il menu del branch con «Push...» e «Commit...».
+  («↓3»). Un clic sul branch apre il menu del branch con «Pull», «Push...», «Fetch» e «Commit...».
 - Mentre in un progetto è in corso un'operazione Git, la sua scheda mostra un segno di attività.
 - Tornando su un progetto ritrovi vista, cartelle aperte, schede dei file e posizione nel testo.
 - Cambiando progetto il testo delle schede si salva.
@@ -255,7 +255,7 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
   quel progetto.
 - Se il progetto non ha modifiche, la vista dice «Nessuna modifica nel progetto corrente».
 
-## Commit e push
+## Commit, pull e push
 
 ### Scegliere i file e fare il commit
 
@@ -279,6 +279,19 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
   «Committa la versione su disco».
 - I file che non scegli restano come li ha preparati l'altro programma.
 
+### Fetch e pull
+
+- «Fetch», nel menu del branch e nel menu «Git», scarica le novità da tutti i remoti e aggiorna il numero ↓ accanto al
+  branch. I tuoi file non cambiano.
+- «Pull» (Ctrl+T) scarica i commit del branch remoto collegato e li porta nel tuo branch. Prima salva i file aperti.
+- Se anche tu hai commit da inviare, Fantino unisce le due parti con un commit di merge. Non usa mai il rebase, anche se
+  Git è configurato per farlo.
+- Le modifiche che non hai ancora committato restano. Se i commit ricevuti toccano proprio quei file, il pull non si fa,
+  nessun file cambia e il riquadro elenca i file.
+- Se i commit ricevuti sono in conflitto con i tuoi, il pull non si fa e tutto resta com'era: Fantino non risolve i
+  conflitti.
+- «Annulla» nella barra di stato ferma il download. Mentre il pull aggiorna i file non si può più annullare.
+
 ### Push
 
 - Premi Ctrl+Shift+K, oppure fai clic sul branch nella scheda e scegli «Push...». La stessa voce è nel menu «Git».
@@ -288,7 +301,7 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
   remoto collegato.
 - Il push non è mai forzato.
 - Durante il push la barra di stato mostra «Push in corso...» e «Annulla». Intanto puoi lavorare e cambiare progetto.
-- Se passi a un altro progetto, la barra di stato indica a quale progetto si riferisce l'esito del commit o del push,
+- Se passi a un altro progetto, la barra di stato indica a quale progetto si riferisce l'esito dell'operazione,
   per esempio «Officina - Commit 3f2a1bc: 4 file».
 
 ### Password e domande di Git
@@ -302,8 +315,8 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 ### Operazioni in corso ed errori
 
 - In un progetto c'è una sola operazione Git di Fantino alla volta.
-- Chiudendo la finestra o il progetto durante un commit, Fantino aspetta la fine e poi chiude. Durante un push puoi
-  scegliere «Interrompi e chiudi».
+- Chiudendo la finestra o il progetto durante un commit, Fantino aspetta la fine e poi chiude. Durante un
+  push, un fetch o il download di un pull puoi scegliere «Interrompi e chiudi».
 - Se un'operazione non riesce, in basso a destra compare un riquadro con il motivo. «Dettagli» mostra il testo completo
   di Git, che puoi selezionare e copiare. La × chiude il riquadro.
 
@@ -340,6 +353,7 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Spazio | Nella vista Modifiche, scegli o togli il file per il commit |
 | Ctrl+K | Scrivi il messaggio del commit |
 | Ctrl+Invio | Nel messaggio, fai il commit |
+| Ctrl+T | Pull |
 | Ctrl+Shift+K | Push |
 | Alt+trascinamento | Selezione a rettangolo |
 | Alt+Maiusc+frecce | Selezione a rettangolo da tastiera |
@@ -355,7 +369,8 @@ Ctrl+D e Ctrl+G non fanno nulla: in Rider hanno funzioni che Fantino non ha anco
 ## Cosa Fantino non fa ancora
 
 - Creare, rinominare, spostare o eliminare file e cartelle.
-- Pull, fetch, cambio e creazione dei branch, cronologia di Git.
+- Cambio e creazione dei branch, cronologia di Git.
+- Risolvere i conflitti di un merge.
 - Scartare le modifiche di un file.
 - Confronto affiancato.
 - Sostituire testo in più file insieme.
@@ -433,10 +448,21 @@ cima al file.
 
 ### «Push rifiutato»
 
-- «Il branch remoto ha commit che non hai»: qualcun altro ha fatto push prima di te. Fai prima un pull, per ora dal
-  terminale o da Rider, poi ripeti il push.
+- «Il branch remoto ha commit che non hai»: qualcun altro ha fatto push prima di te. Premi «Pull» nel
+  riquadro, poi ripeti il push.
 - «Push rifiutato da origin»: il server non accetta il push, per esempio perché il branch è protetto. «Dettagli»
   mostra il messaggio del server.
+
+### «Pull non fatto»
+
+- «I commit ricevuti cambiano file che hai modificato»: fai il commit di quei file, poi ripeti il pull.
+- «I commit ricevuti sono in conflitto con i tuoi»: le stesse righe sono cambiate da tutte e due le parti. Fai il merge
+  con un altro programma, per esempio Rider o il terminale.
+- «Per unire i commit ricevuti con i tuoi serve Git 2.38 o successivo»: aggiorna Git.
+
+### «Il branch remoto non esiste più»
+
+- Qualcuno ha eliminato sul remoto il branch collegato al tuo. Un push lo crea di nuovo.
 
 ### «Accesso negato» o «Impossibile raggiungere»
 

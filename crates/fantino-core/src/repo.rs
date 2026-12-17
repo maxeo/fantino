@@ -67,6 +67,8 @@ pub struct Head {
     pub detached: bool,
     /// Branch remoto collegato, per esempio `origin/main`; assente anche se non esiste più.
     pub upstream: Option<String>,
+    /// Il branch remoto collegato è configurato ma non esiste più, per esempio eliminato sul remoto.
+    pub gone: bool,
     pub ahead: u32,
     pub behind: u32,
     /// File con una versione preparata diversa sia dall'ultimo commit sia dal disco, percorsi dalla radice.
@@ -107,6 +109,7 @@ pub fn parse_status(bytes: &[u8]) -> Head {
             h.conflicts.insert(f.splitn(11, ' ').last().unwrap_or("").to_string());
         }
     }
+    h.gone = upstream.is_some() && h.upstream.is_none();
     h
 }
 
@@ -131,7 +134,7 @@ u UU N... 100644 100644 100644 100644 a b c in conflitto.cs\0";
         assert!(h.conflicts.contains("in conflitto.cs") && h.conflicts.len() == 1);
         // Branch remoto collegato che non esiste più: niente numeri.
         let h = parse_status(b"# branch.oid abc\0# branch.head lavoro\0# branch.upstream origin/lavoro\0");
-        assert_eq!((h.upstream, h.ahead), (None, 0));
+        assert_eq!((h.upstream, h.ahead, h.gone), (None, 0, true));
         let h = parse_status(b"# branch.oid abc\0# branch.head (detached)\0");
         assert!(h.detached && h.branch.is_empty());
     }

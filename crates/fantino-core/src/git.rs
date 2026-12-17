@@ -142,6 +142,8 @@ pub struct Status {
     pub detached: bool,
     /// Branch remoto collegato, per esempio `origin/main` (REQ-233).
     pub upstream: Option<String>,
+    /// Il branch remoto collegato non esiste più (REQ-237).
+    pub gone: bool,
     pub ahead: u32,
     pub behind: u32,
     pub remotes: Vec<String>,
@@ -195,6 +197,7 @@ pub fn status(root: &Path) -> Result<Status, GitError> {
             branch: head.branch,
             detached: head.detached,
             upstream: head.upstream,
+            gone: head.gone,
             ahead: head.ahead,
             behind: head.behind,
             remotes: String::from_utf8_lossy(&remotes).lines().map(str::to_string).collect(),
