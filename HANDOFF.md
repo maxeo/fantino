@@ -100,7 +100,7 @@ Si riprende solo quando lo dice l'utente.
 - Licenze delle DLL Roslyn incluse con netcoredbg, prima di una release della fase 3.
 
 **Limiti noti:**
-- l'installer di Windows (`installer/setup.iss`, Inno Setup) si compila ma non è ancora stato provato; rispetto ai requisiti, se WebView2 manca si ferma con un avviso invece di installarlo (REQ-405), non aggiunge Fantino al PATH (REQ-406) e chiude Fantino a forza se è aperto (REQ-408);
+- installer di Windows (`installer/setup.iss`, Inno Setup): provati installazione, aggiornamento, PATH, Fantino aperto e disinstallazione, e lo scaricamento di Git e WebView2; l'installazione vera di Git e WebView2 va ancora provata su un PC che non li ha. La versione di Git è fissata in cima al file;
 - il rpm non è provato;
 - avviso del linker di Windows sui manifest multipli;
 - su Linux, senza `RENAME_NOREPLACE`, rinominare e spostare danno errore;

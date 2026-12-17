@@ -14,6 +14,11 @@
 #define AppId          "{{F810C3F3-8362-4938-B65D-814DA55A5EBC}"
 #define MyAppRegKey    "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Copy(AppId, 2, Len(AppId) - 1) + "_is1"
 
+; Git per Windows da installare se manca: per cambiare versione si aggiornano tutti e tre i valori (SHA-256 dalla release).
+#define GitVersion "2.56.1"
+#define GitUrl     "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe"
+#define GitSha256  "4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f"
+
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0-dev"
 #endif
@@ -57,11 +62,10 @@ OutputBaseFilename=fantino-{#MyAppVersion}-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 
-; Chiude Fantino se è aperto: senza "force" l'aggiornamento si ferma sull'errore
-; "L'installazione non è riuscita a chiudere automaticamente tutte le applicazioni".
-CloseApplications=force
-; Fantino viene riavviato dalla voce [Run], non dal Restart Manager: evita la doppia istanza.
-RestartApplications=no
+; Fantino aperto: lo si chiede di chiudere nel codice (REQ-408), senza mai terminarlo, così non si perde testo non salvato.
+CloseApplications=no
+; Avvisa Windows che il PATH è cambiato, all'installazione e alla disinstallazione (REQ-406).
+ChangesEnvironment=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -72,6 +76,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+; Programmi che mancano: compaiono qui e nel riepilogo solo se servono. WebView2 è obbligatorio e non si può togliere.
+#define MissingGroup "Programmi che mancano su questo computer: saranno scaricati e installati solo per il tuo utente"
+Name: "webview2"; Description: "Microsoft Edge WebView2 (obbligatorio: disegna l'interfaccia di Fantino)"; GroupDescription: "{#MissingGroup}"; Check: not HasWebView2
+Name: "git"; Description: "Git {#GitVersion} (circa 72 MB: serve per modifiche, commit, branch e cronologia)"; GroupDescription: "{#MissingGroup}"; Check: not HasGit
 
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -94,16 +102,82 @@ const
   SHCNF_IDLIST       = $0000;
   // Chiave del runtime WebView2 Evergreen, la stessa letta da Tauri.
   WebView2Key = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  // Indirizzo fisso di Microsoft per l'Evergreen Bootstrapper.
+  WebView2Url = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+  EnvironmentKey = 'Environment';
+
+var
+  DownloadPage: TDownloadWizardPage;
+  // Programmi installati insieme a Fantino, per la pagina finale.
+  InstalledToo: string;
 
 procedure SHChangeNotify(wEventId: LongInt; uFlags: Cardinal; dwItem1, dwItem2: Cardinal);
   external 'SHChangeNotify@shell32.dll stdcall';
+function SetEnvironmentVariable(Name, Value: string): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+// PATH dell'utente senza la cartella indicata; le altre voci restano come sono.
+function PathWithout(Path, Dir: string): string;
+var
+  Item: string;
+  P: Integer;
+begin
+  Result := '';
+  while Path <> '' do
+  begin
+    P := Pos(';', Path);
+    if P = 0 then
+      P := Length(Path) + 1;
+    Item := Copy(Path, 1, P - 1);
+    Delete(Path, 1, P);
+    if (Item <> '') and (CompareText(RemoveBackslashUnlessRoot(Item), RemoveBackslashUnlessRoot(Dir)) <> 0) then
+    begin
+      if Result <> '' then
+        Result := Result + ';';
+      Result := Result + Item;
+    end;
+  end;
+end;
+
+// Aggiunge in fondo al PATH dell'utente la cartella di Fantino, o la toglie (REQ-406).
+procedure UpdatePath(Add: Boolean);
+var
+  OldPath, NewPath: string;
+begin
+  // Se il PATH c'è ma non si legge, non lo si tocca: scriverlo cancellerebbe le altre voci.
+  if not RegQueryStringValue(HKCU, EnvironmentKey, 'Path', OldPath) then
+  begin
+    if RegValueExists(HKCU, EnvironmentKey, 'Path') then
+      Exit;
+    OldPath := '';
+  end;
+  NewPath := PathWithout(OldPath, ExpandConstant('{app}'));
+  if Add then
+  begin
+    if NewPath <> '' then
+      NewPath := NewPath + ';';
+    NewPath := NewPath + ExpandConstant('{app}');
+  end;
+  if NewPath <> OldPath then
+    if not RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', NewPath) then
+      Log('PATH dell''utente non aggiornato');
+end;
 
 // A fine installazione avvisa la shell che le icone sono cambiate, così i collegamenti
 // rileggono l'icona incorporata nell'exe invece di quella in cache.
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
+    UpdatePath(True);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    UpdatePath(False);
 end;
 
 // Restituisce la cartella di un'installazione precedente, se c'è, altrimenti quella proposta.
@@ -127,7 +201,7 @@ begin
 end;
 
 // Fantino disegna l'interfaccia con WebView2. Su Windows 11 c'è sempre; su Windows 10 di
-// solito sì, ma se manca l'installazione andrebbe a buon fine e Fantino non si aprirebbe.
+// solito sì; se manca lo installa InstallWebView2.
 function HasWebView2(): Boolean;
 begin
   Result := HasWebView2Value(HKLM, 'SOFTWARE\WOW6432Node\' + WebView2Key)
@@ -135,16 +209,159 @@ begin
          or HasWebView2Value(HKCU, 'Software\' + WebView2Key);
 end;
 
-function InitializeSetup(): Boolean;
+// Vero se Git si trova nel PATH, dove lo cerca Fantino, o se risulta installato.
+function HasGit(): Boolean;
+var
+  Dir: string;
+begin
+  Result := FileSearch('git.exe', GetEnv('PATH')) <> '';
+  if not Result then
+    if RegQueryStringValue(HKLM64, 'SOFTWARE\GitForWindows', 'InstallPath', Dir) or RegQueryStringValue(HKCU, 'Software\GitForWindows', 'InstallPath', Dir) then
+      Result := FileExists(AddBackslash(Dir) + 'cmd\git.exe');
+end;
+
+procedure InitializeWizard();
+begin
+  DownloadPage := CreateDownloadPage('Installazione dei programmi che mancano', 'Fantino ne ha bisogno: vengono scaricati dai siti ufficiali e installati solo per il tuo utente.', nil);
+  DownloadPage.AbortButton.Caption := 'Interrompi';
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  I: Integer;
+begin
+  // WebView2 si vede nell'elenco, ma non si può togliere.
+  if CurPageID = wpSelectTasks then
+    for I := 0 to WizardForm.TasksList.Items.Count - 1 do
+      if Pos('Microsoft Edge WebView2', WizardForm.TasksList.ItemCaption[I]) = 1 then
+      begin
+        WizardForm.TasksList.Checked[I] := True;
+        WizardForm.TasksList.ItemEnabled[I] := False;
+      end;
+  if (CurPageID = wpFinished) and (InstalledToo <> '') then
+  begin
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + 'Installati insieme a Fantino: ' + InstalledToo + '.';
+    WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel);
+  end;
+end;
+
+// Scarica un programma mostrando l'avanzamento e lo installa in silenzio. Restituisce il motivo se non riesce.
+function DownloadAndRun(Name, Url, FileName, Sha256, Params: string): string;
+var
+  Code: Integer;
+begin
+  Result := '';
+  DownloadPage.Clear;
+  DownloadPage.Add(Url, FileName, Sha256);
+  DownloadPage.SetText('Scaricamento di ' + Name + '...', '');
+  DownloadPage.Show;
+  try
+    try
+      DownloadPage.Download;
+      DownloadPage.SetText('Installazione di ' + Name + ' in corso: può durare qualche minuto...', '');
+      DownloadPage.ProgressBar.Style := npbstMarquee;
+      DownloadPage.AbortButton.Visible := False;
+      if not Exec(ExpandConstant('{tmp}\') + FileName, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+        Result := SysErrorMessage(Code)
+      else if Code <> 0 then
+        Result := 'codice ' + IntToStr(Code);
+    except
+      Result := GetExceptionMessage;
+    end;
+  finally
+    DownloadPage.ProgressBar.Style := npbstNormal;
+    DownloadPage.AbortButton.Visible := True;
+    DownloadPage.Hide;
+  end;
+end;
+
+procedure AddInstalled(Name: string);
+begin
+  if InstalledToo = '' then
+    InstalledToo := Name
+  else
+    InstalledToo := InstalledToo + ' e ' + Name;
+end;
+
+// WebView2 è indispensabile (REQ-405): se non si installa, l'installazione di Fantino si ferma con questo motivo.
+function InstallWebView2(): string;
+begin
+  Result := DownloadAndRun('Microsoft Edge WebView2', WebView2Url, 'MicrosoftEdgeWebview2Setup.exe', '', '/silent /install');
+  if HasWebView2() then
+  begin
+    Result := '';
+    AddInstalled('Microsoft Edge WebView2');
+    Exit;
+  end;
+  if Result = '' then
+    Result := 'installazione non riuscita';
+  Result := 'Impossibile installare Microsoft Edge WebView2, che serve a Fantino: ' + Result + #13#10#13#10
+          + 'Controlla la connessione e riprova, oppure installalo da https://developer.microsoft.com/microsoft-edge/webview2.';
+end;
+
+// Senza Git Fantino funziona, ma senza le funzioni Git (REQ-167): se non si installa, si avvisa e si continua.
+procedure InstallGit();
+var
+  Dir, Reason: string;
+begin
+  Dir := ExpandConstant('{userpf}\Git');
+  // L'installer di Git chiederebbe l'amministratore a chi può averlo: così resta nell'utente corrente.
+  SetEnvironmentVariable('__COMPAT_LAYER', 'RunAsInvoker');
+  Reason := DownloadAndRun('Git', '{#GitUrl}', 'GitSetup.exe', '{#GitSha256}', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /DIR="' + Dir + '"');
+  SetEnvironmentVariable('__COMPAT_LAYER', '');
+  if FileExists(Dir + '\cmd\git.exe') then
+  begin
+    // Fantino avviato dalla pagina finale eredita questo PATH, letto prima dell'installazione di Git.
+    SetEnvironmentVariable('PATH', GetEnv('PATH') + ';' + Dir + '\cmd');
+    AddInstalled('Git {#GitVersion}');
+    Exit;
+  end;
+  if Reason = '' then
+    Reason := 'installazione non riuscita';
+  SuppressibleMsgBox('Git non è stato installato: ' + Reason + #13#10#13#10
+    + 'Fantino si installa lo stesso, ma senza le funzioni Git finché non lo installi da https://git-scm.com.', mbInformation, MB_OK, IDOK);
+end;
+
+// Vero se Fantino è in esecuzione da questa cartella: Windows non lascia scrivere un eseguibile in uso.
+function FantinoIsRunning(): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := False;
+  if not FileExists(ExpandConstant('{app}\{#MyAppExeName}')) then
+    Exit;
+  try
+    Stream := TFileStream.Create(ExpandConstant('{app}\{#MyAppExeName}'), fmOpenReadWrite or fmShareDenyNone);
+    Stream.Free;
+  except
+    Result := True;
+  end;
+end;
+
+// Chiede di chiudere Fantino finché non è chiuso; falso se l'utente annulla o se l'installazione è silenziosa.
+function FantinoClosed(Action: string): Boolean;
 begin
   Result := True;
-  if HasWebView2() then
-    Exit;
+  while FantinoIsRunning() do
+    if SuppressibleMsgBox('Fantino è aperto. Chiudilo e premi «Riprova» per continuare ' + Action + '.', mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+    begin
+      Result := False;
+      Exit;
+    end;
+end;
 
-  Result := False;
-  MsgBox('Per usare Fantino serve "Microsoft Edge WebView2 Runtime", che non risulta installato'
-       + ' su questo computer.' + #13#10#13#10
-       + 'Scaricalo da https://developer.microsoft.com/microsoft-edge/webview2 (versione'
-       + ' "Evergreen Bootstrapper"), installalo e riavvia questa installazione.',
-       mbCriticalError, MB_OK);
+function PrepareToInstall(var NeedsRestart: Boolean): string;
+begin
+  Result := '';
+  if not FantinoClosed('l''installazione') then
+    Result := 'Fantino è ancora aperto: chiudilo e ripeti l''installazione.'
+  else if not HasWebView2() then
+    Result := InstallWebView2();
+  if (Result = '') and WizardIsTaskSelected('git') and not HasGit() then
+    InstallGit();
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := FantinoClosed('la disinstallazione');
 end;
