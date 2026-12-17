@@ -1,5 +1,5 @@
-// REQ-184: l'eseguibile mostra icon.ico, con il riquadro bianco; la finestra aperta conserva l'icona senza riquadro,
-// aggiunta come seconda risorsa che icon.rs carica come Tauri carica la prima. Il numero più alto lascia icon.ico
+// REQ-184: l'eseguibile mostra icon.ico, con la parte bassa chiara; la finestra aperta sceglie secondo la barra, e quella
+// con la parte bassa scura è aggiunta come seconda risorsa che icon.rs carica come Tauri carica la prima. Il numero più alto lascia icon.ico
 // come icona del file.
 const WINDOW_ICON: u16 = 32513;
 

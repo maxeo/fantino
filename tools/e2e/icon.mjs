@@ -1,5 +1,4 @@
-// Prova REQ-184: l'eseguibile ha l'icona con il riquadro bianco, la finestra aperta quella senza riquadro, uguale a
-// prima; su Linux restano icon.png e icon-scuro.png (solo Windows).
+// Prova REQ-184: l'eseguibile ha l'icona senza riquadro con la parte bassa chiara, la finestra aperta segue la barra; su Linux restano icon.png e icon-scuro.png (solo Windows).
 // Uso: FANTINO_EXE=target/prova-veloce/release/fantino.exe node tools/e2e/icon.mjs
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,7 +28,7 @@ const window = entries(join(ICONS, "finestra.ico"));
 // icon.png, usata su Linux, è la voce da 256 pixel dell'icona della finestra: le due restano la stessa immagine.
 check("REQ-184 l'icona della finestra è quella di sempre, uguale a icon.png", window.find((e) => e.size === 256)?.png.equals(readFileSync(join(ICONS, "icon.png"))));
 
-/** Con PowerShell e System.Drawing: trasparenza in alto al centro, dove c'è il riquadro e non il disegno. */
+/** Con PowerShell e System.Drawing: trasparenza in alto al centro, dove non c'è disegno, e luce della parte bassa. */
 const PS = `
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -43,6 +42,7 @@ public static class W {
 }
 '@
 function Top($h) { $b = [System.Drawing.Icon]::FromHandle($h).ToBitmap(); $b.GetPixel([int]($b.Width / 2), [int]($b.Height / 25)).A }
+function Low($h) { $b = [System.Drawing.Icon]::FromHandle($h).ToBitmap(); [int]($b.GetPixel([int]($b.Width * 0.24), [int]($b.Height * 0.6)).GetBrightness() * 100) }
 function Pixels($h) { $b = [System.Drawing.Icon]::FromHandle($h).ToBitmap(); (0..($b.Height - 1) | % { $y = $_; (0..($b.Width - 1) | % { $b.GetPixel($_, $y).ToArgb() }) -join ',' }) -join ';' }
 $exe = $env:ICONA_EXE
 $mod = [W]::LoadLibraryEx($exe, [IntPtr]::Zero, 2)
@@ -52,6 +52,7 @@ $out = @{ count = [W]::ExtractIconEx($exe, -1, $null, $null, 0) }
 $first = [IntPtr[]]::new(1)
 [void][W]::ExtractIconEx($exe, 0, $first, $null, 1)
 $out.exe = Top $first[0]
+$out.low = Low $first[0]
 $out.window = Top ([W]::LoadImage($mod, [IntPtr]32513, 1, 32, 32, 0))
 $out.sameAsBefore = (Pixels ([W]::LoadImage($mod, [IntPtr]32513, 1, $big, $big, 0))) -eq (Pixels ([System.Drawing.Icon]::new($env:ICONA_PRIMA, $big, $big).Handle))
 if ($env:ICONA_PID) {
@@ -71,7 +72,7 @@ const inspect = (pid) => JSON.parse(execFileSync("powershell", ["-NoProfile", "-
 }));
 
 const r = inspect();
-check("REQ-184 l'eseguibile ha due icone, la prima con il riquadro bianco", r.count === 2 && r.exe === 255, JSON.stringify(r));
+check("REQ-184 l'eseguibile ha due icone, la prima senza riquadro e con la parte bassa chiara", r.count === 2 && r.exe === 0 && r.low > 80, JSON.stringify(r));
 check("REQ-184 la seconda, per la finestra, senza riquadro e uguale all'icona di prima", r.window === 0 && r.sameAsBefore, JSON.stringify(r));
 
 const base = mkdtempSync(join(tmpdir(), "fantino-icona-"));

@@ -1,6 +1,5 @@
-// Genera crates/fantino-app/icons/icon.ico, l'icona dell'eseguibile (REQ-184), da fantino-riquadro.svg, senza
-// programmi esterni. Legge solo ciò che usa quel file: `rect` con `rx`, `fill`, `stroke` e `stroke-width`, `g` con
-// `transform="translate(x y) scale(s)"` e `path` con `fill`, `fill-rule` e comandi M, L, H, V, Q, C e Z.
+// Genera crates/fantino-app/icons/icon.ico, l'icona dell'eseguibile (REQ-184), da fantino-scuro.svg, senza programmi
+// esterni. Legge solo ciò che usa quel file: `path` con `fill`, `fill-rule` e comandi M, L, H, V, Q, C e Z.
 // Uso: node tools/icon.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
@@ -55,45 +54,9 @@ function polygons(d) {
   return out;
 }
 
-/** Rettangolo con gli angoli arrotondati, allargato di `grow` per lato. */
-function roundRect(x, y, w, h, r, grow) {
-  [x, y, w, h, r] = [x - grow, y - grow, w + 2 * grow, h + 2 * grow, Math.max(r + grow, 0)];
-  const pts = [];
-  const corner = (cx, cy, from) => {
-    for (let k = 0; k <= 12; k++) {
-      const a = ((from + (k * 90) / 12) * Math.PI) / 180;
-      pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
-    }
-  };
-  corner(x + w - r, y + r, -90);
-  corner(x + w - r, y + h - r, 0);
-  corner(x + r, y + h - r, 90);
-  corner(x + r, y + r, 180);
-  return [pts];
-}
-
 /** Forme da dipingere in ordine: poligoni, regola di riempimento e colore. */
 function shapes(svg) {
-  const out = [];
-  let move = [0, 0, 1];
-  for (const tag of svg.match(/<(?:rect|path|g)\b[^>]*>/g)) {
-    if (tag.startsWith("<rect")) {
-      const [x, y, w, h, r] = ["x", "y", "width", "height", "rx"].map((n) => Number(attr(tag, n) ?? 0));
-      const stroke = attr(tag, "stroke");
-      const half = stroke ? Number(attr(tag, "stroke-width")) / 2 : 0;
-      if (stroke) out.push({ polys: roundRect(x, y, w, h, r, half), even: false, rgb: color(stroke) });
-      out.push({ polys: roundRect(x, y, w, h, r, -half), even: false, rgb: color(attr(tag, "fill")) });
-    } else if (tag.startsWith("<g")) {
-      const t = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)\s*scale\(([-\d.]+)\)/.exec(attr(tag, "transform") ?? "");
-      if (!t) throw new Error(`trasformazione non gestita: ${tag}`);
-      move = t.slice(1).map(Number);
-    } else {
-      const [tx, ty, s] = move;
-      const polys = polygons(attr(tag, "d")).map((p) => p.map(([x, y]) => [tx + x * s, ty + y * s]));
-      out.push({ polys, even: attr(tag, "fill-rule") === "evenodd", rgb: color(attr(tag, "fill")) });
-    }
-  }
-  return out;
+  return svg.match(/<path\b[^>]*>/g).map((tag) => ({ polys: polygons(attr(tag, "d")), even: attr(tag, "fill-rule") === "evenodd", rgb: color(attr(tag, "fill")) }));
 }
 
 /** Copertura di ogni pixel, da 0 a 1. */
@@ -161,7 +124,7 @@ function render(svg, size) {
   return png(size, rgba);
 }
 
-const svg = readFileSync(join(DIR, "fantino-riquadro.svg"), "utf8");
+const svg = readFileSync(join(DIR, "fantino-scuro.svg"), "utf8");
 const images = SIZES.map((s) => render(svg, s));
 const head = Buffer.alloc(6 + 16 * SIZES.length);
 head.writeUInt16LE(1, 2);

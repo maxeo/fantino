@@ -1,11 +1,11 @@
 //! Icona della finestra secondo la barra del sistema: se è scura, la parte bassa della F è chiara.
-//! La finestra non ha il riquadro bianco dell'eseguibile (REQ-184).
+//! L'icona dell'eseguibile ha sempre la parte bassa chiara (REQ-184).
 use tauri::{Manager, WebviewWindow, WindowEvent, image::Image, include_image};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 const ON_DARK: Image<'_> = include_image!("icons/icon-scuro.png");
 
-/// Icona su barra chiara: su Windows quella senza riquadro, aggiunta da build.rs, alla misura che Tauri sceglie per
+/// Icona su barra chiara: su Windows quella con la parte bassa scura, aggiunta da build.rs, alla misura che Tauri sceglie per
 /// l'icona predefinita; altrove l'icona predefinita, icons/icon.png.
 #[cfg(windows)]
 fn light(window: &WebviewWindow) -> Option<Image<'_>> {
