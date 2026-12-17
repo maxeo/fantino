@@ -3,7 +3,7 @@ import { type Change, type Repo, copyPath, filesExist, showInFolder, span } from
 import { counts } from "../changes/filerow";
 import { type MenuItem, addMenu } from "../menu/context";
 import { type Move, movedPath } from "./entryapi";
-import { icon } from "./icons";
+import { icon, setMains } from "./icons";
 import { parentOf } from "./names";
 import { type Node, Nodes } from "./nodes";
 import { Picks } from "./picks";
@@ -88,6 +88,7 @@ export class Tree {
     this.cancel();
     this.kids.clear();
     this.nodes = new Nodes(repo);
+    setMains(repo.files);
     if (fresh) {
       this.expanded = new Set(["sln", "root"]);
       this.selected = "";
@@ -270,9 +271,11 @@ export class Tree {
     const l = this.rows.item(i);
     if (key === "ArrowDown") this.select(i < 0 ? 0 : Math.min(i + 1, n - 1));
     else if (key === "ArrowUp") this.select(i < 0 ? 0 : Math.max(i - 1, 0));
+    else if (key === "Home" || key === "End") this.select(key === "Home" ? 0 : n - 1);
     else if (!l) return key === "ArrowRight" || key === "ArrowLeft" || key === "Enter";
     else if (key === "ArrowRight") {
       if (l.node.children && !l.open) this.toggle(l);
+      else if (!l.node.children) this.select(i + 1);
       else if ((this.rows.item(i + 1)?.depth ?? 0) > l.depth) this.select(i + 1);
     } else if (key === "ArrowLeft") {
       if (l.open) this.toggle(l);
@@ -429,7 +432,7 @@ export class Tree {
       mark.textContent = node.name.slice(node.match, end);
       name.append(node.name.slice(0, node.match), mark, node.name.slice(end));
     }
-    row.append(arrow, icon(node.icon, node.name), name);
+    row.append(arrow, icon(node.icon, node.path ?? node.name), name);
     if (node.note) row.append(span("note", node.note));
     const change = node.path ? this.changes.get(this.pathKey(node.path)) : undefined;
     if (node.path) row.dataset.path = node.path;

@@ -38,7 +38,6 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 **Requisiti segnati «(da fare)» il 17/12**, su richiesta dell'utente:
 - File non leggibili aperti in una scheda con informazioni per tipo, anche nel confronto (REQ-103, REQ-189, REQ-165).
-- Albero e schede: icone dei gruppi di file (form, componenti, pagine, finestre), «Chiudi tutte» nel menu della scheda, Inizio e Fine e freccia destra nell'albero.
 - Impostazioni e aggiornamenti nella fase 3.
 
 **Regola nuova sulla lingua** (`docs/piano.md`): il codice e la sua struttura vanno in inglese, cioè cartelle, file, identificatori, test, script e pipeline. Interfaccia, commenti, commit e documenti restano in italiano. Cartelle, file, script, test Rust e strumento di navigazione la rispettano dal 17/12. Restano in italiano i contenuti d'esempio scritti dentro le prove (`tools/e2e/*.mjs` e `nav/tests_*.rs`), i nomi dei job e delle variabili nella pipeline e il segno `// vai` dei casi di navigazione, descritto in REQ-581.

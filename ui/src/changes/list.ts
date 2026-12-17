@@ -250,11 +250,15 @@ export class ChangesList {
     };
     if (key === "ArrowDown") step(1);
     else if (key === "ArrowUp") step(-1);
-    else if (!l) return key === "ArrowRight" || key === "ArrowLeft" || key === "Enter";
+    else if (key === "Home" || key === "End") {
+      const all = Array.from({ length: this.rows.length }, (_, j) => j).filter(usable);
+      if (all.length) this.select(all[key === "Home" ? 0 : all.length - 1]);
+    } else if (!l) return key === "ArrowRight" || key === "ArrowLeft" || key === "Enter";
     else if (key === "ArrowRight") {
       if (l.kind === "project" && !l.open) this.toggle(l.other);
       else if (l.kind === "folder" && !l.open) this.toggleFolder(l);
       else if (l.kind === "project" || l.kind === "folder") this.select(i + 1);
+      else step(1);
     } else if (key === "ArrowLeft") {
       if (l.kind === "project" && l.open) this.toggle(l.other);
       else if (l.kind === "folder" && l.open) this.toggleFolder(l);

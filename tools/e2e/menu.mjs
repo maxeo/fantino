@@ -147,6 +147,15 @@ await launchApp({ repo: projects[0], out: base, recent: projects, data: join(bas
   await key("t", { ctrl: true, shift: true });
   await sleep(100);
   check("REQ-185 niente da riaprire", (await js(`qs("#status").textContent`)) === "Nessuna scheda da riaprire");
+  await js(`qs(".ftab").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); byText("#menu button", "Chiudi tutte").click()`);
+  await until(`ftabs() === "" && !document.body.inert`);
+  for (const n of ["c.txt", "b.txt", "a.txt"]) {
+    await key("t", { ctrl: true, shift: true });
+    await until(`active() === "${n}"`);
+  }
+  check("REQ-177 «Chiudi tutte», e le schede si riaprono una alla volta", (await js(`ftabs()`)) === "a.txt,b.txt,c.txt", await js(`ftabs()`));
+  await js(`[...document.querySelectorAll(".ftab")].find((t) => t.textContent.includes("b.txt")).click()`);
+  await until(`active() === "b.txt"`);
   await key("w", { ctrl: true });
   await until(`ftabs() === "a.txt,c.txt" && !document.body.inert`);
   await js(`openRow("b.txt")`);

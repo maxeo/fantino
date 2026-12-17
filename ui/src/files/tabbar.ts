@@ -119,6 +119,7 @@ export interface TabMenuEvents {
   history?: MenuItem;
   close: () => void;
   others: () => void;
+  all: () => void;
 }
 
 /** Menu del clic destro di una scheda. */
@@ -131,5 +132,6 @@ export function tabMenu(t: Tab, on: TabMenuEvents): MenuItem[] {
     ...(on.history ? [on.history] : []),
     { label: "Chiudi", keys: "Ctrl+W", separator: true, run: on.close },
     { label: "Chiudi le altre", disabled: on.alone, run: on.others },
+    { label: "Chiudi tutte", run: on.all },
   ];
 }

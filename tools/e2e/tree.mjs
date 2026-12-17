@@ -47,6 +47,7 @@ const HELPERS = `
   window.say = () => qs("#status").textContent;
   window.alertText = () => qs("#alert").hidden ? "" : [...document.querySelectorAll("#alert .title, #alert .text, #alert .item")].map((e) => e.textContent).join("|");
   window.row = (n) => [...document.querySelectorAll("#tree .rows > .row")].find((r) => r.querySelector(".label").textContent === n);
+  window.shape = (n) => { const i = row(n).querySelector(".ic"); return i.dataset.shape + " " + i.className.split(" ").pop(); };
   window.sel = () => qs("#tree .row.sel .label")?.textContent ?? "";
   window.names = () => [...document.querySelectorAll("#tree .row .label")].map((e) => e.textContent).join("|");
   window.dialog = () => qs("dialog.entry[open]");
@@ -97,6 +98,12 @@ await launchApp({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(
   await key("Escape");
   await toggle("App");
   await until(`!!row("Ordini.razor")`);
+  await toggle("Vecchio");
+  await until(`!!row("Scheda.cs")`);
+  check("REQ-188 icone di componente e form, con il colore del linguaggio", (await js(`shape("Ordini.razor") + "|" + shape("Scheda.cs")`)) === "component purple|form green", await js(`shape("Ordini.razor") + "|" + shape("Scheda.cs")`));
+  await shot("albero-icone");
+  await toggle("Vecchio");
+  await until(`!row("Scheda.cs")`);
   await context("note.txt");
   check("REQ-273 menu di un file", (await js(`menu().join("|")`)) === "Rinomina... Maiusc+F6|Sposta... F6|Elimina Canc|Mostra cronologia|Copia percorso|Mostra nella cartella", await js(`menu().join("|")`));
   await shot("albero-menu");

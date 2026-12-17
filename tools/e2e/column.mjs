@@ -193,6 +193,13 @@ async function steps({ js, until, cdp, type, closes }) {
   check("REQ-77 freccia giù sposta la riga attiva", (await js(`c.sel()`)) === "Ordini.cs", await js(`c.sel()`));
   await press("ArrowUp");
   check("REQ-77 freccia su sposta la riga attiva", (await js(`c.sel()`)) === "Nuovo.cs", await js(`c.sel()`));
+  await press("ArrowRight");
+  check("REQ-77 freccia destra su un file va alla riga dopo", (await js(`c.sel()`)) === "Ordini.cs", await js(`c.sel()`));
+  await press("End");
+  const end = await js(`c.sel()`);
+  await press("Home");
+  check("REQ-77 Inizio e Fine", (await js(`c.sel()`)) === (await rows())[0] && end === (await rows()).at(-1), end);
+  await js(`c.row("Nuovo.cs").click()`);
   await press("ArrowLeft");
   check("REQ-77 freccia sinistra va alla cartella che contiene la riga", (await js(`c.sel()`)) === "Officina.Dati");
   await press("ArrowUp");
@@ -325,6 +332,11 @@ async function steps({ js, until, cdp, type, closes }) {
   await press("Enter");
   await until(`c.active() === "Nuovo.cs (modifiche)"`);
   check("REQ-77 nella vista Modifiche frecce e Invio aprono il confronto", true);
+  await js(`document.getElementById("tree").focus()`);
+  await press("End");
+  const bottom = await js(`c.sel()`);
+  await press("Home");
+  check("REQ-77 Inizio e Fine nella vista Modifiche", !!bottom && (await js(`c.sel()`)) !== bottom, bottom);
   writeFileSync(join(repo, "Officina.Dati/Nuovo.cs"), "class Nuovo { int esterno; }\n");
   await until(`[...document.querySelectorAll("#editor .cm-line")].some((l) => l.textContent.includes("esterno"))`).catch(() => {});
   check("REQ-168 il confronto aperto si aggiorna quando il file cambia fuori", await js(`[...document.querySelectorAll("#editor .cm-line")].some((l) => l.textContent.includes("esterno"))`));

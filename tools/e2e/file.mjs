@@ -321,7 +321,7 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   check("REQ-11 Incolla non cambia scheda di destinazione", await js(`!t.text().includes("incolla in ritardo")`));
   await js(`document.querySelector(".ftab").click()`);
   check("REQ-14 nessun menu sulla barra di stato", (await js(`t.menu(document.querySelector("footer"))`)).length === 0);
-  check("REQ-177 menu della scheda", JSON.stringify(await js(`t.menu(document.querySelector(".ftab"))`)) === JSON.stringify(["Copia percorso", "Mostra nella cartella", "Mostra cronologia", "ChiudiCtrl+W", "Chiudi le altre"]));
+  check("REQ-177 menu della scheda", JSON.stringify(await js(`t.menu(document.querySelector(".ftab"))`)) === JSON.stringify(["Copia percorso", "Mostra nella cartella", "Mostra cronologia", "ChiudiCtrl+W", "Chiudi le altre", "Chiudi tutte"]));
   await js(`t.closeMenu()`);
   await key("f", { ctrl: true, shift: true });
   await until(`document.getElementById("search").open`);

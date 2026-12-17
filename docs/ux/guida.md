@@ -86,7 +86,8 @@ scrivi il percorso completo dell'eseguibile, oppure aggiungi la sua cartella al 
 
 - Alt+1 porta lo stato attivo nell'albero. Premuto di nuovo dall'albero, chiude la colonna e torna al file.
 - Freccia su e freccia giù cambiano riga.
-- Freccia destra apre la cartella, freccia sinistra la chiude o sale alla cartella che la contiene.
+- Freccia destra apre la cartella, freccia sinistra la chiude o sale alla cartella che la contiene. Inizio e Fine vanno
+  alla prima e all'ultima riga.
 - Esc torna al file senza chiudere la colonna.
 
 ### Creare, rinominare, spostare ed eliminare
@@ -147,7 +148,8 @@ scrivi il percorso completo dell'eseguibile, oppure aggiungi la sua cartella al 
 - Due file con lo stesso nome mostrano in grigio la cartella che li distingue.
 - Chiudi una scheda con la ×, con il tasto centrale, con Ctrl+W o con Ctrl+F4.
 - Ctrl+Shift+T riapre l'ultima scheda chiusa, nello stesso punto del file. Premilo ancora per riaprire quelle prima.
-- Con il clic destro su una scheda trovi «Copia percorso», «Mostra nella cartella», «Chiudi» e «Chiudi le altre».
+- Con il clic destro su una scheda trovi «Copia percorso», «Mostra nella cartella», «Chiudi», «Chiudi le altre» e
+  «Chiudi tutte».
 - Se le schede non entrano nella riga, scorri con la rotella oppure usa «⌄» a destra per vedere tutti i file aperti.
 - Un lucchetto accanto al nome indica un file in sola lettura. Passa il mouse sul lucchetto per vedere il motivo.
 - Un file più grande di 10 MB chiede conferma prima di aprirsi e si apre in sola lettura.

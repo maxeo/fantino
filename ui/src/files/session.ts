@@ -212,9 +212,10 @@ export class Files {
     if (t) await closing(() => this.close(t));
   }
 
-  private async closeOthers(keep: Tab): Promise<void> {
+  /** Senza `keep` si chiudono tutte; resta aperta quella di cui si annulla la conferma. */
+  private async closeOthers(keep?: Tab): Promise<void> {
     for (const t of [...(this.s?.tabs ?? [])]) if (t !== keep) await this.close(t);
-    await this.activate(keep);
+    if (keep) await this.activate(keep);
   }
 
   /** Salva il testo delle schede del progetto attivo: cambio di progetto, finestra non più attiva. */
@@ -486,7 +487,7 @@ export class Files {
     return tabMenu(t, {
       history: t.root === this.s.project.root ? this.on.history(t.path) : undefined,
       missing: this.missing, alone: this.s.tabs.length < 2, status: this.on.status,
-      close: () => void closing(() => this.close(t)), others: () => void closing(() => this.closeOthers(t)),
+      close: () => void closing(() => this.close(t)), others: () => void closing(() => this.closeOthers(t)), all: () => void closing(() => this.closeOthers()),
     });
   }
 }

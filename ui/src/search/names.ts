@@ -137,7 +137,7 @@ export class NameSearch {
     name.append(f.name.slice(done));
     const dir = span("dir", f.path.slice(0, Math.max(f.path.lastIndexOf("/"), 0)));
     row.title = f.path;
-    row.append(icon("file", f.name), name, dir);
+    row.append(icon("file", f.path), name, dir);
     row.onclick = () => this.select(i);
     row.ondblclick = () => this.accept();
     return row;
