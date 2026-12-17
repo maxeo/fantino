@@ -3,7 +3,7 @@
 import { el } from "../api";
 import { confirm } from "../dialogs/confirm";
 import { clearAlert } from "./alert";
-import { gitCancel } from "./api";
+import { BUSY, gitCancel } from "./api";
 
 interface Running {
   /** Nome nella barra di stato, per esempio «Push». */
@@ -30,6 +30,7 @@ export function setupOps(on: { root: () => string | undefined; changed: () => vo
 
 /** Esegue `work` come operazione del progetto `root`; il riquadro di avviso precedente sparisce (REQ-193). */
 export async function track<T>(root: string, project: string, name: string, cancellable: boolean, work: (progress: (p: number) => void) => Promise<T>): Promise<T> {
+  if (running.has(root)) throw BUSY;
   let end = () => {};
   const r: Running = { name, cancellable, project, done: new Promise((ok) => (end = ok)) };
   running.set(root, r);

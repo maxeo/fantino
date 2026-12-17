@@ -28,6 +28,12 @@ pub fn locate(root: &Path) -> Option<Place> {
 }
 
 impl Place {
+    /// Nei worktree i riferimenti dei branch e gli hook sono condivisi.
+    pub fn common_dir(&self) -> PathBuf {
+        std::fs::read_to_string(self.git_dir.join("commondir"))
+            .map(|s| self.git_dir.join(s.trim_end())).unwrap_or_else(|_| self.git_dir.clone())
+    }
+
     /// Percorso di `root` dentro la repository, con `/` e la barra finale; vuoto alla radice.
     pub fn prefix(&self, root: &Path) -> String {
         let rel = crate::files::relative(&self.top, root);

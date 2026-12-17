@@ -21,6 +21,7 @@ export class ProjectMenu {
   /** Voci dei progetti mostrate e quella scelta con le frecce. */
   private items: HTMLButtonElement[] = [];
   private at = 0;
+  private request = 0;
 
   constructor(private current: () => string, private open: (path: string) => void) {
     const button = el("btn-project");
@@ -62,17 +63,22 @@ export class ProjectMenu {
     this.menu.style.left = `${Math.max(8, Math.min(anchor.getBoundingClientRect().left, innerWidth - 460))}px`;
     openPanel(this.menu, area, onClose);
     this.find.focus();
-    this.list = await recents();
-    this.draw();
+    const request = ++this.request;
+    const list = await recents();
+    if (request !== this.request) return;
+    const selected = this.items[this.at]?.dataset.path;
+    this.list = list;
+    this.draw(selected);
   }
 
   /** Restano i progetti che contengono tutte le parole scritte, nel nome o nel percorso. */
-  private draw(): void {
+  private draw(selected?: string): void {
     const words = this.find.value.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = this.list.filter((p) => words.every((w) => `${p.name}\n${p.path}`.toLowerCase().includes(w)));
     const item = (p: Recent) => {
       const b = document.createElement("button");
       b.className = "project";
+      b.dataset.path = p.path;
       const text = document.createElement("div");
       text.append(span("name", p.name), span("dir", p.path));
       b.append(avatar(p.name), text);
@@ -87,7 +93,7 @@ export class ProjectMenu {
       ...(others.length ? [span("section", "Recenti"), ...others] : []),
       ...(shown.length || !words.length ? [] : [span("empty", "Nessun progetto trovato")]),
     );
-    this.choose(0);
+    this.choose(this.items.findIndex((b) => b.dataset.path === selected));
   }
 
   private choose(i: number): void {

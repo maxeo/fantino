@@ -7,6 +7,7 @@ import { LOCKED, type Plan, type PushError, gitPush, operationText, pushPlan } f
 import { track } from "./ops";
 
 export interface PushEvents {
+  active: () => boolean;
   status: (text: string) => void;
   refresh: () => Promise<void>;
 }
@@ -20,16 +21,18 @@ export async function startPush(root: string, project: string, on: PushEvents): 
     return report(root, "origin", e, on);
   }
   // REQ-243: niente da inviare, la finestra non si apre.
-  if (!plan.new && !plan.total) return on.status(`Niente da inviare: ${plan.branch} è allineato a ${plan.remote}/${plan.target}`);
+  if (!on.active()) return;
+  if (!plan.new && !plan.link && !plan.total && !plan.behind) return on.status(`Niente da inviare: ${plan.branch} è allineato a ${plan.remote}/${plan.target}`);
   const chosen = await pushDialog(root, plan);
-  if (!chosen) return;
+  if (!chosen || !on.active()) return;
   try {
     await track(root, project, "Push", true, (p) => gitPush(root, project, chosen, p));
     on.status(`Push completato: ${chosen.total} commit su ${chosen.remote}/${chosen.target}`);
   } catch (e) {
     report(root, chosen.remote, e, on);
   }
-  await on.refresh();
+  // Lo stato viene riletto anche dal watcher. Il risultato è già disponibile e si può riprovare.
+  void on.refresh();
 }
 
 function report(root: string, remote: string, e: unknown, on: PushEvents): void {
@@ -75,9 +78,16 @@ function pushDialog(root: string, first: Plan): Promise<Plan | undefined> {
   const select = document.createElement("select");
   select.append(...first.remotes.map((r) => new Option(r, r)));
   select.onchange = async () => {
+    ok.disabled = true;
     const asked = select.value;
     const next = await pushPlan(root, asked).catch(() => undefined);
-    if (next && select.value === asked && dialog.open) {
+    if (select.value === asked && dialog.open) {
+      ok.disabled = !next;
+      if (!next) {
+        warn.hidden = false;
+        warn.textContent = "Impossibile aggiornare la destinazione. Riapri la finestra Push.";
+        return;
+      }
       plan = next;
       draw();
     }

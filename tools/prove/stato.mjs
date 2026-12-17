@@ -57,6 +57,15 @@ async function steps({ js, click, until, key, type, cdp }) {
   console.log("OK REQ-180 menu da tastiera ed Esc");
   await click("#btn-project");
   await until('qs("#projects:popover-open .project")');
+  await key("Escape");
+  await js('delay(r => Array.isArray(r) && r.some(p => p?.name === "Secondo" && p.root))');
+  await click("#btn-project");
+  await until("!!window.release");
+  await key("ArrowDown");
+  await js('window.chosen = qs("#projects .sel"); release()');
+  await until('qs("#projects .sel") !== chosen');
+  assert.equal(await js('qs("#projects .sel .name")?.textContent'), "Secondo");
+  console.log("OK REQ-181 la risposta tardiva dei recenti conserva la scelta fatta con le frecce");
   await click("#projects .project", "Secondo");
   await until('active("Secondo")');
   await change("Primo");

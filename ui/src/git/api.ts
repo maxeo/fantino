@@ -2,7 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Change } from "../api";
 
-/** File scelto per il commit; `stamp` assente per i file appena salvati da Fantino. */
+/** File scelto per il commit; `stamp` con la versione per i file appena salvati da Fantino. */
 export interface Pick { path: string; oldPath: string | null; kind: Change["kind"]; stamp: string | null }
 export interface Committed { hash: string; changed: string[]; index: string | null }
 export type CommitError =
@@ -16,7 +16,7 @@ export type CommitError =
 
 export interface PushLine { hash: string; author: string; time: number; subject: string }
 export interface Plan {
-  branch: string; remote: string; target: string; new: boolean; choose: boolean; remotes: string[];
+  head: string; destination: string; branch: string; remote: string; target: string; new: boolean; link: boolean; choose: boolean; remotes: string[];
   commits: PushLine[]; total: number; behind: number;
 }
 export type PushError =
@@ -31,8 +31,8 @@ export type PushError =
 /** Domanda di Git per la finestra «Git chiede una risposta» (REQ-202). */
 export interface Prompt { id: number; root: string; project: string; text: string; hidden: boolean }
 
-export const gitCommit = (root: string, project: string, message: string, files: Pick[]) =>
-  invoke<Committed>("git_commit", { root, project, message, files });
+export const gitCommit = (root: string, project: string, branch: string, message: string, files: Pick[]) =>
+  invoke<Committed>("git_commit", { root, project, branch, message, files });
 export const setIdentity = (root: string, name: string, email: string) => invoke<void>("git_set_identity", { root, name, email });
 export const pushPlan = (root: string, remote: string | null) => invoke<Plan>("git_push_plan", { root, remote });
 export const gitCancel = (root: string) => invoke<void>("git_cancel", { root });

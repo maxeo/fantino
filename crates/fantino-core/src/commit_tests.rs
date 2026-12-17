@@ -193,3 +193,169 @@ fn progetto_in_una_sottocartella() {
     commit(&r.env, &sotto, "sotto", &chosen).unwrap();
     assert_eq!(r.git(&["show", "--name-only", "--format=", "HEAD"]).trim(), "sotto/x.txt");
 }
+
+#[test]
+fn indice_isolato_e_residui_intatti() {
+    let dir = temp("indici");
+    let a = temporary(&dir).unwrap();
+    fs::write(a.join("index"), "residuo").unwrap();
+    let b = temporary(&dir).unwrap();
+    assert_ne!(a, b);
+    assert_eq!(fs::read_to_string(a.join("index")).unwrap(), "residuo");
+}
+
+#[test]
+fn conserva_lo_stage_concorrente_e_quello_dei_file_aggiunti_da_hook() {
+    let r = base("commit-stage-hook");
+    r.write("a.txt", "a nuovo\n");
+    r.write("b.txt", "preparato\n");
+    r.git(&["add", "b.txt"]);
+    r.write("b.txt", "su disco\n");
+    r.hook("pre-commit", "git add b.txt");
+    let done = commit(&r.env, &r.dir, "msg", &picks(&r, &["a.txt"])).unwrap();
+    assert!(done.index.is_some());
+    assert_eq!(r.git(&["show", ":b.txt"]), "preparato\n");
+    assert_eq!(r.git(&["show", ":a.txt"]), "a nuovo\n");
+    r.write("a.txt", "secondo\n");
+    r.hook("pre-commit", "echo concorrente > a.txt\nunset GIT_INDEX_FILE\ngit add a.txt");
+    let done = commit(&r.env, &r.dir, "msg", &picks(&r, &["a.txt"])).unwrap();
+    assert!(done.index.is_some());
+    assert_eq!(r.git(&["show", ":a.txt"]), "concorrente\n");
+}
+
+/// Un `git status` o uno stage di altri file durante il commit non impediscono di allineare l'indice.
+#[test]
+fn indice_riscritto_da_altri_durante_il_commit() {
+    let r = base("commit-indice-riscritto");
+    r.write("a.txt", "a nuovo\n");
+    r.write("b.txt", "b nuovo\n");
+    r.hook("pre-commit", "unset GIT_INDEX_FILE\ntouch -d 2001-01-01 c.txt\ngit status > /dev/null\ngit add b.txt");
+    let done = commit(&r.env, &r.dir, "msg", &picks(&r, &["a.txt"])).unwrap();
+    assert_eq!(done.index, None);
+    assert_eq!(r.git(&["diff", "--cached", "--name-only"]).trim(), "b.txt");
+    assert_eq!(r.git(&["show", ":a.txt"]), "a nuovo\n");
+}
+
+/// Con molti file il filtro di ognuno si esegue una volta sola, e gli altri si preparano comunque in parallelo.
+#[test]
+fn filtro_eseguito_una_volta_con_molti_file() {
+    let r = base("commit-filtro-molti");
+    r.write(".gitattributes", "*.dat filter=conta\n");
+    r.git(&["config", "filter.conta.clean", "echo x >> .git/volte; cat"]);
+    for i in 0..300 {
+        r.write(&format!("molti/{i}.txt"), &format!("{i}\n"));
+    }
+    r.write("uno.dat", "dati\n");
+    let all: Vec<Pick> = git::status(&r.dir).unwrap().changes.into_iter().map(pick).collect();
+    let _ = fs::remove_file(r.dir.join(".git/volte"));
+    let prepared = r.dir.join(".git/prova-indice");
+    let place = repo::locate(&r.dir).unwrap();
+    prepare(&Git { top: &r.dir, env: &r.env }, &place, &r.dir, &all, Some("HEAD"), &prepared).unwrap();
+    assert_eq!(fs::read_to_string(r.dir.join(".git/volte")).unwrap().lines().count(), 1);
+}
+
+#[test]
+fn cambio_branch_o_file_dopo_il_salvataggio() {
+    let r = base("commit-conferma");
+    r.write("a.txt", "salvato\n");
+    let mut files = picks(&r, &["a.txt"]);
+    files[0].stamp = Some(format!("version:{}", crate::document::version(&r.dir, "a.txt").unwrap().unwrap()));
+    r.git(&["checkout", "-qb", "altro"]);
+    assert_eq!(commit_on(&r.env, &r.dir, "msg", &files, Some("main")), Err(CommitError::Moved));
+    r.write("a.txt", "cambiato\n");
+    assert!(matches!(commit(&r.env, &r.dir, "msg", &files), Err(CommitError::Changed { .. })));
+}
+
+#[test]
+fn firma_fallita_con_hook_presente() {
+    let r = base("firma-hook");
+    r.write("a.txt", "nuovo\n");
+    r.hook("pre-commit", "exit 0");
+    r.git(&["config", "commit.gpgSign", "true"]);
+    r.git(&["config", "gpg.program", "fantino-gpg-inesistente"]);
+    assert!(matches!(commit(&r.env, &r.dir, "msg", &picks(&r, &["a.txt"])), Err(CommitError::Failed { .. })));
+}
+
+#[test]
+fn worktree_con_hook_comune_e_intento_di_aggiungere() {
+    let r = base("commit-worktree");
+    let dir = r.dir.parent().unwrap().join("secondo");
+    r.git(&["worktree", "add", "-qb", "secondo", dir.to_str().unwrap()]);
+    let place = repo::locate(&dir).unwrap();
+    assert_eq!(place.common_dir().canonicalize().unwrap(), r.dir.join(".git").canonicalize().unwrap());
+    r.hook("pre-commit", "exit 1");
+    fs::write(dir.join("x"), "test").unwrap();
+    r.git_in(&dir, &["add", "-N", "x"]);
+    let files: Vec<_> = git::status(&dir).unwrap().changes.into_iter().map(pick).collect();
+    assert_eq!(files.len(), 1);
+    assert!(matches!(commit(&r.env, &dir, "msg", &files), Err(CommitError::Hook { .. })));
+    r.hook("pre-commit", "exit 0");
+    commit(&r.env, &dir, "msg", &files).unwrap();
+    assert_eq!(r.git_in(&dir, &["show", "HEAD:x"]), "test");
+}
+
+#[test]
+fn canali_ereditati_da_un_figlio() {
+    let r = base("canali");
+    r.hook("post-commit", "sleep 5 &");
+    let mut c = process::command(&r.dir, &r.env);
+    c.args(["commit", "--allow-empty", "-m", "prova"]);
+    let t = std::time::Instant::now();
+    let out = process::run(c, None, None, |_| {}).unwrap();
+    assert!(out.ok && out.text().contains("prova"));
+    assert!(t.elapsed().as_secs() < 4);
+}
+
+#[test]
+fn sottomodulo_solo_se_cambia_il_commit() {
+    let r = base("commit-modulo");
+    let sub = Repo::new(r.dir.parent().unwrap().join("origine"), true);
+    sub.write("x", "uno");
+    sub.git(&["add", "x"]);
+    sub.git(&["commit", "-qm", "base"]);
+    r.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.dir.to_str().unwrap(), "modulo"]);
+    r.git(&["commit", "-qm", "modulo"]);
+    r.write("modulo/x", "due");
+    assert!(picks(&r, &["modulo"]).is_empty());
+    let dir = r.dir.join("modulo");
+    r.git_in(&dir, &["commit", "-qam", "due"]);
+    let files = picks(&r, &["modulo"]);
+    assert_eq!(files.len(), 1);
+    r.git_in(&dir, &["commit", "--allow-empty", "-qm", "tre"]);
+    assert!(matches!(commit(&r.env, &r.dir, "msg", &files), Err(CommitError::Changed { .. })));
+    commit(&r.env, &r.dir, "msg", &picks(&r, &["modulo"])).unwrap();
+    assert_eq!(r.git(&["rev-parse", "HEAD:modulo"]), r.git_in(&dir, &["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn filtro_clean_sotto_cartella_e_sparse_checkout() {
+    let r = base("commit-filtro");
+    r.write("nascosta/file", "resta");
+    r.write("visibile/.gitattributes", "*.txt filter=prova\n");
+    r.git(&["add", "."]);
+    r.git(&["commit", "-qm", "cartelle"]);
+    r.git(&["sparse-checkout", "set", "visibile"]);
+    r.git(&["config", "filter.prova.clean", "tr a-z A-Z"]);
+    r.git(&["config", "filter.prova.required", "true"]);
+    r.git(&["config", "core.autocrlf", "true"]);
+    r.write("visibile/x.txt", "test\r\n");
+    let dir = r.dir.join("visibile");
+    let files: Vec<_> = git::status(&dir).unwrap().changes.into_iter().map(pick).collect();
+    commit(&r.env, &dir, "msg", &files).unwrap();
+    assert_eq!(r.git(&["show", "HEAD:visibile/x.txt"]), "TEST\n");
+    assert_eq!(r.git(&["show", "HEAD:nascosta/file"]), "resta");
+    assert!(!r.dir.join("nascosta/file").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn modi_eseguibili_e_collegamenti() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let r = base("commit-modi");
+    fs::set_permissions(r.dir.join("a.txt"), fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("a.txt", r.dir.join("link")).unwrap();
+    commit(&r.env, &r.dir, "modi", &picks(&r, &["a.txt", "link"])).unwrap();
+    assert!(r.git(&["ls-tree", "HEAD", "a.txt"]).starts_with("100755"));
+    assert!(r.git(&["ls-tree", "HEAD", "link"]).starts_with("120000"));
+    assert_eq!(r.git(&["show", "HEAD:link"]), "a.txt");
+}

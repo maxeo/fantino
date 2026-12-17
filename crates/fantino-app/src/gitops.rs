@@ -52,7 +52,8 @@ struct Running<'a> {
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        self.ops.running.lock().unwrap().remove(&self.op.root);
+        let mut running = self.ops.running.lock().unwrap();
+        running.remove(&self.op.root);
         let ended: Vec<u64> = self.ops.prompts.lock().unwrap().iter().filter(|(_, (r, _))| *r == self.op.root).map(|(id, _)| *id).collect();
         for id in ended {
             if let Some((_, tx)) = self.ops.prompts.lock().unwrap().remove(&id) {
@@ -84,12 +85,18 @@ impl Ops {
 
     /// Mostra la domanda e aspetta la risposta, l'annullamento o la fine dell'operazione.
     fn ask(&self, handle: &AppHandle, token: &str, text: &str) -> Option<String> {
-        let op = self.running.lock().unwrap().values().find(|o| o.token == token)?.clone();
+        let running = self.running.lock().unwrap();
+        let op = running.values().find(|o| o.token == token)?.clone();
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let (tx, rx) = mpsc::channel();
         self.prompts.lock().unwrap().insert(id, (op.root.clone(), tx));
+        drop(running);
         let shown = text.starts_with("Username") || text.contains("(yes/no");
-        let _ = handle.emit("git-prompt", Prompt { id, root: op.root.clone(), project: op.project.clone(), text: text.trim().to_string(), hidden: !shown });
+        if handle.emit("git-prompt", Prompt { id, root: op.root.clone(), project: op.project.clone(), text: text.trim().to_string(), hidden: !shown }).is_err() {
+            self.prompts.lock().unwrap().remove(&id);
+            op.cancel.cancel();
+            return None;
+        }
         let start = Instant::now();
         let answer = loop {
             match rx.recv_timeout(Duration::from_millis(250)) {
@@ -109,11 +116,11 @@ impl Ops {
 }
 
 #[tauri::command(async)]
-pub fn git_commit(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, message: String, files: Vec<Pick>) -> Result<Committed, CommitError> {
+pub fn git_commit(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, branch: String, message: String, files: Vec<Pick>) -> Result<Committed, CommitError> {
     let fail = |message: String| CommitError::Failed { message, details: String::new() };
     let root = app.known(&root).map_err(fail)?;
     let (_running, env) = ops.begin(&handle, root.clone(), project).map_err(fail)?;
-    commit::commit(&env, &root, &message, &files)
+    commit::commit_on(&env, &root, &message, &files, Some(&branch))
 }
 
 #[tauri::command(async)]
@@ -141,7 +148,8 @@ pub fn git_push(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathB
 /// «Annulla» nella barra di stato, «Interrompi e chiudi», «Annulla» nella richiesta di password.
 #[tauri::command]
 pub fn git_cancel(ops: State<Ops>, root: PathBuf) {
-    if let Some(op) = ops.running.lock().unwrap().get(&root) {
+    let op = ops.running.lock().unwrap().get(&root).cloned();
+    if let Some(op) = op {
         op.cancel.cancel();
     }
 }

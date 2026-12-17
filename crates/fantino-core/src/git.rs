@@ -154,6 +154,12 @@ pub struct Status {
 pub fn stamp(path: &Path) -> String {
     match std::fs::symlink_metadata(path) {
         Ok(m) => {
+            // In un sottomodulo viene committato il riferimento, non la data della cartella.
+            if m.is_dir() && path.join(".git").exists() {
+                if let Ok(id) = git(path, &["rev-parse", "--verify", "HEAD"]) {
+                    return String::from_utf8_lossy(&id).trim().to_owned();
+                }
+            }
             let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
             format!("{}:{}.{:09}", m.len(), t.as_secs(), t.subsec_nanos())
         }
@@ -164,7 +170,7 @@ pub fn stamp(path: &Path) -> String {
 /// Branch e differenze tra l'ultimo commit e i file su disco, in stage o no.
 pub fn status(root: &Path) -> Result<Status, GitError> {
     std::thread::scope(|s| {
-        let head = s.spawn(|| git(root, &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no", "--ignore-submodules"]));
+        let head = s.spawn(|| git(root, &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]));
         let others = s.spawn(|| git(root, &["ls-files", "--others", "--exclude-standard", "-z"]));
         let remotes = s.spawn(|| git(root, &["remote"]));
         let mut changes = tracked(root)?;
@@ -201,7 +207,7 @@ pub fn status(root: &Path) -> Result<Status, GitError> {
 /// Modifiche ai file già conosciuti da git.
 fn tracked(root: &Path) -> Result<BTreeMap<String, Change>, GitError> {
     const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-    let diff = |base| git(root, &["diff", "--relative", "--no-ext-diff", "-M", "-z", "--raw", "--numstat", base]);
+    let diff = |base| git(root, &["diff", "--relative", "--no-ext-diff", "--ignore-submodules=dirty", "-M", "-z", "--raw", "--numstat", base]);
     // Senza ancora un commit HEAD non esiste.
     let bytes = diff("HEAD").or_else(|_| diff(EMPTY_TREE))?;
     Ok(parse_diff(&bytes))

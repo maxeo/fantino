@@ -10,17 +10,18 @@ import { track } from "./ops";
 export interface CommitRequest {
   root: string;
   project: string;
+  branch: string;
   message: string;
   files: Change[];
 }
 
 export interface CommitEvents {
   /** Salva il testo dei file; restituisce quelli scritti e quelli rimasti non salvati, con il motivo. */
-  save: (paths: string[]) => Promise<{ written: Set<string>; failed: string[] }>;
+  save: (paths: string[]) => Promise<{ written: Map<string, string>; failed: string[] }>;
   status: (text: string) => void;
   /** Rilegge lo stato Git: elenco, colori, schede. */
   refresh: () => Promise<void>;
-  running: (on: boolean) => void;
+  active: () => boolean;
   /** Commit riuscito: il messaggio del progetto si svuota. */
   done: () => void;
 }
@@ -43,6 +44,7 @@ function alertFor(e: CommitError | string): Alert {
 export async function runCommit(r: CommitRequest, on: CommitEvents): Promise<void> {
   const saved = await on.save(r.files.map((c) => c.path));
   if (saved.failed.length) return showAlert(r.root, failed("Alcuni file non si possono salvare", { items: saved.failed }));
+  if (!on.active()) return;
   const prepared = r.files.filter((c) => c.prepared);
   if (prepared.length && !(await confirm({
     title: "Alcuni file hanno una versione preparata da un altro programma",
@@ -50,13 +52,12 @@ export async function runCommit(r: CommitRequest, on: CommitEvents): Promise<voi
     note: "Il commit conterrà i file come sono su disco; la versione preparata da un altro programma andrà persa.",
     ok: "Committa la versione su disco",
   }))) return;
-  // I file appena salvati da Fantino sono già stati controllati dal salvataggio (REQ-99).
-  const picks = r.files.map((c) => ({ path: c.path, oldPath: c.oldPath, kind: c.kind, stamp: saved.written.has(c.path) ? null : c.stamp }));
+  // Dopo il salvataggio vale la versione scritta, anche se la conferma arriva più tardi.
+  const picks = r.files.map((c) => ({ path: c.path, oldPath: c.oldPath, kind: c.kind, stamp: saved.written.has(c.path) ? "version:" + saved.written.get(c.path) : c.stamp }));
   for (;;) {
-    on.running(true);
+    if (!on.active()) return;
     try {
-      const done = await track(r.root, r.project, "Commit", false, () => gitCommit(r.root, r.project, r.message, picks));
-      on.running(false);
+      const done = await track(r.root, r.project, "Commit", false, () => gitCommit(r.root, r.project, r.branch, r.message, picks));
       on.done();
       await on.refresh();
       const during = done.changed.length ? `, ${done.changed.join(", ")} ${done.changed.length > 1 ? "sono cambiati" : "è cambiato"} durante il commit: controlla la cronologia` : "";
@@ -64,11 +65,10 @@ export async function runCommit(r: CommitRequest, on: CommitEvents): Promise<voi
       on.status(`Commit ${done.hash}: ${picks.length} file${during}${index}`);
       return;
     } catch (e) {
-      on.running(false);
       const err = e as CommitError;
-      if (err?.kind === "identity") {
+      if (err?.kind === "identity" && on.active()) {
         const id = await askIdentity(err.name, err.email);
-        if (!id) return;
+        if (!id || !on.active()) return;
         try {
           await setIdentity(r.root, id.name, id.email);
         } catch (x) {

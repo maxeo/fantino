@@ -213,7 +213,8 @@ async function openColumn(v: string): Promise<void> {
   if (changed) await draw(true);
   else {
     paintStrip();
-    if (!wasOpen) await reveal();
+    if (!wasOpen && v === "changes") showChanges();
+    else if (!wasOpen) await reveal();
   }
 }
 
@@ -270,7 +271,7 @@ async function reloadStatus(): Promise<void> {
   git = now;
   gitProblem = problem;
   // REQ-207: un file uscito dall'elenco, se ricompare, torna scelto per il commit.
-  list.prune(root, git.changes);
+  if (!problem) list.prune(root, git.changes);
   gitView.update();
   el("n-changes").replaceChildren(...totals(git.changes));
   el("st-changes").replaceChildren(...totals(git.changes));

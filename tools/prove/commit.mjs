@@ -141,7 +141,7 @@ await pilota({ repo, out, recent: [repo, other], data }, async ({ js, until, key
   const dialog = await js(`qs("dialog.confirm[open]").textContent`);
   check("REQ-215 conferma con elenco e testo", dialog.includes("Alcuni file hanno una versione preparata da un altro programma") && dialog.includes("b.txt") && dialog.includes("andrà persa") && dialog.includes("Committa la versione su disco"), dialog);
   await key("Escape");
-  await until(`!qs("dialog.confirm[open]")`);
+  await until(`!qs("dialog.confirm[open]") && !qs("#commit-run").disabled`);
   check("REQ-215 «Annulla» non fa il commit", git(repo, "log", "-1", "--format=%s").trim() === "Prima stesura");
   await js(`qs("#status").textContent = ""; qs("#commit-run").click()`);
   await until(`!!qs("dialog.confirm[open]")`);
@@ -193,7 +193,7 @@ await pilota({ repo, out, recent: [repo, other], data }, async ({ js, until, key
   check("REQ-218 finestra «Nome ed email per i commit»", id.includes("Git non sa con quale nome firmare i commit") && id.includes("Scrivi il nome") && id.includes("Scrivi l'email") && await js(`qs("dialog.identity .primary").disabled`), id);
   await type("Anna Rossi");
   await key("Escape");
-  await until(`!qs("dialog.identity[open]")`);
+  await until(`!qs("dialog.identity[open]") && !qs("#commit-run").disabled`);
   check("REQ-218 «Annulla» lascia il messaggio", (await js(`qs("#commit-message").value`)) === "Cambiato sotto");
   await js(`qs("#status").textContent = ""; qs("#commit-run").click()`);
   await until(`!!qs("dialog.identity[open]")`);
@@ -243,6 +243,7 @@ await pilota({ repo, out, recent: [repo, other], data }, async ({ js, until, key
   // REQ-297, REQ-192, REQ-216: hook lento; l'interfaccia resta utilizzabile, si cambia progetto.
   writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nsleep 6\n");
   await js(`window.stop = lag()`);
+  check("REQ-192 doppio clic bloccato già durante il salvataggio", await js(`(() => { qs("#commit-run").click(); return qs("#commit-run").disabled; })()`));
   await js(`qs("#status").textContent = ""; qs("#commit-run").click()`);
   await until(`!qs("#gitop").hidden`);
   check("REQ-192 «Commit in corso...» nella barra di stato, senza «Annulla»", (await js(`qs("#gitop").textContent`)).startsWith("Commit in corso...") && await js(`qs("#gitop button").hidden`));
@@ -250,9 +251,8 @@ await pilota({ repo, out, recent: [repo, other], data }, async ({ js, until, key
   await js(`tab("Nuovo").click()`);
   await until(`qs(".tab.on .name")?.textContent === "Nuovo"`);
   check("REQ-192 la scheda del progetto mostra l'attività", await js(`!!tab("Officina").querySelector(".spin") && qs("#gitop").hidden`));
-  await js(`tab("Officina").click()`);
-  await until(`qs(".tab.on .name")?.textContent === "Officina"`);
-  await until(`/^Commit [0-9a-f]+/.test(say())`);
+  await until(`/^Officina - Commit [0-9a-f]+/.test(say())`);
+  check("REQ-193 il commit in secondo piano indica il progetto", true);
   check("REQ-297 l'interfaccia non si blocca durante l'hook", (await js(`stop()`)) < 250, String(await js(`stop()`)));
   rmSync(join(hooks, "pre-commit"));
 

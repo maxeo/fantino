@@ -7,6 +7,7 @@ use std::{
     process::{Command, Stdio},
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     thread,
+    time::{Duration, Instant},
 };
 
 /// Variabili aggiunte ai comandi, per esempio per le richieste di password o per le prove.
@@ -89,43 +90,66 @@ pub fn run(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, mut li
         finished
     });
     // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
-    let writer = input.and_then(|i| {
-        let mut stdin = child.stdin.take()?;
-        let bytes = i.to_vec();
-        Some(thread::spawn(move || {
-            let _ = stdin.write_all(&bytes);
-        }))
+    if let (Some(bytes), Some(mut stdin)) = (input.map(<[u8]>::to_vec), child.stdin.take()) {
+        thread::spawn(move || { let _ = stdin.write_all(&bytes); });
+    }
+    // Un processo lasciato in esecuzione da un hook può ereditare i canali di Git.
+    // Attendiamo Git, poi solo i dati già in transito, senza aspettare quel processo.
+    enum Event {
+        Data(bool, Vec<u8>),
+        End(std::io::Result<std::process::ExitStatus>),
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let read = |mut pipe: Box<dyn Read + Send>, err| {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let mut buf = [0; 16384];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => if tx.send(Event::Data(err, buf[..n].to_vec())).is_err() { break; },
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+    };
+    read(Box::new(child.stdout.take().unwrap()), false);
+    read(Box::new(child.stderr.take().unwrap()), true);
+    thread::spawn(move || {
+        let status = child.wait();
+        if let Some(f) = tree { f.store(true, Ordering::SeqCst); }
+        let _ = tx.send(Event::End(status));
     });
-    let mut out = child.stdout.take().unwrap();
-    let reader = thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = out.read_to_end(&mut b);
-        b
-    });
-    let mut err = child.stderr.take().unwrap();
-    let mut stderr = Vec::new();
-    let mut buf = [0u8; 4096];
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let mut start = 0;
-    while let Ok(n) = err.read(&mut buf) {
-        if n == 0 {
-            break;
+    // Dopo la fine di Git basta un secondo senza dati per smettere, e comunque dieci in tutto.
+    const QUIET: Duration = Duration::from_secs(1);
+    const LAST: Duration = Duration::from_secs(10);
+    let mut end: Option<(std::io::Result<std::process::ExitStatus>, Instant)> = None;
+    loop {
+        let event = match &end {
+            Some((_, at)) if at.elapsed() >= LAST => break,
+            Some(_) => rx.recv_timeout(QUIET).ok(),
+            None => rx.recv().ok(),
+        };
+        match event {
+            Some(Event::End(status)) => {
+                if let Some(k) = cancel { *k.tree.lock().unwrap() = None; }
+                end = Some((status, Instant::now()));
+            }
+            Some(Event::Data(false, bytes)) => stdout.extend(bytes),
+            Some(Event::Data(true, bytes)) => {
+                stderr.extend(bytes);
+                while let Some(n) = stderr[start..].iter().position(|b| matches!(b, b'\n' | b'\r')) {
+                    line(&String::from_utf8_lossy(&stderr[start..start + n]));
+                    start += n + 1;
+                }
+            }
+            None => break,
         }
-        stderr.extend_from_slice(&buf[..n]);
-        // L'avanzamento di Git riscrive la stessa riga con \r.
-        while let Some(end) = stderr[start..].iter().position(|b| *b == b'\n' || *b == b'\r') {
-            line(&String::from_utf8_lossy(&stderr[start..start + end]));
-            start += end + 1;
-        }
     }
-    let status = child.wait();
-    if let Some(f) = tree {
-        f.store(true, Ordering::SeqCst);
-        *cancel.unwrap().tree.lock().unwrap() = None;
-    }
-    let stdout = reader.join().unwrap_or_default();
-    if let Some(w) = writer {
-        let _ = w.join();
-    }
+    let (status, _) = end.ok_or_else(|| std::io::Error::other("Attesa di Git interrotta"))?;
     Ok(Output { ok: status?.success(), stdout, stderr })
 }
 
@@ -166,10 +190,11 @@ impl Tree {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
         // SAFETY: parametri nulli validi; la maniglia del job si chiude in Drop.
-        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        let mut job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         // SAFETY: maniglie valide del job e del processo appena creato.
-        if !job.is_null() {
-            unsafe { AssignProcessToJobObject(job, child.as_raw_handle()) };
+        if !job.is_null() && unsafe { AssignProcessToJobObject(job, child.as_raw_handle()) } == 0 {
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(job) };
+            job = std::ptr::null_mut();
         }
         resume(child.id());
         Tree { job: job as usize, pid: child.id(), finished: Arc::default() }

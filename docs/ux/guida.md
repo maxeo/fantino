@@ -288,6 +288,8 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
   remoto collegato.
 - Il push non è mai forzato.
 - Durante il push la barra di stato mostra «Push in corso...» e «Annulla». Intanto puoi lavorare e cambiare progetto.
+- Se passi a un altro progetto, la barra di stato indica a quale progetto si riferisce l'esito del commit o del push,
+  per esempio «Officina - Commit 3f2a1bc: 4 file».
 
 ### Password e domande di Git
 

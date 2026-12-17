@@ -225,6 +225,13 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   await until(`qs("#prompts .question")?.textContent.startsWith("Password for")`);
   check("REQ-202 la password non si vede", (await js(`qs("#prompts input").type`)) === "password" && (await js(`qs("#prompts input").value`)) === "");
   await shot("push-password");
+  await key("Enter");
+  await until(`alertText().includes("Accesso negato")`);
+  check("REQ-204 una risposta vuota viene inviata, senza annullare", await js(`say() !== "Push annullato"`));
+  await ask();
+  await type("anna");
+  await key("Enter");
+  await until(`qs("#prompts .question")?.textContent.startsWith("Password for")`);
   await type("sbagliata");
   await key("Enter");
   await until(`alertText().includes("Push non riuscito")`);
@@ -294,6 +301,17 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
 });
 
 server.close();
+
+// Solo il riferimento nella cartella comune cambia, senza scritture nel worktree aperto.
+const work = join(base, "Secondario");
+git(repo, "worktree", "add", "-q", "-b", "secondario", work, "origin/main");
+git(work, "branch", "--set-upstream-to=origin/main");
+await pilota({ repo: work, out, recent: [work], data: join(base, "dati-worktree") }, async ({ until }) => {
+  await until('document.querySelector(".tab.on .branch")?.textContent === "secondario"');
+  git(repo, "update-ref", "refs/remotes/origin/main", "refs/heads/main");
+  await until('document.querySelector(".tab.on .sync")?.textContent === "↓3"');
+  check("REQ-233 il worktree segue i riferimenti condivisi", true);
+});
 for (let i = 0; i < 20; i++) {
   try { rmSync(base, { recursive: true, force: true }); break; } catch { await sleep(500); }
 }

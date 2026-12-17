@@ -138,3 +138,42 @@ fn riconosce_gli_esiti() {
     let ok = Output { ok: true, stdout: b"To /r.git\n*\trefs/heads/main:refs/heads/main\t[new branch]\nDone\n".to_vec(), stderr: vec![] };
     assert_eq!(classify(&ok), Ok(()));
 }
+
+#[test]
+fn non_invia_un_piano_superato() {
+    let (r, bare) = with_remote("push-piano");
+    let p = plan(&r.env, &r.dir, None).unwrap();
+    r.git(&["checkout", "-qb", "altro"]);
+    assert!(matches!(run(&r, &p), Err(PushError::Failed { .. })));
+    r.git(&["checkout", "-q", "main"]);
+    commit(&r, "b", "nuovo");
+    assert!(matches!(run(&r, &p), Err(PushError::Failed { .. })));
+    let p = plan(&r.env, &r.dir, None).unwrap();
+    r.git(&["config", "remote.origin.pushurl", "../diverso.git"]);
+    assert!(matches!(run(&r, &p), Err(PushError::Failed { .. })));
+    assert!(r.git_in(&bare, &["branch"]).is_empty());
+}
+
+#[test]
+fn remoto_locale_push_remote_e_tag_omonimo() {
+    let (r, bare) = with_remote("push-config");
+    r.git(&["config", "branch.main.remote", "."]);
+    r.git(&["config", "branch.main.merge", "refs/heads/locale"]);
+    assert!(plan(&r.env, &r.dir, None).is_err());
+    r.git(&["remote", "add", "mia/copia", bare.to_str().unwrap()]);
+    r.git(&["config", "branch.main.pushRemote", "mia/copia"]);
+    r.git(&["tag", "main"]);
+    let p = plan(&r.env, &r.dir, None).unwrap();
+    assert_eq!((p.branch.as_str(), p.remote.as_str()), ("main", "mia/copia"));
+    run(&r, &p).unwrap();
+    assert_eq!(r.git_in(&bare, &["log", "--format=%s", "refs/heads/main"]).trim(), "base");
+    assert_eq!(r.git(&["config", "branch.main.remote"]).trim(), ".");
+    let next = plan(&r.env, &r.dir, None).unwrap();
+    assert!(!next.new && !next.link && next.total == 0);
+}
+
+#[test]
+fn rifiuto_diverso_da_un_branch_indietro() {
+    let out = Output { ok: false, stdout: b"!\ta:b\t[rejected] (stale info)\n".to_vec(), stderr: vec![] };
+    assert!(matches!(classify(&out), Err(PushError::Rejected { .. })));
+}

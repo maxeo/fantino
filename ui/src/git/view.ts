@@ -20,7 +20,7 @@ export interface GitViewEvents {
   problem: () => string | undefined;
   list: ChangesList;
   tabs: Tabs;
-  save: (paths: string[]) => Promise<{ written: Set<string>; failed: string[] }>;
+  save: (paths: string[]) => Promise<{ written: Map<string, string>; failed: string[] }>;
   say: (text: string) => void;
   refresh: () => Promise<void>;
   /** Apre la colonna sulla vista Modifiche. */
@@ -32,6 +32,7 @@ export class GitView {
   private box: CommitBox;
   /** Progetti con un commit in corso: la loro area del commit è disattivata (REQ-216). */
   private committing = new Set<string>();
+  private planning = new Set<string>();
   private branch?: { root: string; name: string };
   private menuAt?: HTMLElement;
 
@@ -122,7 +123,8 @@ export class GitView {
 
   private commitBlock(): string | undefined {
     const s = this.on.status();
-    return busy(this.on.repo()?.root) ? BUSY : s.operation ? operationText(s.operation) : undefined;
+    const root = this.on.repo()?.root ?? "";
+    return busy(root) || this.committing.has(root) || this.planning.has(root) ? BUSY : s.operation ? operationText(s.operation) : undefined;
   }
 
   /** Perché il push non si può fare adesso (REQ-198, REQ-242, REQ-246). */
@@ -133,7 +135,26 @@ export class GitView {
 
   private async push(): Promise<void> {
     const r = this.on.repo();
-    if (r && !this.pushBlock()) await startPush(r.root, r.name, { status: this.on.say, refresh: this.on.refresh });
+    if (!r || this.pushBlock()) return;
+    this.planning.add(r.root);
+    this.paint();
+    try {
+      await startPush(r.root, r.name, this.events(r));
+    } finally {
+      this.planning.delete(r.root);
+      this.paint();
+    }
+  }
+
+  private events(r: { root: string; path: string; name: string }) {
+    const active = () => this.on.repo()?.path === r.path;
+    return {
+      active,
+      status: (text: string) => this.on.say(active() ? text : r.name + " - " + text),
+      refresh: async () => {
+        if (active()) await this.on.refresh().catch((e) => this.on.say("Aggiornamento non riuscito - " + String(e)));
+      },
+    };
   }
 
   private async commit(): Promise<void> {
@@ -141,16 +162,17 @@ export class GitView {
     const files: Change[] = this.on.list.picked();
     const message = this.box.message.value;
     if (!r || this.notGit() || this.commitBlock() || !files.length || !message.trim()) return;
-    await runCommit({ root: r.root, project: r.name, message, files }, {
-      save: this.on.save,
-      status: this.on.say,
-      refresh: this.on.refresh,
-      running: (on) => {
-        if (on) this.committing.add(r.root);
-        else this.committing.delete(r.root);
-        this.paint();
-      },
-      done: () => this.box.clear(r.path),
-    });
+    this.committing.add(r.root);
+    this.paint();
+    try {
+      await runCommit({ root: r.root, project: r.name, message, files, branch: this.on.status().branch }, {
+        save: this.on.save,
+        ...this.events(r),
+        done: () => this.box.clear(r.path),
+      });
+    } finally {
+      this.committing.delete(r.root);
+      this.paint();
+    }
   }
 }
