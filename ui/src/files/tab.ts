@@ -1,6 +1,6 @@
 // Schede dei file: cosa si ricorda di ognuna.
-import type { Text } from "@codemirror/state";
-import { type Change, type Format, committedText, readFile } from "../api";
+import type { EditorSelection, Text } from "@codemirror/state";
+import { type Change, type Format, type Recent, committedText, readFile } from "../api";
 import type { Scroll, Stash } from "../editor/editor";
 import type { Sides } from "../editor/split";
 
@@ -47,6 +47,14 @@ export interface DiffTab extends Common {
 
 export type Tab = FileTab | DiffTab;
 
+/** Scheda chiusa dall'utente, da riaprire dov'era (REQ-185). */
+export interface Closed { path: string; at: number; scroll?: Scroll; selection?: EditorSelection }
+
+/** Schede di un progetto. */
+export interface Session { project: Recent; tabs: Tab[]; active?: Tab; closed: Closed[] }
+
+export const fileTabs = (s: Session) => s.tabs.filter((t): t is FileTab => t.kind === "file");
+
 /** Testi del confronto con l'ultimo commit (REQ-229, REQ-231). */
 export async function readSides({ root, path, change: c }: DiffTab): Promise<Sides> {
   const after = c.kind === "deleted" ? null : await readFile(root, path);
@@ -69,3 +77,6 @@ export function reason(p: Problem | undefined): string {
   if (p?.kind === "deleted") return "il file è stato eliminato dal disco";
   return p ? `salvataggio non riuscito: ${p.reason}` : "salvataggio non riuscito";
 }
+
+/** Riga di un elenco di file non salvati. */
+export const line = (t: FileTab) => `${t.path}: ${reason(t.problem)}`;

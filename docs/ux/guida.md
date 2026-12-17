@@ -83,6 +83,21 @@ aggiungi la sua cartella al PATH.
 - Freccia destra apre la cartella, freccia sinistra la chiude o sale alla cartella che la contiene.
 - Esc torna al file senza chiudere la colonna.
 
+### Creare, rinominare, spostare ed eliminare
+
+- Fai clic destro su un file o una cartella, oppure usa Alt+Ins, Maiusc+F6, F6 e Canc sulla riga attiva.
+- «Nuovo file...» e «Nuova cartella...» creano nella cartella scelta. Con `Servizi/Ordini.cs` nasce anche la cartella
+  `Servizi`.
+- «Rinomina...» e «Sposta...» non cambiano il testo dei file: nomi delle classi e riferimenti restano come sono. Le
+  schede aperte seguono il file e Git lo mostra come rinominato.
+- Nella vista Soluzione l'operazione vale anche per i file collegati, elencati nella finestra. Per lasciarli dove sono
+  togli la spunta a «Applica anche ai file collegati».
+- «Elimina» sposta nel Cestino, dopo una conferma. Se il Cestino non c'è, per esempio su una cartella di rete, Fantino
+  chiede se eliminare per sempre.
+- Un file esistente non viene mai sostituito: la finestra dice «Esiste già...».
+- Nei progetti .NET con il vecchio formato, che elenca i file uno per uno, Fantino aggiorna anche il file `.csproj`.
+- Se un file `.csproj` cita ancora il vecchio nome, lo dice la barra di stato: un clic apre quella riga.
+
 ### Mostra tutti i file
 
 - Il pulsante con l'occhio, «Mostra tutti i file», mostra anche i file normalmente nascosti: file nascosti, ignorati da
@@ -376,6 +391,8 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+Shift+T | Riapri l'ultima scheda del file chiusa |
 | Alt+1 | Apri l'albero o torna al file |
 | Alt+0 | Apri la vista Modifiche o torna al file |
+| Alt+Ins | Nell'albero, nuovo file o nuova cartella |
+| Maiusc+F6, F6, Canc | Nell'albero, rinomina, sposta ed elimina |
 | Spazio | Nella vista Modifiche, scegli o togli il file per il commit |
 | Ctrl+K | Scrivi il messaggio del commit |
 | Ctrl+Invio | Nel messaggio, fai il commit |
@@ -395,7 +412,7 @@ Ctrl+D e Ctrl+G non fanno nulla: in Rider hanno funzioni che Fantino non ha anco
 
 ## Cosa Fantino non fa ancora
 
-- Creare, rinominare, spostare o eliminare file e cartelle.
+- Trascinare, copiare e incollare file nell'albero, o lavorare su più file insieme.
 - Cronologia di Git, rinomina ed eliminazione dei branch.
 - Risolvere i conflitti di un merge.
 - Scartare solo alcune righe di un file, o più file insieme.
@@ -476,6 +493,11 @@ cima al file.
 
 - Il riquadro dice il motivo, per esempio «file bloccato da un altro programma». Il file è rimasto com'era: chiudi il
   programma che lo usa e riprova.
+
+### «Il file di progetto non è stato aggiornato»
+
+- Il riquadro dice il motivo, per esempio testo non salvato nella scheda del file `.csproj`. I file sono a posto, ma il
+  progetto non li conosce: salva il file `.csproj` e aggiungi o togli a mano le righe indicate.
 
 ### «Push rifiutato»
 

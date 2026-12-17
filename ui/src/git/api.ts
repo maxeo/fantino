@@ -1,6 +1,6 @@
 // Operazioni Git eseguite da Fantino: commit, fetch, pull e push. Le richieste di password arrivano come eventi.
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Change } from "../api";
+import type { Change, GitError } from "../api";
 
 /** File scelto per il commit; `stamp` con la versione per i file appena salvati da Fantino. */
 export interface Pick { path: string; oldPath: string | null; kind: Change["kind"]; stamp: string | null }
@@ -113,3 +113,11 @@ export const operationText = (name: string) =>
 /** Messaggio comune ai comandi Git di un progetto occupato (REQ-192). */
 export const BUSY = "È in corso un'operazione Git";
 export const LOCKED = "Un altro programma sta usando il repository Git: riprova tra qualche secondo";
+
+/** Perché lo stato Git non si legge (REQ-200). */
+export function gitMessage(e: unknown): string {
+  const g = e as GitError;
+  if (g?.kind === "missing") return "Git non è installato o non si trova";
+  if (g?.kind === "notRepo") return "Il progetto non è sotto Git";
+  return g?.kind === "failed" ? g.message : String(e);
+}

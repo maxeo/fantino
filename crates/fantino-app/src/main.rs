@@ -2,6 +2,7 @@
 
 mod askpass;
 mod browser;
+mod entryops;
 mod gitops;
 mod icon;
 mod instance;
@@ -62,11 +63,14 @@ impl App {
 struct RepoInfo {
     project: Recent,
     files: Vec<String>,
+    /// Cartelle vuote, che l'albero mostra lo stesso (REQ-277).
+    dirs: Vec<String>,
     solution: Option<Solution>,
 }
 
 fn describe(project: Recent) -> RepoInfo {
-    RepoInfo { files: files::list(&project.root), solution: solution::load(&project.path), project }
+    let (files, dirs) = files::scan(&project.root);
+    RepoInfo { files, dirs, solution: solution::load(&project.path), project }
 }
 
 /// Stato del progetto già aperto.
@@ -307,7 +311,8 @@ fn main() {
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
             preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
             gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard,
-            gitops::git_cancel, gitops::git_answer
+            gitops::git_cancel, gitops::git_answer,
+            entryops::entry_create, entryops::entry_relocate, entryops::entry_count, entryops::entry_remove
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

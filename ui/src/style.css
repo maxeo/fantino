@@ -369,3 +369,14 @@ select { font: inherit; color: inherit; background: var(--field); border: 1px so
 #branches mark { background: #6b5a24; color: inherit; }
 #branches .empty { padding: 6px 8px; }
 .new-branch .error { min-height: 45px; } .new-branch label.go { flex-direction: row; align-items: center; gap: 8px; }
+
+/* Operazioni sui file dell'albero (REQ-275 - REQ-295) */
+#status.link { cursor: pointer; text-decoration: underline; }
+.entry { position: relative; }
+.entry .error { min-height: 17px; } .entry .error.hint { color: var(--muted); }
+.entry label.go { flex-direction: row; align-items: center; gap: 8px; }
+.entry .list { flex: none; max-height: 30vh; } .entry .list.off { opacity: .45; }
+.entry .notes { display: flex; flex-direction: column; gap: 4px; } .entry .notes:empty { display: none; }
+.entry .suggest { flex: none; max-height: 154px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--field); }
+.entry .suggest[hidden] { display: none; }
+.entry .suggest .item { display: block; padding: 2px 8px; overflow-wrap: anywhere; cursor: pointer; } .entry .suggest .item:hover { background: var(--line); } .entry .suggest .item.sel { background: var(--sel); }

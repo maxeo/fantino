@@ -31,8 +31,8 @@ function lazy(kind: string, loading: Promise<Language | undefined>): Extension {
       languages.set(kind, l ?? []);
       if (!alive || !l) return;
       const effects: StateEffect<unknown>[] = [slot.reconfigure(l)];
-      // Il confronto disegna le righe tolte una volta sola: si ricalcola perché prendano i colori.
-      if (getChunks(view.state)?.side === null) {
+      // Il confronto unificato disegna le righe tolte una volta sola: si ricalcola perché prendano i colori.
+      if (getChunks(view.state) && !view.dom.closest(".cm-mergeView")) {
         const doc = getOriginalDoc(view.state);
         effects.push(updateOriginalDoc.of({ doc, changes: ChangeSet.of({ from: 0, to: doc.length, insert: doc }, doc.length) }));
       }

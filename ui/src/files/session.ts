@@ -1,33 +1,25 @@
 // Schede dei file di ogni progetto: apertura, chiusura, salvataggio e ritorno al progetto.
-import type { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { type Change, type Doc, type ReadError, type Recent, el, filesExist, copyPath, readDoc, showInFolder } from "../api";
+import { type Change, type Recent, el, filesExist } from "../api";
 import { closing, confirm } from "../dialogs/confirm";
 import { DiffMode } from "../editor/diffmode";
-import { Editor, type Scroll, toStash } from "../editor/editor";
+import { Editor } from "../editor/editor";
+import { type Done, type Move, inside, movedPath, relocateEntries, removeEntries } from "../explorer/entryapi";
 import { type MenuItem, addMenu } from "../menu/context";
+import { follow } from "./follow";
+import { leaveProjects, leaveWindow, savedText } from "./leaving";
+import { loadTab } from "./load";
 import { drawNotice } from "./notice";
 import { Saver } from "./saver";
-import { TabBar } from "./tabbar";
-import { type DiffTab, type FileTab, type Tab, fileName, newFile, readSides, readonlyReason, reason } from "./tab";
-
-/** Schede ritrovate alla riapertura di Fantino. */
-const KEY = "schede-file";
-interface Stored { files: string[]; active: string | null }
-
-/** Scheda chiusa dall'utente, da riaprire dov'era (REQ-185). */
-interface Closed { path: string; at: number; scroll?: Scroll; selection?: EditorSelection }
-
-interface Session { project: Recent; tabs: Tab[]; active?: Tab; closed: Closed[] }
+import { storeTabs, storedTabs } from "./stored";
+import { TabBar, tabMenu } from "./tabbar";
+import { type Closed, type DiffTab, type FileTab, type Session, type Tab, fileName, fileTabs, line, newFile, readSides, readonlyReason, reason } from "./tab";
 
 export interface FilesEvents {
   /** Cambia il file mostrato. */
   shown: (t: Tab | undefined, restoring?: boolean) => void;
   status: (text: string) => void;
 }
-
-const fileTabs = (s: Session) => s.tabs.filter((t): t is FileTab => t.kind === "file");
-const line = (t: FileTab) => `${t.path}: ${reason(t.problem)}`;
 
 export class Files {
   private sessions = new Map<string, Session>();
@@ -75,7 +67,7 @@ export class Files {
     void this.saveCurrent();
     let s = this.sessions.get(project.path);
     if (!s) {
-      const st: Stored | undefined = this.stored()[project.path];
+      const st = storedTabs(project.path);
       const tabs = (st?.files ?? []).map((p) => newFile(project.root, p));
       s = { project, tabs, active: tabs.find((t) => t.path === st?.active) ?? tabs[0], closed: [] };
       this.sessions.set(project.path, s);
@@ -110,7 +102,7 @@ export class Files {
     let t = find();
     if (!t) {
       const n = newFile(s.project.root, path);
-      if (!(await this.load(n)) || visit !== this.visit) return;
+      if (!(await loadTab(n, this.on.status)) || visit !== this.visit) return;
       t = find() ?? n;
       if (t === n) {
         s.tabs.splice(back?.at ?? s.tabs.length, 0, n);
@@ -164,7 +156,7 @@ export class Files {
     this.draw();
     if (t.kind === "file") {
       if (!t.loaded && !(await this.loadOnce(t))) {
-        if (s.tabs.includes(t)) this.remove(s, t);
+        if (s.tabs.includes(t)) void this.remove(s, t);
         return;
       }
       if (this.mounted === t || this.wanted !== t || this.s !== s || !s.tabs.includes(t)) return;
@@ -190,7 +182,7 @@ export class Files {
     }
     const at = s.tabs.indexOf(t);
     if (at < 0) return;
-    this.remove(s, t);
+    void this.remove(s, t);
     if (t.kind === "file") s.closed.push({ path: t.path, at, scroll: t.scroll, selection: t.stash?.selection });
   }
 
@@ -240,12 +232,7 @@ export class Files {
   async saveAll(): Promise<string> {
     const all = [...this.sessions.values()].flatMap(fileTabs).filter((t) => this.saver.dirty(t));
     const ok = await Promise.all(all.map((t) => this.saver.save(t)));
-    const saved = ok.filter(Boolean).length;
-    const failed = ok.length - saved;
-    const done = saved > 1 ? `Salvati ${saved} file` : "Salvato";
-    if (!failed) return done;
-    const fail = failed === 1 ? "1 file non salvato" : `${failed} file non salvati`;
-    return saved ? `${done}, ${fail}` : fail;
+    return savedText(ok.filter(Boolean).length, ok.length);
   }
 
   /** Progetto di cui una scheda ha testo non salvato, anche se il progetto non esiste più su disco (REQ-30). */
@@ -254,7 +241,6 @@ export class Files {
     return s && fileTabs(s).some((t) => this.saver.dirty(t)) ? s.project : undefined;
   }
 
-  /** REQ-26, REQ-27, REQ-178: una conferma sola, con tutti i file che si perderebbero. */
   async canCloseProject(projects: Recent[]): Promise<boolean> {
     const groups = [];
     for (const { path, name } of projects) {
@@ -262,12 +248,7 @@ export class Files {
       const left = s ? await this.unsaved(s) : [];
       if (left.length) groups.push({ name, items: left.map(line) });
     }
-    if (projects.length === 1) {
-      const name = projects[0].name;
-      if (groups.length) return confirm({ title: `Il progetto ${name} ha file non salvati`, groups: [{ items: groups[0].items }], ok: "Chiudi senza salvare" });
-      return confirm({ title: `Chiudere il progetto ${name}?`, ok: "Chiudi" });
-    }
-    return confirm({ title: `Chiudere gli altri ${projects.length} progetti?`, groups: [{ items: projects.map((p) => p.name) }, ...groups], ok: groups.length ? "Chiudi senza salvare" : "Chiudi" });
+    return leaveProjects(projects, groups);
   }
 
   /** Si scarta la sessione solo quando anche il progetto successivo è pronto. */
@@ -283,9 +264,7 @@ export class Files {
         this.draw();
       }
     }
-    const st = this.stored();
-    delete st[path];
-    localStorage.setItem(KEY, JSON.stringify(st));
+    storeTabs(path);
   }
 
   /** Chiusura della finestra: vero se si può chiudere. */
@@ -294,7 +273,7 @@ export class Files {
     await Promise.all(all.map((s) => this.unsaved(s)));
     const left = all.map((s) => fileTabs(s).filter((t) => this.saver.dirty(t)));
     const groups = all.map((s, i) => ({ name: s.project.name, items: left[i].map(line) })).filter((g) => g.items.length);
-    return !groups.length || confirm({ title: "Ci sono file non salvati", groups, ok: "Chiudi senza salvare" });
+    return leaveWindow(groups);
   }
 
   /** Un file è cambiato su disco: si controllano la scheda mostrata e, se cambia l'elenco, l'esistenza delle altre. */
@@ -320,9 +299,57 @@ export class Files {
     const s = [...this.sessions.values()].find((x) => x.project.root === root);
     const gone = c.kind === "added" || c.kind === "renamed";
     for (const t of s?.tabs.filter((x) => x.root === root && x.path === c.path) ?? []) {
-      if (gone) this.remove(s!, t);
+      if (gone) void this.remove(s!, t);
       else if (t.kind === "file" && t.loaded) await this.saver.discarded(t);
     }
+  }
+
+  /** Salva ciò che si può e restituisce i file del progetto attivo con testo rimasto non salvato. */
+  async locked(): Promise<string[]> {
+    await this.saveFiles();
+    return this.s ? fileTabs(this.s).filter((t) => this.saver.dirty(t)).map((t) => t.path) : [];
+  }
+
+  /** Letture, controlli e salvataggi delle schede aspettano la fine di `work`, che trova i file fermi. */
+  private async hold(work: (s: Session, locked: string[]) => Promise<Done>): Promise<Done> {
+    const s = this.s!;
+    const locked = await this.locked();
+    await Promise.all(fileTabs(s).map((t) => this.loading.get(t)));
+    return this.saver.still(fileTabs(s), () => work(s, locked));
+  }
+
+  /** Rinomina o sposta file e cartelle; le loro schede li seguono con testo, posizione e cronologia (REQ-288). */
+  relocate(moves: Move[]): Promise<Done> {
+    return this.hold(async (s, locked) => {
+      const { root } = s.project;
+      const done = await relocateEntries(root, moves, fileTabs(s).map((t) => t.path), locked);
+      const shown = this.mounted;
+      const again = shown?.root === root && moves.some((m) => inside(shown.path, m.from));
+      if (again) {
+        // Colori ed estensioni dell'editor dipendono dal nome: il testo si rimonta.
+        this.capture();
+        this.editor.clear();
+      }
+      for (const t of s.tabs) if (t.root === root) follow(t, moves, done.followed);
+      for (const c of s.closed) c.path = movedPath(c.path, moves) ?? c.path;
+      this.draw();
+      this.persist(s);
+      if (again) await this.activate(shown);
+      return done;
+    });
+  }
+
+  /** Elimina file e cartelle e chiude le loro schede (REQ-284). */
+  erase(paths: string[], permanent: boolean): Promise<Done> {
+    return this.hold(async (s, locked) => {
+      const done = await removeEntries(s.project.root, paths, permanent, locked);
+      const lost = (path: string) => paths.some((p) => inside(path, p));
+      const gone = s.tabs.filter((t) => t.root === s.project.root && lost(t.path) && (t.kind === "file" || t.change.kind === "added"));
+      // Quella mostrata per ultima: la scheda che prende il suo posto non deve essere da chiudere.
+      for (const t of gone.sort((a, b) => Number(a === s.active) - Number(b === s.active))) await this.remove(s, t);
+      s.closed = s.closed.filter((c) => !lost(c.path));
+      return done;
+    });
   }
 
   /** Porta lo stato attivo nel file della scheda attiva. */
@@ -348,29 +375,10 @@ export class Files {
   private loadOnce(t: FileTab): Promise<boolean> {
     let pending = this.loading.get(t);
     if (!pending) {
-      pending = this.load(t).finally(() => this.loading.delete(t));
+      pending = loadTab(t, this.on.status).finally(() => this.loading.delete(t));
       this.loading.set(t, pending);
     }
     return pending;
-  }
-
-  private async load(t: FileTab, large = false): Promise<boolean> {
-    let d: Doc;
-    try {
-      d = await readDoc(t.root, t.path, large);
-    } catch (e) {
-      const err = e as ReadError;
-      if (err.kind === "large") {
-        const mb = (err.size / 1048576).toFixed(1).replace(".", ",");
-        const ok = await confirm({ title: `${fileName(t.path)} è molto grande (${mb} MB)`, text: "Aprirlo comunque? Sarà in sola lettura.", ok: "Apri", cancel: "Annulla" });
-        return ok && this.load(t, true);
-      }
-      this.on.status(err.kind === "binary" ? `${t.path}: file binario` : `${t.path}: ${err.kind === "io" ? err.message : String(e)}`);
-      return false;
-    }
-    const stash = toStash(d.text);
-    Object.assign(t, { loaded: true, stash, saved: stash.doc, version: d.version, format: d.format, readonly: d.readonly, note: d.note ?? undefined });
-    return true;
   }
 
   /** Mostra il confronto; con `refresh` lo ridisegna solo se i testi sono cambiati. */
@@ -401,8 +409,9 @@ export class Files {
     this.mounted = undefined;
   }
 
-  private remove(s: Session, t: Tab): void {
+  private async remove(s: Session, t: Tab): Promise<void> {
     const at = s.tabs.indexOf(t);
+    let shown: Promise<void> | undefined;
     if (this.wanted === t) this.wanted = undefined;
     if (this.mounted === t) this.capture();
     s.tabs.splice(at, 1);
@@ -411,7 +420,7 @@ export class Files {
       s.active = undefined;
       const next = s.tabs[at] ?? s.tabs[at - 1];
       if (s !== this.s) s.active = next;
-      else if (next) void this.activate(next);
+      else if (next) shown = this.activate(next);
       else {
         this.editor.clear();
         this.on.shown(undefined);
@@ -419,13 +428,14 @@ export class Files {
     }
     this.draw();
     this.persist(s);
+    await shown;
   }
 
   /** File eliminato su disco da una scheda senza testo da salvare: la scheda si chiude. */
   private drop(t: FileTab): void {
     const s = this.s;
     if (!s?.tabs.includes(t)) return;
-    this.remove(s, t);
+    void this.remove(s, t);
     this.on.status(`${fileName(t.path)} è stato eliminato`);
   }
 
@@ -433,11 +443,14 @@ export class Files {
     const s = this.s;
     const files = s ? fileTabs(s) : [];
     if (!s || !files.length) return;
-    const exist = await filesExist(s.project.root, files.map((t) => t.path)).catch(() => undefined);
+    await this.saver.held;
+    const paths = files.map((t) => t.path);
+    const exist = await filesExist(s.project.root, paths).catch(() => undefined);
+    await this.saver.held;
     if (!exist || s !== this.s) return;
     // I messaggi delle schede eliminate devono precedere l'esito del pull.
     await Promise.all(files.map((t, i) => {
-      if (exist[i] || !s.tabs.includes(t)) return;
+      if (exist[i] || t.path !== paths[i] || !s.tabs.includes(t)) return;
       if (t.loaded) return this.saver.check(t);
       this.drop(t);
     }));
@@ -463,31 +476,18 @@ export class Files {
     });
   }
 
-  private stored(): Record<string, Stored> {
-    try {
-      return JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    } catch {
-      return {};
-    }
-  }
-
   private persist(s = this.s): void {
     if (!s) return;
-    const st = this.stored();
-    st[s.project.path] = { files: fileTabs(s).map((t) => t.path), active: s.active?.kind === "file" ? s.active.path : null };
-    localStorage.setItem(KEY, JSON.stringify(st));
+    storeTabs(s.project.path, { files: fileTabs(s).map((t) => t.path), active: s.active?.kind === "file" ? s.active.path : null });
   }
 
   private menu(target: Element): MenuItem[] | undefined {
     const box = target.closest(".ftab");
     const t = box && this.bar.tabOf.get(box);
     if (!t || !this.s) return undefined;
-    const gone = t.kind === "file" ? t.problem?.kind === "deleted" : t.change.kind === "deleted";
-    return [
-      { label: "Copia percorso", run: () => void copyPath(t.root, t.path).catch((e) => this.on.status(String(e))) },
-      { label: "Mostra nella cartella", disabled: gone || this.missing, run: () => void showInFolder(t.root, t.path).catch((e) => this.on.status(String(e))) },
-      { label: "Chiudi", keys: "Ctrl+W", separator: true, run: () => void closing(() => this.close(t)) },
-      { label: "Chiudi le altre", disabled: this.s.tabs.length < 2, run: () => void closing(() => this.closeOthers(t)) },
-    ];
+    return tabMenu(t, {
+      missing: this.missing, alone: this.s.tabs.length < 2, status: this.on.status,
+      close: () => void closing(() => this.close(t)), others: () => void closing(() => this.closeOthers(t)),
+    });
   }
 }

@@ -48,11 +48,17 @@ export class Nodes {
     this.projectFiles = new Set(repo.solution?.projects.map((p) => p.file.toLowerCase()));
     this.dir("");
     for (const path of repo.files) this.dir(parentOf(path)).files.push(nameOf(path));
+    for (const path of repo.dirs) this.dir(path);
     // Su Windows la soluzione può scrivere il percorso con maiuscole diverse dal disco.
     if (repo.solution && repo.project.root.includes("\\")) {
       const dirs = new Map([...this.dirs.keys()].map((d) => [d.toLowerCase(), d]));
       for (const p of repo.solution.projects) p.dir = dirs.get(p.dir.toLowerCase()) ?? p.dir;
     }
+  }
+
+  /** Cartelle del progetto, dalla radice "" in ordine di nome. */
+  get folders(): string[] {
+    return [...this.dirs.keys()].sort(byName);
   }
 
   /** Radice della vista; `all`: anche ciò che è fuori indice. */

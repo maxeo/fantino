@@ -23,15 +23,27 @@ pub(crate) fn relative(root: &Path, path: &Path) -> String {
 
 /// File dell'indice: senza quelli fuori indice, compresi i nascosti (REQ-45).
 pub fn list(root: &Path) -> Vec<String> {
-    let mut out: Vec<String> = walker(root)
-        .hidden(true)
-        .build()
-        .flatten()
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .map(|e| relative(root, e.path()))
-        .collect();
-    out.sort_unstable();
-    out
+    scan(root).0
+}
+
+/// File dell'indice e cartelle vuote, che Git non conosce ma l'albero mostra (REQ-277).
+pub fn scan(root: &Path) -> (Vec<String>, Vec<String>) {
+    let (mut files, mut dirs) = (vec![], vec![]);
+    let mut full = std::collections::HashSet::new();
+    for e in walker(root).hidden(true).build().flatten().filter(|e| e.depth() > 0) {
+        full.extend(e.path().parent().map(Path::to_path_buf));
+        match e.file_type() {
+            Some(t) if t.is_file() => files.push(relative(root, e.path())),
+            Some(t) if t.is_dir() => dirs.push(e.into_path()),
+            _ => {}
+        }
+    }
+    // Una cartella con soli file nascosti o ignorati resta fuori: si guarda sul disco, ma solo per le poche senza figli.
+    dirs.retain(|d| !full.contains(d) && std::fs::read_dir(d).is_ok_and(|mut r| r.next().is_none()));
+    let mut dirs: Vec<String> = dirs.iter().map(|d| relative(root, d)).collect();
+    files.sort_unstable();
+    dirs.sort_unstable();
+    (files, dirs)
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -97,9 +109,10 @@ mod tests {
         std::fs::write(dir.join(".github/ci.yml"), "x").unwrap();
         std::fs::write(dir.join(".editorconfig"), "x").unwrap();
         std::fs::write(dir.join("src/A.cs"), "x").unwrap();
-        assert_eq!(list(&dir), ["src/A.cs"]);
+        std::fs::create_dir_all(dir.join("vuota/dentro")).unwrap();
+        assert_eq!(scan(&dir), (vec!["src/A.cs".to_string()], vec!["vuota/dentro".to_string()]));
         // Con «Mostra tutti i file» la cartella li elenca comunque.
-        assert_eq!(list_dir(&dir, "").unwrap().len(), 3);
+        assert_eq!(list_dir(&dir, "").unwrap().len(), 4);
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 

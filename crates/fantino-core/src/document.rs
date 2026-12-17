@@ -42,7 +42,7 @@ pub enum Saved {
 }
 
 /// Anche un collegamento reindirizzato a un file identico cambia versione.
-fn version_of(path: &Path, bytes: &[u8]) -> String {
+pub(crate) fn version_of(path: &Path, bytes: &[u8]) -> String {
     use std::hash::{DefaultHasher, Hasher};
     let mut h = DefaultHasher::new();
     std::hash::Hash::hash(path, &mut h);
@@ -244,7 +244,7 @@ fn wide(p: &Path) -> Vec<u16> {
 }
 
 #[cfg(windows)]
-fn publish(tmp: &Path, path: &Path) -> io::Result<()> {
+pub(crate) fn publish(tmp: &Path, path: &Path) -> io::Result<()> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileW(from: *const u16, to: *const u16) -> i32;

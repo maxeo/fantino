@@ -2,7 +2,9 @@
 import { type Change, type Repo, copyPath, filesExist, showInFolder, span } from "../api";
 import { counts } from "../changes/list";
 import { type MenuItem, addMenu } from "../menu/context";
+import { type Move, movedPath } from "./entryapi";
 import { icon } from "./icons";
+import { parentOf } from "./names";
 import { type Node, Nodes } from "./nodes";
 import { Rows } from "./rows";
 
@@ -16,9 +18,32 @@ interface Line { node: Node; depth: number; open: boolean }
 
 export interface TreeState { expanded: string[]; selected: string; top: number }
 
+/** Elemento su disco di una riga, per le operazioni sui file. */
+export interface Entry {
+  key: string;
+  path: string;
+  dir: boolean;
+  /** Cartella in cui nascono i file nuovi (REQ-274). */
+  folder: string;
+  /** Radice o progetto .NET: non si rinomina, non si sposta e non si elimina da qui. */
+  fixed: boolean;
+  /** File collegati, solo nella vista Soluzione. */
+  group: string[];
+}
+
 export interface TreeEvents {
   open: (path: string) => void;
+  /** Voci del menu per creare, rinominare, spostare ed eliminare. */
+  items: (e: Entry) => MenuItem[];
   status: (text: string) => void;
+}
+
+function entryOf(n: Node): Entry | undefined {
+  const { key, target: path } = n;
+  if (path === undefined) return undefined;
+  const dir = !n.path;
+  const fixed = dir && !key.startsWith("dir:");
+  return { key, path, dir, fixed, folder: dir ? n.sum ?? "" : parentOf(path), group: n.group ?? [] };
 }
 
 export class Tree {
@@ -118,9 +143,57 @@ export class Tree {
     this.kids.clear();
   }
 
-  /** Apre le cartelle che portano al file, lo seleziona e, se non è visibile, lo porta al centro. */
-  async reveal(path: string, view: string, all: boolean): Promise<void> {
-    this.selected = `file:${path}`;
+  /** Cartelle del progetto, per sceglierne una. */
+  get folders(): string[] {
+    return this.nodes.folders;
+  }
+
+  /** Elemento della riga attiva. */
+  entry(): Entry | undefined {
+    const l = this.rows.attached ? this.rows.item(this.index(this.selected)) : undefined;
+    return l && entryOf(l.node);
+  }
+
+  /** Riga attiva, portata in vista. */
+  activeRow(): Element | null {
+    const i = this.index(this.selected);
+    if (i >= 0) this.rows.reveal(i, false);
+    return this.host.querySelector(".rows > .row.sel");
+  }
+
+  /** Riga da scegliere dopo aver eliminato `key`: quella che segue allo stesso livello, quella prima o la cartella (REQ-291). */
+  neighbour(key: string): string {
+    const i = this.index(key);
+    const depth = this.rows.item(i)?.depth ?? 0;
+    const near = (step: number) => {
+      let k = i + step;
+      while ((this.rows.item(k)?.depth ?? -1) > depth) k += step;
+      return this.rows.item(k);
+    };
+    const next = near(1);
+    return (next?.depth === depth ? next : near(-1))?.node.key ?? "";
+  }
+
+  /** Sceglie una riga per chiave e la porta in vista. */
+  choose(key: string): void {
+    this.selected = key;
+    const i = this.index(key);
+    if (i >= 0) this.rows.reveal(i, false);
+    this.paintSelection();
+  }
+
+  /** Le cartelle rinominate o spostate restano aperte (REQ-291). */
+  moved(moves: Move[]): void {
+    this.expanded = new Set([...this.expanded].map((k) => {
+      const [, kind, path] = /^(dir|file):(.+)$/.exec(k) ?? [];
+      const to = path && movedPath(path, moves);
+      return to ? `${kind}:${to}` : k;
+    }));
+  }
+
+  /** Apre le cartelle che portano al file, o alla cartella, lo seleziona e, se non è visibile, lo porta al centro. */
+  async reveal(path: string, view: string, all: boolean, folder = false): Promise<void> {
+    this.selected = `${folder ? "dir" : "file"}:${path}`;
     const keys = this.filter ? [] : this.nodes.pathTo(path, view, all) ?? [];
     if (keys.some((k) => !this.expanded.has(k)) || this.index(this.selected) < 0) {
       for (const k of keys) this.expanded.add(k);
@@ -333,7 +406,7 @@ export class Tree {
     if (change) row.classList.add(change.kind);
     // REQ-182: cartelle, progetti .NET e file principali chiusi mostrano la somma di ciò che contengono.
     const sum = l.open ? undefined : node.group ? this.total([node.path!, ...node.group]) : node.sum !== undefined ? this.sums.get(this.pathKey(node.sum)) : undefined;
-    const shown = sum ? counts(sum[0], sum[1]) : change ? counts(change.added, change.removed) : undefined;
+    const shown = sum ? counts(sum[0], sum[1]) : change && (change.added !== 0 || change.removed !== 0) ? counts(change.added, change.removed) : undefined;
     if (shown) {
       // Con la colonna stretta si accorcia il nome, non i numeri.
       row.classList.add("counted");
@@ -358,7 +431,7 @@ export class Tree {
     return added + removed ? [added, removed] : undefined;
   }
 
-  /** REQ-176: «Copia percorso» e «Mostra nella cartella»; le cartelle di soluzione non hanno menu. */
+  /** REQ-176, REQ-273; le cartelle di soluzione non hanno menu. */
   private menu(target: Element): MenuItem[] | undefined {
     const l = this.host.contains(target) ? this.lineAt(target) : undefined;
     const rel = l?.node.target;
@@ -367,8 +440,9 @@ export class Tree {
     // Il doppio clic apre e chiude il nodo: il suo file si apre da qui.
     const file = { project: "Apri file di progetto", solution: "Apri file della soluzione" }[l!.node.icon as string];
     return [
-      ...(file ? [{ label: file, run: () => this.on.open(rel) }] : []),
-      { label: "Copia percorso", separator: !!file, run: () => void copyPath(root, rel).catch((e) => this.on.status(String(e))) },
+      ...this.on.items(entryOf(l!.node)!),
+      ...(file ? [{ label: file, separator: true, run: () => this.on.open(rel) }] : []),
+      { label: "Copia percorso", separator: true, run: () => void copyPath(root, rel).catch((e) => this.on.status(String(e))) },
       { label: "Mostra nella cartella", run: () => void showInFolder(root, rel).catch((e) => this.on.status(String(e))) },
     ];
   }

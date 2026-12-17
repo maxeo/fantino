@@ -1,16 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type GitError, type Repo, type Status, el, gitStatus, recents, span } from "./api";
+import { type Repo, type Status, el, gitStatus, span } from "./api";
 import { blameChanged, blameShown, setupBlame } from "./blame/blame";
 import { ChangesList, type ChangesState, totals } from "./changes/list";
 import { OtherProjects } from "./changes/others";
 import { closing, confirm } from "./dialogs/confirm";
 import { columnOpen, setColumnOpen, setupColumn } from "./explorer/column";
+import { Entries } from "./explorer/entries";
 import { FilterBox } from "./explorer/filter";
 import { Tree, type TreeState } from "./explorer/tree";
 import { Files } from "./files/session";
 import type { Tab } from "./files/tab";
+import { gitMessage } from "./git/api";
 import { closeGuard } from "./git/ops";
 import { GitView } from "./git/view";
 import { setupKeys } from "./keys";
@@ -32,7 +34,13 @@ const NO_STATUS: Status = { branch: "", detached: false, commit: "", upstream: n
 interface Left { view: string; projectView: string; all: boolean; tree: TreeState; list: ChangesState }
 const left = new Map<string, Left>();
 
-const status = (text: string) => { el("status").textContent = text; };
+/** `run`: il messaggio si può cliccare, finché non ne arriva un altro. */
+const status = (text: string, run?: () => void) => {
+  const at = el("status");
+  at.textContent = text;
+  at.classList.toggle("link", !!run);
+  at.onclick = run ?? null;
+};
 const files = new Files({ shown: (t, restoring) => void shown(t, restoring), status });
 /** Assente finché non si apre un progetto (REQ-36). */
 let repo!: Repo;
@@ -92,7 +100,13 @@ const tree = new Tree(el("tree"), {
     if (filter.open) openedInFilter = true;
     openFile(path);
   },
+  items: (e) => entries.items(e),
   status,
+});
+const entries = new Entries({
+  repo: () => repo, files, tree, status,
+  refresh: () => onChanged(true),
+  reveal: async (path, folder) => { if (view !== "changes") await tree.reveal(path, view, all, folder); },
 });
 const otherName = (root: string) => (root === repo.project.root ? undefined : others.list.find((o) => o.project.root === root)?.project.name);
 const list = new ChangesList(el("tree"), {
@@ -252,13 +266,6 @@ function showChanges(): void {
   gitView.paint();
 }
 
-function gitMessage(e: unknown): string {
-  const g = e as GitError;
-  if (g?.kind === "missing") return "Git non è installato o non si trova";
-  if (g?.kind === "notRepo") return "Il progetto non è sotto Git";
-  return g?.kind === "failed" ? g.message : String(e);
-}
-
 let reading: Promise<void> | undefined;
 /** Rilegge lo stato Git. Se intanto parte una lettura più recente si aspetta quella: alla fine l'elenco è aggiornato. */
 const reloadStatus = (): Promise<void> => (reading = readStatus());
@@ -374,7 +381,7 @@ async function readProject(path: string): Promise<Opened | undefined> {
   } catch (e) {
     // REQ-30: con testo non salvato la scheda resta e il progetto si apre vuoto, per leggere e copiare quel testo.
     const kept = files.keeps(path);
-    if (kept) return { project: kept, files: [], solution: null, gone: String(e) };
+    if (kept) return { project: kept, files: [], dirs: [], solution: null, gone: String(e) };
     // Il progetto attivo resta, anche se non esiste più: un'altra scheda lo sostituirà chiudendolo.
     if (path !== repo?.project.path) tabs.drop(path);
     status(String(e));
@@ -427,6 +434,7 @@ el("tree").addEventListener("keydown", (e) => {
     e.preventDefault();
     return list.discardSelected();
   }
+  if (!missing && e.target === el("tree") && view !== "changes" && entries.key(e)) return e.preventDefault();
   if (missing || e.target !== el("tree") || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === "Escape") files.focus();
   else if (!(view === "changes" ? list.key(e.key) : tree.key(e.key))) return;

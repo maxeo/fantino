@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 export interface Project { name: string; dir: string; folders: string[]; file: string }
 export interface Solution { name: string; projects: Project[] }
 export interface Recent { name: string; path: string; root: string }
-export interface Repo { project: Recent; files: string[]; solution: Solution | null }
+/** `dirs`: cartelle vuote, che l'elenco dei file non può dire. */
+export interface Repo { project: Recent; files: string[]; dirs: string[]; solution: Solution | null }
 export interface Change {
   path: string;
   oldPath: string | null;

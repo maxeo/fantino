@@ -11,6 +11,7 @@ Nasce per chi trova Rider troppo pesante quando deve solo consultare il codice, 
 
 - Apertura di soluzioni `.sln` e `.slnx` o di semplici cartelle
 - Albero con vista Soluzione e vista Cartelle, con i file collegati raggruppati (`.razor` con `.razor.cs`, `.cs` con `.resx`)
+- Creazione, rinomina, spostamento ed eliminazione nel Cestino di file e cartelle dall'albero, insieme ai file collegati; Git vede un file rinominato e i vecchi `.csproj` che elencano i file si aggiornano
 - Più progetti aperti in schede in una sola finestra, elenco dei recenti con ricerca
 - Barra di menu e scorciatoie di Rider; `Ctrl+Shift+T` riapre l'ultima scheda chiusa
 - Modifica dei file in schede, con salvataggio automatico, più cursori, cerca e sostituisci; codifica e fine riga restano quelli originali
@@ -29,7 +30,7 @@ Come si usa: [guida](docs/ux/guida.md).
 
 ## Cosa manca
 
-Il resto della fase 2 porta la cronologia e la gestione dei file dall'albero, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
+Il resto della fase 2 porta la cronologia, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
 
 ## Piattaforme
 

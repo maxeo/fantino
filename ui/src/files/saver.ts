@@ -11,6 +11,9 @@ const PAUSE = 2000;
 export type Mode = "auto" | "mine" | "recreate";
 
 export class Saver {
+  /** Finisce quando Fantino ha spostato o eliminato i file: fino ad allora le schede non si confrontano con il disco. */
+  held = Promise.resolve();
+
   constructor(private editor: Editor, private changed: (tab: FileTab) => void, private gone: (tab: FileTab) => void) {}
 
   doc(tab: FileTab): Text {
@@ -32,6 +35,21 @@ export class Saver {
     const next = tab.queue.then(op, op);
     tab.queue = next.catch(() => undefined);
     return next;
+  }
+
+  /** Esegue `work`, che sposta o elimina i file delle schede, a operazioni ferme: quelle chieste intanto aspettano. */
+  async still<T>(tabs: FileTab[], work: () => Promise<T>): Promise<T> {
+    let free = () => {};
+    this.held = new Promise((ok) => (free = ok));
+    try {
+      await Promise.all(tabs.map((t) => new Promise<void>((ready) => void this.run(t, () => {
+        ready();
+        return this.held;
+      }))));
+      return await work();
+    } finally {
+      free();
+    }
   }
 
   /** Vero se alla fine il testo della scheda è quello su disco. */
