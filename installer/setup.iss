@@ -67,6 +67,8 @@ SolidCompression=yes
 CloseApplications=no
 ; Avvisa Windows che il PATH è cambiato, all'installazione e alla disinstallazione (REQ-406).
 ChangesEnvironment=yes
+; Esplora file rilegge «Apri con» all'installazione e alla disinstallazione (REQ-405).
+ChangesAssociations=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -89,6 +91,15 @@ Source: "..\LICENSE";                    DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\{#MyAppName}";       Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+; «Apri con» sulle soluzioni (REQ-405). Fantino si aggiunge all'elenco: il programma predefinito resta quello dell'utente.
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\Fantino.Solution"; ValueType: string; ValueData: "Soluzione .NET"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Fantino.Solution\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKCU; Subkey: "Software\Classes\Fantino.Solution\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#MyAppName}"
+Root: HKCU; Subkey: "Software\Classes\Fantino.Solution\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.sln\OpenWithProgids"; ValueType: none; ValueName: "Fantino.Solution"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.slnx\OpenWithProgids"; ValueType: none; ValueName: "Fantino.Solution"; Flags: uninsdeletevalue
 
 [Run]
 ; Forza la rilettura della cache delle icone: il percorso dell'exe non cambia, e senza questo
