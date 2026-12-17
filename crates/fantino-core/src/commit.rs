@@ -157,7 +157,7 @@ pub fn commit_on(env: &Env, root: &Path, message: &str, picks: &[Pick], branch: 
     Ok(Committed { hash, changed, index })
 }
 
-fn temporary(dir: &Path) -> std::io::Result<std::path::PathBuf> {
+pub(crate) fn temporary(dir: &Path) -> std::io::Result<std::path::PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     loop {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

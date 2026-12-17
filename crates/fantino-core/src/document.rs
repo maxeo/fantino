@@ -90,10 +90,25 @@ fn is_readonly(path: &Path, meta: &fs::Metadata) -> bool {
     cfg!(unix) && fs::OpenOptions::new().write(true).open(path).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
 }
 
+/// Il pull attende i salvataggi già partiti. Quelli successivi controlleranno la versione dopo il pull.
+/// Progetti diversi nella stessa cartella di lavoro condividono il blocco.
+pub(crate) fn writes(top: &Path) -> std::sync::Arc<std::sync::RwLock<()>> {
+    use std::{collections::HashMap, sync::{Arc, LazyLock, Mutex, RwLock, Weak}};
+    static LOCKS: LazyLock<Mutex<HashMap<PathBuf, Weak<RwLock<()>>>>> = LazyLock::new(Default::default);
+    let mut locks = LOCKS.lock().unwrap();
+    if let Some(lock) = locks.get(top).and_then(Weak::upgrade) { return lock; }
+    locks.retain(|_, v| v.strong_count() > 0);
+    let lock = Arc::new(RwLock::new(()));
+    locks.insert(top.to_owned(), Arc::downgrade(&lock));
+    lock
+}
+
 /// Salva `text` (righe separate da `\n`) al posto della versione `base`.
 /// Con `base` assente il file deve non esistere: serve a ricrearlo. `format` vale solo in quel caso,
 /// altrimenti codifica e fine riga si prendono dal file su disco.
 pub fn save(root: &Path, rel: &str, text: &str, base: Option<&str>, format: &Format) -> Result<Saved, String> {
+    let lock = crate::repo::locate(root).map(|p| writes(&p.top));
+    let _saving = lock.as_ref().map(|l| l.read().unwrap());
     let path = resolve(root, rel).map_err(|e| message(&e))?;
     let Some(base) = base else { return create(&path, text, format) };
     let path = match fs::canonicalize(&path) {
