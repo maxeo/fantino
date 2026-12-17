@@ -45,7 +45,7 @@ export class GitView {
     setupOps({ root: () => on.repo()?.root, changed: () => this.paint() });
     void setupPrompts();
     this.menu = new BranchMenu({
-      root: () => on.repo()?.root, actions: () => this.items(), blocked: () => this.commitBlock(), go: (to) => void this.switchTo(to),
+      root: () => on.repo()?.root, actions: () => this.items(), blocked: () => this.branchBlock(), go: (to) => void this.switchTo(to),
     });
   }
 
@@ -94,12 +94,13 @@ export class GitView {
     const push = this.pushBlock();
     const fetch = this.fetchBlock();
     const commit = this.commitBlock() ?? this.notGit();
+    const branch = this.notGit() ?? this.branchBlock();
     return [
       { label: "Pull", keys: "Ctrl+T", disabled: !!pull, title: pull, run: () => void this.pull() },
       { label: "Push...", keys: "Ctrl+Shift+K", disabled: !!push, title: push, run: () => void this.push() },
       { label: "Fetch", disabled: !!fetch, title: fetch, run: () => void this.fetch() },
       { label: "Commit...", keys: "Ctrl+K", disabled: !!commit, title: commit, run: () => void this.focusMessage() },
-      { label: "Nuovo branch...", disabled: !!commit, title: commit, run: () => void this.create() },
+      { label: "Nuovo branch...", disabled: !!branch, title: branch, run: () => void this.create() },
     ];
   }
 
@@ -136,6 +137,10 @@ export class GitView {
 
   private notGit(): string | undefined {
     return !this.on.repo() ? "Nessun progetto aperto" : this.on.problem();
+  }
+
+  private branchBlock(): string | undefined {
+    return this.commitBlock() ?? (this.on.status().commit ? undefined : "Il repository non ha ancora commit: fai prima un commit");
   }
 
   private commitBlock(): string | undefined {
@@ -185,17 +190,17 @@ export class GitView {
 
   private async switchTo(to: Target): Promise<void> {
     const r = this.on.repo();
-    if (!r || this.commitBlock()) return;
+    if (!r || this.branchBlock()) return;
     const next = await this.plan(r.root, () => startSwitch(r.root, r.name, to, { ...this.events(r), save: () => this.on.save() }));
-    if (next) await this.create();
+    if (next && this.on.repo()?.path === r.path) await this.create();
   }
 
   /** «Nuovo branch...» (REQ-256). */
   private async create(): Promise<void> {
     const r = this.on.repo();
-    if (!r || this.commitBlock()) return;
+    if (!r || this.branchBlock()) return;
     const status = this.on.status();
-    await this.plan(r.root, () => newBranch(r.root, r.name, status, { ...this.events(r), save: async () => ({ failed: [] }) }));
+    await this.plan(r.root, () => newBranch(r.root, r.name, status, { ...this.events(r), save: () => this.on.save() }));
   }
 
   private async fetch(): Promise<void> {

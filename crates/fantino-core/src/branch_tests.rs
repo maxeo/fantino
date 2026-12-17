@@ -25,11 +25,11 @@ fn base(name: &str) -> Repo {
 }
 
 fn to(r: &Repo, name: &str) -> Result<Switched, BranchError> {
-    switch(&r.env, &r.dir, &Target::Local(name.into()), false)
+    switch(&r.env, &r.dir, &Target::Local(name.into()), None)
 }
 
 fn remote(r: &Repo, name: &str) -> Result<Switched, BranchError> {
-    switch(&r.env, &r.dir, &Target::Remote(name.into()), false)
+    switch(&r.env, &r.dir, &Target::Remote(name.into()), None)
 }
 
 fn now(r: &Repo) -> String {
@@ -148,9 +148,13 @@ fn head_staccato() {
     r.git(&["switch", "-q", "--detach"]);
     r.write("b.txt", "solo\n");
     r.git(&["commit", "-qam", "solo"]);
-    let Err(BranchError::Orphans { commits, total }) = to(&r, "main") else { panic!() };
+    r.write(r.git(&["rev-parse", "HEAD"]).trim(), "omonimo");
+    let Err(BranchError::Orphans { head, commits, total }) = to(&r, "main") else { panic!() };
     assert_eq!((commits[0].subject.as_str(), total), ("solo", 1));
-    switch(&r.env, &r.dir, &Target::Local("main".into()), true).unwrap();
+    r.git(&["commit", "--allow-empty", "-qm", "altro"]);
+    assert_eq!(switch(&r.env, &r.dir, &Target::Local("main".into()), Some(&head)), Err(BranchError::Moved));
+    let Err(BranchError::Orphans { head, total: 2, .. }) = to(&r, "main") else { panic!() };
+    switch(&r.env, &r.dir, &Target::Local("main".into()), Some(&head)).unwrap();
     assert_eq!((now(&r).as_str(), read(&r, "b.txt").as_str()), ("main", "b\n"));
 }
 
@@ -161,7 +165,7 @@ fn aperto_in_un_altra_cartella() {
     r.git(&["worktree", "add", "-q", other.to_str().unwrap(), "lavoro"]);
     assert!(matches!(to(&r, "lavoro"), Err(BranchError::Elsewhere { name, path }) if name == "lavoro" && path.ends_with("altra")));
     // Anche dall'altra cartella il cambio funziona.
-    switch(&r.env, &other, &Target::Remote("origin/lavoro".into()), false).unwrap();
+    switch(&r.env, &other, &Target::Remote("origin/lavoro".into()), None).unwrap();
     create(&r.env, &other, "terzo", true).unwrap();
     assert_eq!(now(&r), "main");
 }
@@ -198,4 +202,106 @@ fn duemila_branch() {
     assert!(list(&r.env, &r.dir, false).unwrap().locals.len() >= 2000);
     assert!(t.elapsed().as_millis() < 2000, "{:?}", t.elapsed());
     eprintln!("elenco di 2000 branch: {:?}", t.elapsed());
+}
+
+#[test]
+fn arrivo_spostato_durante_il_cambio() {
+    let r = base("branch-arrivo");
+    r.hook("post-index-change", "if test -f nuovo/c.txt; then git update-ref refs/heads/lavoro main; fi");
+    assert_eq!(to(&r, "lavoro"), Err(BranchError::Moved));
+    assert_eq!(now(&r), "main");
+    assert_eq!(r.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn non_elimina_il_branch_spostato_da_altri() {
+    let r = base("branch-concorrenza");
+    r.git(&["update-ref", "refs/remotes/origin/terzo", "lavoro"]);
+    r.hook("post-index-change", "if test -f nuovo/c.txt; then git update-ref refs/heads/terzo main && git symbolic-ref HEAD refs/heads/terzo-altro; fi");
+    assert!(remote(&r, "origin/terzo").is_err());
+    assert_eq!(r.git(&["rev-parse", "--verify", "refs/heads/terzo"]), r.git(&["rev-parse", "main"]));
+    assert_eq!(read(&r, "a.txt"), "uno\n");
+}
+
+#[test]
+fn senza_commit_non_crea_il_branch_corrente() {
+    let r = base("branch-vuoto");
+    r.git(&["switch", "-q", "--orphan", "vuoto"]);
+    r.git(&["update-ref", "refs/remotes/origin/vuoto", "lavoro"]);
+    assert!(remote(&r, "origin/vuoto").is_err());
+    assert_eq!(r.git(&["branch", "--list", "vuoto"]), "");
+    assert_eq!(r.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn ritorno_impossibile_se_un_file_cambia() {
+    let r = base("branch-ritorno");
+    r.hook("post-index-change", "if test -f nuovo/c.txt; then echo esterno > a.txt; git symbolic-ref HEAD refs/heads/altro; fi");
+    let Err(BranchError::Failed { message, .. }) = to(&r, "lavoro") else { panic!() };
+    assert!(message.contains("Controlla"));
+    assert_eq!(read(&r, "a.txt").trim(), "esterno");
+}
+
+#[test]
+fn remoto_con_barra_e_branch_omonimo_di_tag_e_file() {
+    let r = base("branch-barra");
+    r.git(&["remote", "rename", "origin", "gruppo/origin"]);
+    r.git(&["update-ref", "refs/remotes/gruppo/origin/prova", "lavoro"]);
+    r.git(&["tag", "prova"]);
+    r.git(&["config", "status.showUntrackedFiles", "no"]);
+    r.write("prova", "mio\n");
+    let s = remote(&r, "gruppo/origin/prova").unwrap();
+    assert!(s.created && s.kept);
+    assert_eq!(now(&r), "prova");
+    assert_eq!(read(&r, "prova"), "mio\n");
+    assert_eq!(read(&r, "a.txt"), "lavoro\n");
+}
+
+#[test]
+fn indice_svuotato_da_eliminazioni_preparate() {
+    let r = base("branch-indice-vuoto");
+    r.git(&["switch", "-qc", "aggiunta"]);
+    r.write("altro", "altro\n");
+    r.git(&["add", "altro"]);
+    r.git(&["commit", "-qm", "aggiunta"]);
+    r.git(&["switch", "-q", "main"]);
+    r.git(&["rm", "-q", "a.txt", "b.txt"]);
+    assert!(to(&r, "aggiunta").unwrap().kept);
+    assert_eq!(r.git(&["ls-files"]), "altro\n");
+    assert!(!r.dir.join("a.txt").exists());
+}
+
+#[test]
+fn non_elimina_un_branch_sostituito() {
+    let r = base("branch-sostituito");
+    let g = Git { top: &r.dir, env: &r.env };
+    let id = r.git(&["rev-parse", "main"]);
+    undo_creation(&g, "refs/heads/lavoro", id.trim());
+    assert_eq!(r.git(&["rev-parse", "lavoro"]), r.git(&["rev-parse", "origin/lavoro"]));
+    r.git(&["symbolic-ref", "refs/heads/copia", "refs/heads/main"]);
+    undo_creation(&g, "refs/heads/copia", id.trim());
+    assert_eq!(r.git(&["symbolic-ref", "refs/heads/copia"]).trim(), "refs/heads/main");
+}
+
+#[test]
+fn configurazione_bloccata_durante_il_cambio() {
+    let r = base("branch-config");
+    r.git(&["update-ref", "refs/remotes/origin/terzo", "lavoro"]);
+    r.hook("post-index-change", "if test -f nuovo/c.txt; then echo occupato > .git/config.lock; fi");
+    assert_eq!(remote(&r, "origin/terzo"), Err(BranchError::Locked));
+    assert_eq!(read(&r, ".git/config.lock").trim(), "occupato");
+    assert_eq!(r.git(&["branch", "--list", "terzo"]), "");
+    assert_eq!(now(&r), "main");
+    assert_eq!(r.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn ripristino_fallito_non_parla_di_pull() {
+    let r = base("branch-filtro");
+    r.write(".git/info/attributes", "a.txt filter=prova\n");
+    r.git(&["config", "filter.prova.clean", "cat"]);
+    r.git(&["config", "filter.prova.smudge", "exit 1"]);
+    r.git(&["config", "filter.prova.required", "true"]);
+    let Err(BranchError::Failed { message, .. }) = to(&r, "lavoro") else { panic!() };
+    assert!(message.contains("interrotto a metà") && !message.contains("Pull"), "{message}");
 }

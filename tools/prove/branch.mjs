@@ -16,6 +16,8 @@ Object.assign(process.env, { GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: "1"
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" });
 const remote = join(base, "remoto.git");
 const repo = join(base, "Officina");
+const empty = join(base, "Vuoto");
+git(base, "init", "-q", empty);
 const write = (name, text) => writeFileSync(join(repo, name), text);
 const read = (name) => readFileSync(join(repo, name), "utf8");
 const commit = (name, text) => { write(name, text); git(repo, "add", "."); git(repo, "commit", "-qm", `Cambiato ${name}`); };
@@ -43,7 +45,7 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "OK  " : "NO  "} ${name}${ok || !detail ? "" : ` - ${detail}`}`);
 };
 
-await pilota({ repo, out, recent: [repo], data: join(base, "dati") }, async ({ js, until, key, type, cdp, shot }) => {
+await pilota({ repo, out, recent: [repo, empty], data: join(base, "dati") }, async ({ js, until, key, type, cdp, shot }) => {
   await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
   await js(`
     window.qs = (s) => document.querySelector(s);
@@ -64,8 +66,8 @@ await pilota({ repo, out, recent: [repo], data: join(base, "dati") }, async ({ j
   const go = async (name, last = false) => {
     await open();
     await js(`row(${JSON.stringify(name)}, ${last}).click()`);
-    await until(`(!!say() || !!alertText() || !!dialog()) && qs("#gitop").hidden`);
-    await sleep(50);
+    // La chiusura di una scheda può scrivere nella barra prima dell'esito del cambio.
+    await until(`(say().startsWith("Passato a ") || say().startsWith("Creato ") || !!alertText() || !!dialog()) && qs("#gitop").hidden`);
   };
   await until(`tab() === "main"`);
 
@@ -79,6 +81,8 @@ await pilota({ repo, out, recent: [repo], data: join(base, "dati") }, async ({ j
   check("REQ-251 il corrente ha la spunta", await js(`row("main").classList.contains("current") && row("main").querySelector(".tick").textContent === "✓"`));
   await until(`!!row("lavoro/cassa").querySelector(".sync")`);
   check("REQ-251 numeri accanto al branch", (await js(`row("lavoro/cassa").querySelector(".sync").textContent`)) === "↓1");
+  await key("Enter");
+  check("REQ-259 Invio senza selezione lascia aperto il menu", await js('!!qs("#branches:popover-open")'));
   await shot("branch-menu");
 
   // REQ-252: ricerca.
@@ -90,6 +94,34 @@ await pilota({ repo, out, recent: [repo], data: join(base, "dati") }, async ({ j
   check("REQ-252 «Nessun branch trovato»", (await js(`qs("#branches .empty").textContent`)) === "Nessun branch trovato");
   await key("Escape");
   check("REQ-234 Esc chiude il menu", await js(`!qs("#branches:popover-open")`));
+
+  // REQ-259: tratteniamo la risposta con i numeri mentre si seleziona un remoto omonimo di un locale.
+  git(repo, "branch", "origin/main");
+  await js(`
+    window.release = null;
+    const callbacks = window.__TAURI_INTERNALS__.callbacks;
+    callbacks.set = function(id, fn) {
+      return Map.prototype.set.call(this, id, result => {
+        if (!result?.locals?.some(l => l.behind)) return fn(result);
+        delete callbacks.set;
+        window.release = () => fn(result);
+      });
+    };
+  `);
+  await open();
+  await until("!!window.release");
+  await type("origin/main");
+  await key("ArrowDown");
+  await js('window.prima = qs("#branches .sel"); window.release()');
+  await until("!window.prima.isConnected");
+  check("REQ-259 i numeri non spostano la scelta dal remoto al locale", await js('row("origin/main", true).classList.contains("sel")'));
+  await key("Escape");
+  git(repo, "branch", "-qD", "origin/main");
+
+  write(".git/HEAD.lock", "occupato");
+  await go("lavoro/cassa");
+  check("REQ-197 il blocco di HEAD resta al suo posto", now() === "main" && read(".git/HEAD.lock") === "occupato" && (await js("alertText()")).includes("Un altro programma sta usando il repository Git"));
+  rmSync(join(repo, ".git", "HEAD.lock"));
 
   // REQ-252, REQ-253: frecce e Invio; le modifiche non toccate restano.
   write("note.txt", "note mie\n");
@@ -118,8 +150,15 @@ await pilota({ repo, out, recent: [repo], data: join(base, "dati") }, async ({ j
   git(repo, "checkout", "-q", "--", "uno.txt", "note.txt");
   await until(`!qs("#editor .cm-content").textContent.includes("MIO")`);
 
-  // REQ-255: remoto con locale collegato, senza locale, con locale non collegato.
+  // La scheda del file che manca nel branch precedente si chiude.
+  await js('[...document.querySelectorAll("#tree .row")].find(r => r.dataset.path === "cassa.txt").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))');
+  await until('qs(".ftab.on .name")?.textContent === "cassa.txt"');
   await go("main");
+  await until('![...document.querySelectorAll(".ftab .name")].some(t => t.textContent === "cassa.txt")');
+  await until('qs("#editor .cm-content")?.textContent === "uno"');
+  check("REQ-196 il file sparito si chiude e il testo rimasto si aggiorna", await js('qs("#editor .cm-content").textContent === "uno"'));
+
+  // REQ-255: remoto con locale collegato, senza locale, con locale non collegato.
   await go("origin/lavoro/cassa");
   check("REQ-255 locale collegato, con commit da ricevere", (await js(`say()`)) === "Passato a lavoro/cassa. lavoro/cassa ha 1 commit da ricevere: fai un pull", await js(`say()`));
   await go("origin/solo-remoto");
@@ -135,6 +174,8 @@ await pilota({ repo, out, recent: [repo], data: join(base, "dati") }, async ({ j
     await js(`[...qs("#branches").querySelectorAll("button")].find((b) => b.textContent === "Nuovo branch...").click()`);
     await until(`!!dialog()`);
   };
+  await js('qs("#editor .cm-content").focus()');
+  await type("DA SALVARE ");
   await create();
   check("REQ-256 finestra «Nuovo branch»", await js(`dialog().querySelector(".title").textContent === "Nuovo branch" && dialog().textContent.includes("Parte da main") && dialog().querySelector("[type=checkbox]").checked && button("Crea").disabled`));
   const error = async (name) => {
@@ -145,10 +186,17 @@ await pilota({ repo, out, recent: [repo], data: join(base, "dati") }, async ({ j
   for (const bad of ["con spazi", "a..b", "-x", "a.", "a.lock", "a~b", "a\\b"]) check(`REQ-257 «${bad}» non è valido`, (await error(bad)).startsWith("Nome non valido"));
   await shot("branch-nuovo-errore");
   check("REQ-257 nome già usato con altre maiuscole", (await error("MAIN")) === "Esiste già il branch main|true", await error("MAIN"));
+  for (const name of ["@", "a\u00a0b", "a./b"]) {
+    git(repo, "check-ref-format", "--branch", name);
+    check(`REQ-257 Git accetta «${name}»`, (await error(name)) === "|false");
+  }
   check("REQ-257 nome valido", (await error("nuova/funzione")) === "|false");
   await key("Enter");
   await until(`tab() === "nuova/funzione" && say().startsWith("Creato")`);
   check("REQ-256 creato e attivo", now() === "nuova/funzione" && (await js(`say()`)).startsWith("Creato nuova/funzione da main"), await js(`say()`));
+  check("REQ-195 prima di passare al nuovo branch si salva", read("uno.txt").includes("DA SALVARE "));
+  git(repo, "checkout", "-q", "--", "uno.txt");
+  await until('!qs("#editor .cm-content").textContent.includes("DA SALVARE ")');
   await create();
   await js(`dialog().querySelector("[type=checkbox]").click()`);
   await error("in-attesa");
@@ -216,6 +264,16 @@ await pilota({ repo, out, recent: [repo], data: join(base, "dati") }, async ({ j
   console.log(`2.000 branch: menu in ${Math.round(times.shown)} ms, elenco in ${Math.round(times.full)} ms, ricerca al più ${Math.round(times.worst)} ms`);
   check("REQ-301 menu con 2.000 branch entro 0,5 secondi", times.full < 500, `${times.full} ms`);
   check("REQ-301 la ricerca segue la digitazione", times.worst < 100 && times.left === 10, JSON.stringify(times));
+  await key("Escape");
+  // Cambio di progetto mentre si stanno leggendo i branch.
+  await js('qs(".tab.on .branch").click(); qs("#btn-project").click()');
+  await until('!!qs("#projects .project")');
+  await js('[...document.querySelectorAll("#projects .project")].find((b) => b.textContent.includes("Vuoto")).click()');
+  await until('qs(".tab.on .name")?.textContent === "Vuoto" && tab() === "main"');
+  await js('qs(".tab.on .branch").click()');
+  await until('!!qs("#branches:popover-open") && !qs("#branches .empty")');
+  check("REQ-259 nessun branch del progetto precedente", await js('names() === ""'));
+  check("REQ-234 senza commit la creazione è disattivata col motivo", await js('!![...qs("#branches").querySelectorAll("button:disabled")].find(b => b.textContent === "Nuovo branch..." && b.title.includes("non ha ancora commit"))'));
   await key("Escape");
   check("nessun errore nella pagina", (await js(`errors.length`)) === 0, await js(`errors.join()`));
   check("nessun file temporaneo lasciato", !existsSync(join(repo, ".git", "index.lock")));

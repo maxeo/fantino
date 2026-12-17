@@ -57,7 +57,7 @@ export type BranchError =
   | { kind: "operation"; name: string } | { kind: "locked" } | { kind: "moved" } | { kind: "invalid" }
   | { kind: "touched"; files: string[] }
   | { kind: "notLinked"; name: string; remote: string }
-  | { kind: "orphans"; commits: PushLine[]; total: number }
+  | { kind: "orphans"; head: string; commits: PushLine[]; total: number }
   | { kind: "elsewhere"; name: string; path: string }
   | { kind: "exists"; name: string }
   | { kind: "failed"; message: string; details: string };
@@ -92,7 +92,7 @@ export function gitPull(root: string, project: string, step: (s: PullStep) => vo
 
 /** `sync`: anche branch remoti collegati e numeri, più lenti da leggere. */
 export const gitBranches = (root: string, sync: boolean) => invoke<Branches>("git_branches", { root, sync });
-export const gitSwitch = (root: string, project: string, target: Target, leave: boolean) =>
+export const gitSwitch = (root: string, project: string, target: Target, leave: string | null) =>
   invoke<Switched>("git_switch", { root, project, target, leave });
 export const gitNewBranch = (root: string, project: string, name: string, go: boolean) =>
   invoke<void>("git_new_branch", { root, project, name, switch: go });

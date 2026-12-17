@@ -417,7 +417,7 @@ pub(crate) fn update(g: &Git, place: &repo::Place, incoming: &[Incoming], head: 
     let left = restore(g, incoming, &text);
     if !left.is_empty() {
         return Err(PullError::Failed {
-            message: "Pull interrotto a metà: alcuni file non sono tornati com'erano. Controllali prima di continuare.".into(),
+            message: "Aggiornamento interrotto a metà: alcuni file non sono tornati com'erano. Controllali prima di continuare.".into(),
             details: format!("{}\n\n{}", left.join("\n"), out.text()),
         });
     }
