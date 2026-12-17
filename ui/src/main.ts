@@ -47,7 +47,7 @@ let gitProblem: string | undefined;
 const others = new OtherProjects(() => {
   if (view === "changes") {
     showChanges();
-    if (expandOthers !== undefined) list.expandAll(expandOthers);
+    if (expandOthers !== undefined) list.expandAll(expandOthers, false);
   }
   expandOthers = undefined;
 });
@@ -104,7 +104,7 @@ const list = new ChangesList(el("tree"), {
   switchTo: (p) => void openProject(p.path),
   status,
   picked: () => gitView.paint(),
-  history: (path) => history.item(path, false),
+  history: (path, folder) => history.item(path, folder),
   discard: (c) => void gitView.discard(c),
   discardBlock: () => gitView.discardBlock(),
 });
@@ -200,6 +200,7 @@ async function draw(locate = false): Promise<void> {
   for (const b of buttons) b.classList.toggle("on", b.dataset.view === view);
   el("btn-all").classList.toggle("on", all);
   el("btn-all").hidden = el("btn-locate").hidden = view === "changes";
+  el("btn-group").hidden = view !== "changes";
   paintStrip();
   if (view !== "changes") {
     if (await tree.show(view, all) && locate) await reveal();

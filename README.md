@@ -18,7 +18,7 @@ Nasce per chi trova troppo pesante un IDE completo quando deve solo consultare i
 - Ricerca in tutti i file con `Ctrl+Shift+F`, anche di blocchi su più righe, con anteprima; ricerca dei file per nome con `Ctrl+Shift+N`
 - Colorazione di JavaScript, TypeScript, HTML, CSS, JSON, XML, Python, Rust, Go, C, C++, C#, Java, PHP, SQL, shell e molti altri linguaggi, ognuno caricato solo quando serve; tema scuro
 - Anteprima dei file Markdown
-- Elenco dei file modificati rispetto all'ultimo commit, con righe aggiunte e tolte, confronto unificato o affiancato e scarto delle modifiche di un file; stessi colori e numeri nell'albero
+- File modificati rispetto all'ultimo commit, raggruppati per cartella o in un elenco unico, con righe aggiunte e tolte, confronto unificato o affiancato e scarto delle modifiche di un file; stessi colori e numeri nell'albero
 - Cronologia dei commit (`Alt+9`), anche di un file o di una cartella, con ricerca e differenze di ogni commit
 - Blame di Git accanto alle righe
 - Commit dei file scelti con le caselle nella vista Modifiche (`Ctrl+K`, `Ctrl+Invio`), senza toccare quanto preparato da altri programmi
@@ -31,7 +31,7 @@ Come si usa: [guida](docs/ux/guida.md).
 
 ## Cosa manca
 
-Il resto della fase 2 porta la vista Modifiche ad albero e altri aiuti per scrivere nel testo, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
+Il resto della fase 2 porta altri aiuti per scrivere nel testo, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
 
 ## Piattaforme
 

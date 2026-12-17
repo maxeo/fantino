@@ -1,8 +1,14 @@
-import { type Change, type Recent, type Status, copyPath, showInFolder, span } from "../api";
+import { type Change, type Recent, type Status, copyPath, el, showInFolder, span } from "../api";
 import { icon } from "../explorer/icons";
 import { Rows } from "../explorer/rows";
 import { type MenuItem, addMenu } from "../menu/context";
 import { FILE_ROW, LABEL, counts } from "./filerow";
+import { type Folder, grouped, nameOf } from "./folders";
+
+/** Scelta di «Raggruppa per cartella», uguale per tutti i progetti (REQ-303). */
+const GROUP = "modifiche-per-cartella";
+/** Rientro di ogni livello. */
+const STEP = 16;
 
 /** Un altro progetto recente con il suo stato Git. */
 export interface Other { project: Recent; status: Status }
@@ -13,7 +19,8 @@ export const PREPARED = "Un altro programma ha preparato per il commit una versi
 type Line =
   | { kind: "text"; text: string; className: string }
   | { kind: "head" }
-  | { kind: "file"; root: string; change: Change; other?: Other }
+  | { kind: "file"; root: string; change: Change; other?: Other; depth?: number }
+  | { kind: "folder"; root: string; folder: Folder; other?: Other; depth: number; open: boolean }
   | { kind: "project"; other: Other; open: boolean };
 
 export interface ChangesEvents {
@@ -23,19 +30,23 @@ export interface ChangesEvents {
   /** REQ-223: scarta le modifiche di un file del progetto attivo; `discardBlock` dice perché ora non si può. */
   discard: (c: Change) => void;
   discardBlock: () => string | undefined;
-  /** Voce «Mostra cronologia» di un file del progetto attivo. */
-  history: (path: string) => MenuItem;
+  /** Voce «Mostra cronologia» di un file o di una cartella del progetto attivo. */
+  history: (path: string, folder: boolean) => MenuItem;
   /** Cambiano i file scelti per il commit. */
   picked: () => void;
 }
 
-export function totals(changes: Change[]): HTMLElement[] {
+/** Somma delle righe aggiunte e tolte. */
+function sums(changes: Change[]): HTMLElement[] {
   const total = (k: "added" | "removed") => changes.reduce((n, c) => n + (c[k] ?? 0), 0);
-  return changes.length ? [span("badge", String(changes.length)), ...counts(total("added"), total("removed"))] : [];
+  return counts(total("added"), total("removed"));
 }
 
-const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const id = (l: Line) => (l.kind === "file" ? `${l.root}|${l.change.path}` : l.kind === "project" ? `project:${l.other.project.path}` : l.kind === "head" ? "head" : "");
+export function totals(changes: Change[]): HTMLElement[] {
+  return changes.length ? [span("badge", String(changes.length)), ...sums(changes)] : [];
+}
+
+const id = (l: Line) => (l.kind === "file" ? `${l.root}|${l.change.path}` : l.kind === "folder" ? `folder:${l.root}|${l.folder.path}` : l.kind === "project" ? `project:${l.other.project.path}` : l.kind === "head" ? "head" : "");
 /** File del progetto attivo che si possono scegliere per il commit: non quelli in conflitto (REQ-221). */
 const pickable = (c: Change) => c.kind !== "conflict";
 
@@ -53,7 +64,11 @@ export class ChangesList {
   private selected = "";
   private expanded = new Set<string>();
   private filter = "";
-  /** Con il filtro gli altri progetti sono aperti, tranne quelli chiusi a mano. */
+  /** «Raggruppa per cartella». */
+  private group = localStorage.getItem(GROUP) !== "0";
+  /** Cartelle chiuse, per root: le altre sono aperte, anche quelle appena comparse (REQ-304). */
+  private closed = new Map<string, Set<string>>();
+  /** Con il filtro altri progetti e cartelle sono aperti, tranne quelli chiusi a mano. */
   private closedInFilter = new Set<string>();
   private root = "";
   private name = "";
@@ -79,6 +94,13 @@ export class ChangesList {
       } else this.choose(l);
     });
     addMenu((target) => this.menu(target));
+    const button = el("btn-group");
+    button.classList.toggle("on", this.group);
+    button.onclick = () => {
+      this.group = button.classList.toggle("on");
+      localStorage.setItem(GROUP, this.group ? "1" : "0");
+      this.paint();
+    };
   }
 
   /** Anche una riga scelta con le frecce determina l'ambito prima di aprire il confronto. */
@@ -127,26 +149,37 @@ export class ChangesList {
     return { picked: picked.length, total: this.changes.length, hidden: picked.filter((c) => !shown.has(c.path)).length };
   }
 
-  /** Con il filtro aperto «Seleziona tutti» riguarda solo i file visibili (REQ-208). */
-  private visible(): Change[] {
+  private matching(changes: Change[]): Change[] {
     const f = this.filter.toLowerCase();
-    return f ? this.changes.filter((c) => nameOf(c.path).toLowerCase().includes(f)) : this.changes;
+    return f ? changes.filter((c) => nameOf(c.path).toLowerCase().includes(f)) : changes;
   }
 
-  private headState(): "on" | "off" | "mixed" {
+  /** Con il filtro aperto «Seleziona tutti» riguarda solo i file visibili (REQ-208). */
+  private visible(): Change[] {
+    return this.matching(this.changes);
+  }
+
+  private otherOpen(o: Other): boolean {
+    return this.filter ? !this.closedInFilter.has(o.project.path) : this.expanded.has(o.project.path);
+  }
+
+  /** Casella di più file insieme: tutto il progetto o una cartella. */
+  private state(changes: Change[]): "on" | "off" | "mixed" {
     const off = this.off.get(this.root);
-    const files = this.visible().filter(pickable);
+    const files = changes.filter(pickable);
     const n = files.filter((c) => !off?.has(c.path)).length;
     return n && n === files.length ? "on" : n ? "mixed" : "off";
   }
 
-  /** Spazio o clic sulla casella: un file, o tutti dalla riga del progetto. */
+  /** Spazio o clic sulla casella: un file, o tutti dalla riga del progetto o di una cartella. */
   private flip(l: Line): void {
     let off = this.off.get(this.root);
     if (!off) this.off.set(this.root, (off = new Set()));
-    if (l.kind === "head") {
-      const all = this.headState() === "on";
-      for (const c of this.visible().filter(pickable)) {
+    if (l.kind === "head" || (l.kind === "folder" && !l.other)) {
+      // Con il filtro le cartelle contengono solo i file trovati.
+      const files = l.kind === "head" ? this.visible() : l.folder.files;
+      const all = this.state(files) === "on";
+      for (const c of files.filter(pickable)) {
         if (all) off.add(c.path);
         else off.delete(c.path);
       }
@@ -162,8 +195,37 @@ export class ChangesList {
     this.closedInFilter.clear();
   }
 
-  /** «Espandi tutto» e «Comprimi tutto»: gli elenchi dei file degli altri progetti. */
-  expandAll(open: boolean): void {
+  /** Una catena è chiusa se lo è una sua cartella: così resta chiusa anche se la catena si allunga. Con il filtro vale
+   * ciò che si chiude a mano finché il filtro non cambia. */
+  private isOpen(root: string, f: Folder): boolean {
+    if (this.filter) return !f.chain.some((p) => this.closedInFilter.has(`${root}|${p}`));
+    const closed = this.closed.get(root);
+    return !closed || !f.chain.some((p) => closed.has(p));
+  }
+
+  private setFolder(root: string, f: Folder, open: boolean): void {
+    let set = this.closedInFilter;
+    let key = (p: string) => `${root}|${p}`;
+    if (!this.filter) {
+      set = this.closed.get(root) ?? new Set();
+      this.closed.set(root, set);
+      key = (p) => p;
+    }
+    if (open) for (const p of f.chain) set.delete(key(p));
+    else set.add(key(f.path));
+  }
+
+  /** «Espandi tutto» e «Comprimi tutto»: le cartelle e gli elenchi dei file degli altri progetti. Senza `mine` riguarda solo
+   * gli altri progetti, letti dopo. */
+  expandAll(open: boolean, mine = true): void {
+    if (this.group) {
+      const folders = (root: string, changes: Change[]) => {
+        for (const i of grouped(this.matching(changes), () => true)) if ("folder" in i) this.setFolder(root, i.folder, open);
+      };
+      if (mine) folders(this.root, this.changes);
+      // Comprimendo, un progetto già chiuso resta com'era.
+      for (const o of this.others) if (open || this.otherOpen(o)) folders(o.project.root, o.status.changes);
+    }
     for (const o of this.others) {
       const path = o.project.path;
       if (this.filter) {
@@ -179,7 +241,7 @@ export class ChangesList {
   key(key: string): boolean {
     const i = this.index();
     const l = this.rows.item(i);
-    const usable = (j: number) => ["file", "project", "head"].includes(this.rows.item(j)?.kind ?? "");
+    const usable = (j: number) => ["file", "folder", "project", "head"].includes(this.rows.item(j)?.kind ?? "");
     const step = (d: number) => {
       for (let j = i < 0 ? (d > 0 ? 0 : this.rows.length - 1) : i + d; j >= 0 && j < this.rows.length; j += d) if (usable(j)) return this.select(j);
     };
@@ -188,14 +250,26 @@ export class ChangesList {
     else if (!l) return key === "ArrowRight" || key === "ArrowLeft" || key === "Enter";
     else if (key === "ArrowRight") {
       if (l.kind === "project" && !l.open) this.toggle(l.other);
-      else if (l.kind === "project" && this.rows.item(i + 1)?.kind === "file") this.select(i + 1);
+      else if (l.kind === "folder" && !l.open) this.toggleFolder(l);
+      else if (l.kind === "project" || l.kind === "folder") this.select(i + 1);
     } else if (key === "ArrowLeft") {
       if (l.kind === "project" && l.open) this.toggle(l.other);
-      else if (l.kind === "file" && l.other) this.select(this.find(`project:${l.other.project.path}`));
+      else if (l.kind === "folder" && l.open) this.toggleFolder(l);
+      else if (l.kind === "file" || l.kind === "folder") this.selectParent(i, l);
     } else if (key === "Enter") this.choose(l);
     else if (key === " ") this.flip(l);
     else return false;
     return true;
+  }
+
+  /** Riga che contiene la `i`: la cartella o, al primo livello, l'altro progetto. */
+  private selectParent(i: number, l: Line & { kind: "file" | "folder" }): void {
+    const depth = l.depth ?? 0;
+    for (let j = i - 1; depth && j >= 0; j--) {
+      const up = this.rows.item(j)!;
+      if (up.kind === "folder" && up.depth < depth) return this.select(j);
+    }
+    if (l.other) this.select(this.find(`project:${l.other.project.path}`));
   }
 
   /** Ctrl+Alt+Z sulla riga attiva. */
@@ -208,19 +282,21 @@ export class ChangesList {
   }
 
   private paint(top = this.rows.top): void {
-    const f = this.filter.toLowerCase();
-    const keep = (c: Change) => !f || nameOf(c.path).toLowerCase().includes(f);
+    const f = this.filter;
     const lines: Line[] = [];
-    const mine = this.changes.filter(keep);
+    const add = (root: string, changes: Change[], other?: Other) => {
+      if (!this.group) for (const change of changes) lines.push({ kind: "file", root, change, other });
+      else for (const i of grouped(changes, (d) => this.isOpen(root, d))) lines.push("folder" in i ? { kind: "folder", root, other, ...i } : { kind: "file", root, other, ...i });
+    };
+    const mine = this.visible();
     if (mine.length) lines.push({ kind: "head" });
-    for (const change of mine) lines.push({ kind: "file", root: this.root, change });
-    const changed = this.others.filter((o) => o.status.changes.some(keep));
+    add(this.root, mine);
+    const changed = this.others.filter((o) => this.matching(o.status.changes).length);
     if (changed.length) lines.push({ kind: "text", text: "Altri progetti", className: "section" });
     for (const other of changed) {
-      const path = other.project.path;
-      const open = f ? !this.closedInFilter.has(path) : this.expanded.has(path);
+      const open = this.otherOpen(other);
       lines.push({ kind: "project", other, open });
-      if (open) for (const change of other.status.changes.filter(keep)) lines.push({ kind: "file", root: other.project.root, change, other });
+      if (open) add(other.project.root, this.matching(other.status.changes), other);
     }
     let message: string | undefined;
     if (f && !mine.length && !changed.length) message = `Nessun file contiene "${this.filter}"`;
@@ -236,7 +312,13 @@ export class ChangesList {
     this.rows.redraw();
     if (l.kind === "file" && l.change.added === null) this.on.status(l.change.path + ": file binario");
     else if (l.kind === "file") this.on.open(l.root, l.change);
+    else if (l.kind === "folder") this.toggleFolder(l);
     else this.toggle(l.other);
+  }
+
+  private toggleFolder(l: Line & { kind: "folder" }): void {
+    this.setFolder(l.root, l.folder, !l.open);
+    this.paint();
   }
 
   private toggle(o: Other): void {
@@ -288,7 +370,7 @@ export class ChangesList {
     if (l.kind === "head") {
       row.className = `change head${sel}`;
       row.title = "Seleziona tutti";
-      row.append(check(this.headState()), span("name", this.name));
+      row.append(check(this.state(this.visible())), span("name", this.name));
       return row;
     }
     if (l.kind === "project") {
@@ -303,10 +385,25 @@ export class ChangesList {
       row.append(arrow, span("name", project.name), span("dir", status.branch), ...totals(status.changes).slice(1), go);
       return row;
     }
+    const indent = (l.other ? 26 : 10) + (l.depth ?? 0) * STEP;
+    if (l.kind === "folder") {
+      const { path, name, files } = l.folder;
+      row.className = `change folder${sel}`;
+      row.style.paddingLeft = `${indent}px`;
+      row.title = path;
+      const arrow = document.createElement("i");
+      arrow.className = l.open ? "open" : "closed";
+      row.append(arrow);
+      if (!l.other) row.append(check(this.state(files), !files.some(pickable)));
+      row.append(icon("folder"), span("name", name), span("dir", `${files.length} file`), ...sums(files));
+      return row;
+    }
     const c = l.change;
     const at = c.path.lastIndexOf("/");
     row.className = `change ${c.kind}${sel}`;
-    row.style.paddingLeft = `${l.other ? 26 : 10}px`;
+    row.style.paddingLeft = `${indent}px`;
+    // Nell'albero il posto della freccia resta vuoto: file e cartelle dello stesso livello sono allineati.
+    if (l.depth !== undefined) row.append(document.createElement("i"));
     row.title = `${LABEL[c.kind]}: ${c.oldPath ? `${c.oldPath} → ` : ""}${c.path}`;
     // REQ-206: solo i file del progetto attivo hanno la casella.
     if (!l.other) row.append(check(this.off.get(this.root)?.has(c.path) || !pickable(c) ? "off" : "on", !pickable(c)));
@@ -316,21 +413,31 @@ export class ChangesList {
       mark.title = PREPARED;
       row.append(mark);
     }
-    row.append(span("dir", c.path.slice(0, Math.max(at, 0))), ...counts(c.added, c.removed));
+    row.append(span("dir", l.depth === undefined ? c.path.slice(0, Math.max(at, 0)) : ""), ...counts(c.added, c.removed));
     return row;
   }
 
-  /** REQ-176: menu sulle righe dei file; per un file eliminato «Mostra nella cartella» è disattivata. */
+  /** REQ-176, REQ-304: menu sulle righe dei file e delle cartelle; per un file eliminato «Mostra nella cartella» è disattivata. */
   private menu(target: Element): MenuItem[] | undefined {
     const l = this.host.contains(target) ? this.lineAt(target) : undefined;
-    if (l?.kind !== "file") return undefined;
-    const { root, change } = l;
+    if (l?.kind !== "file" && l?.kind !== "folder") return undefined;
+    const { root } = l;
+    const failed = (e: unknown) => this.on.status(String(e));
+    if (l.kind === "folder") {
+      const { path } = l.folder;
+      return [
+        { label: "Copia percorso", run: () => void copyPath(root, path).catch(failed) },
+        { label: "Mostra nella cartella", run: () => void showInFolder(root, path).catch(failed) },
+        ...(l.other ? [] : [this.on.history(path, true)]),
+      ];
+    }
+    const { change } = l;
     const why = this.on.discardBlock();
     return [
       ...(l.other ? [] : [{ label: "Scarta modifiche...", keys: "Ctrl+Alt+Z", disabled: !!why, title: why, run: () => this.on.discard(change) }]),
-      { label: "Copia percorso", separator: !l.other, run: () => void copyPath(root, change.path).catch((e) => this.on.status(String(e))) },
-      { label: "Mostra nella cartella", disabled: change.kind === "deleted", run: () => void showInFolder(root, change.path).catch((e) => this.on.status(String(e))) },
-      ...(l.other ? [] : [this.on.history(change.path)]),
+      { label: "Copia percorso", separator: !l.other, run: () => void copyPath(root, change.path).catch(failed) },
+      { label: "Mostra nella cartella", disabled: change.kind === "deleted", run: () => void showInFolder(root, change.path).catch(failed) },
+      ...(l.other ? [] : [this.on.history(change.path, false)]),
     ];
   }
 }

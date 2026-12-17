@@ -24,7 +24,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 | 4. Scarto e confronto affiancato | pubblicato con revisione (`2f62822`, `ef78dab`) |
 | 5. File dall'albero | pubblicato (`e83f1d9`), revisione pubblicata (`b790968`) |
 | 6. Cronologia | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
-| 7. Modifiche ad albero | solo requisiti (REQ-303, REQ-304) |
+| 7. Modifiche ad albero | pubblicato su `main`, provato su Windows; revisione di Astra e prova su Ubuntu da fare |
 | 8. Scrittura nel testo | solo requisiti (REQ-305 - REQ-309, REQ-273, REQ-274) |
 
 **Altre fasi:**
@@ -34,13 +34,12 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 **Pipeline** `.github/workflows/build.yml`:
 - pubblica una alpha numerata 1, 2, 3 con `gh workflow run build.yml -f alpha=true`, oppure una release con un tag `vX.Y.Z`;
-- l'ultima pubblicata è `v0.0.1-alpha.2`, senza la cronologia e con l'icona di prima.
+- l'ultima pubblicata è `v0.0.1-alpha.3`, con la cronologia, l'icona nuova e la memoria ridotta, senza la vista Modifiche ad albero.
 
 **Requisiti segnati «(da fare)» il 17/12**, su richiesta dell'utente:
 - Apertura e file: «Apri...» unico con una finestra propria e l'albero dei dischi (Ctrl+O; Ctrl+Shift+O per i recenti), proposta di aprire il repository Git che contiene la cartella scelta, file non leggibili aperti in una scheda con informazioni per tipo.
 - Albero e schede: icone dei gruppi di file (form, componenti, pagine, finestre), «Chiudi tutte» nel menu della scheda, Inizio e Fine e freccia destra nell'albero, menu del clic destro dell'albero secondo l'elemento (niente «Nuovo file» su file e soluzione).
 - Scrittura nel testo: Tab e indentazione, parentesi, Ctrl+D, Ctrl+Y, Ctrl+/, completamento delle parole chiave del linguaggio, parole uguali evidenziate.
-- Vista Modifiche ad albero.
 - Impostazioni e aggiornamenti nella fase 3.
 
 **Regola nuova sulla lingua** (`docs/piano.md`): il codice e la sua struttura vanno in inglese, cioè cartelle, file, identificatori, test, script e pipeline. Interfaccia, commenti, commit e documenti restano in italiano. Cartelle, file, script, test Rust e strumento di navigazione la rispettano dal 17/12. Restano in italiano i contenuti d'esempio scritti dentro le prove (`tools/e2e/*.mjs` e `nav/tests_*.rs`), i nomi dei job e delle variabili nella pipeline e il segno `// vai` dei casi di navigazione, descritto in REQ-581.
@@ -83,7 +82,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 Si riprende solo quando lo dice l'utente.
 
 1. **Blocco 6 «Cronologia»:** prova su Ubuntu; misura di REQ-299 con commit, pull e push nella stessa sessione; se il genitore scelto dal dettaglio è escluso dai filtri, l'elenco tiene selezionato il commit di prima (REQ-265 non dice cosa fare). La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
-2. Blocchi 7 e 8 della fase 2, poi i requisiti «(da fare)» della fase 1.
+2. Blocco 7 «Modifiche ad albero»: revisione di Astra. Poi blocco 8 della fase 2, poi i requisiti «(da fare)» della fase 1.
 3. Motore della fase 3: riprendere dal worktree locale.
 4. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
 

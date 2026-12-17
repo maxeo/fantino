@@ -302,6 +302,7 @@ dialog.commit { width: min(1000px, 92vw); height: 84vh; }
 .check.on::before { content: ""; width: 7px; height: 3.5px; border: solid #fff; border-width: 0 0 1.5px 1.5px; transform: translateY(-1px) rotate(-45deg); }
 .check.mixed::before { content: ""; width: 8px; height: 1.5px; background: #fff; }
 .check.dis { border-color: var(--border); background: none; }
+.change.folder .name { min-width: 40px; }
 .change.head { padding-left: 10px; } .change.head .name { font-weight: 600; min-width: 0; }
 .change .prepared { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--yellow); }
 /* Operazione lasciata a metà da un altro programma (REQ-198) */

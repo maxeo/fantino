@@ -1,7 +1,7 @@
 // Fantino senza progetto (REQ-36): albero vuoto, comandi del progetto disattivati e al centro i pulsanti per aprirne uno.
 import { el } from "../api";
 
-const CONTROLS = ["btn-all", "btn-filter", "btn-locate", "btn-expand", "btn-collapse", "btn-search"];
+const CONTROLS = ["btn-all", "btn-filter", "btn-locate", "btn-group", "btn-expand", "btn-collapse", "btn-search"];
 const controls = () => [...CONTROLS.map((id) => el<HTMLButtonElement>(id)), ...document.querySelectorAll<HTMLButtonElement>("[data-view]")];
 
 export function showEmpty(on: { pickSolution: () => void; pickFolder: () => void }): void {

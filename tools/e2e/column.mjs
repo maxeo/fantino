@@ -152,7 +152,7 @@ async function steps({ js, until, cdp, type, closes }) {
   check("REQ-72 evidenziata l'icona della vista aperta", await js(`document.getElementById("strip-project").classList.contains("on") && !document.getElementById("strip-changes").classList.contains("on")`));
 
   // REQ-57, REQ-66: barra sopra l'albero
-  check("REQ-57 pulsanti con icona nell'ordine, con il nome al passaggio del mouse", (await js(`[...document.querySelectorAll(".tools button")].map((b) => b.title).join("|")`)) === "Mostra tutti i file|Filtra|Vai al file aperto|Espandi tutto|Comprimi tutto");
+  check("REQ-57 pulsanti con icona nell'ordine, con il nome al passaggio del mouse", (await js(`[...document.querySelectorAll(".tools button")].map((b) => b.title).join("|")`)) === "Mostra tutti i file|Filtra|Vai al file aperto|Raggruppa per cartella|Espandi tutto|Comprimi tutto");
   check("REQ-66 senza scheda del file «Vai al file aperto» è disattivato", await js(`document.getElementById("btn-locate").disabled`));
 
   // REQ-45, REQ-55: fuori indice
@@ -278,7 +278,7 @@ async function steps({ js, until, cdp, type, closes }) {
   check("REQ-65 cambiando vista il filtro resta", (await js(`document.getElementById("filter-text").value`)) === "guida" && (await rows()).includes("guida.md"));
   await js(`c.filter("ordini")`);
   await view("changes");
-  check("REQ-63 nella vista Modifiche filtra i file del progetto", JSON.stringify(await rows()) === JSON.stringify(["Officina", "Ordini.cs"]), (await rows()).join(","));
+  check("REQ-63 nella vista Modifiche filtra i file del progetto", JSON.stringify(await rows()) === JSON.stringify(["Officina", "Officina.Dati", "Ordini.cs"]), (await rows()).join(","));
   await js(`c.filter("scorte")`);
   await until(`c.rows().includes("Scorte.cs")`).catch(() => {});
   check("REQ-63 nella vista Modifiche filtra anche gli altri progetti", JSON.stringify(await rows()) === JSON.stringify(["Altri progetti", "Magazzino", "Scorte.cs"]), (await rows()).join(","));
@@ -303,7 +303,9 @@ async function steps({ js, until, cdp, type, closes }) {
 
   // REQ-58, REQ-170, REQ-77, REQ-176: vista Modifiche
   await view("changes");
-  check("REQ-58 nella vista Modifiche solo «Filtra», «Espandi tutto» e «Comprimi tutto»", (await js(`[...document.querySelectorAll(".tools button")].filter((b) => !b.hidden).map((b) => b.title).join("|")`)) === "Filtra|Espandi tutto|Comprimi tutto");
+  check("REQ-58 nella vista Modifiche solo «Filtra», «Raggruppa per cartella», «Espandi tutto» e «Comprimi tutto»", (await js(`[...document.querySelectorAll(".tools button")].filter((b) => !b.hidden).map((b) => b.title).join("|")`)) === "Filtra|Raggruppa per cartella|Espandi tutto|Comprimi tutto");
+  // Da qui l'elenco unico: le cartelle hanno la loro prova, group.mjs.
+  await tool("btn-group");
   await until(`c.rows().includes("Magazzino")`);
   await tool("btn-expand");
   check("REQ-58 «Espandi tutto» apre gli elenchi degli altri progetti", (await rows()).includes("Altro.cs"));

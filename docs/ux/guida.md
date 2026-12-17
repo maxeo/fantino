@@ -263,6 +263,11 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
   esempio «5 +16 -431».
 - L'elenco mostra i file cambiati rispetto all'ultimo commit: blu i modificati e i rinominati, verde i nuovi, grigio
   barrato gli eliminati, rosso quelli in conflitto.
+- I file sono raggruppati per cartella. Ogni cartella mostra quanti file cambiati contiene e la somma delle righe. Un clic
+  la apre o la chiude; da tastiera usa le frecce destra e sinistra o Invio.
+- Per tornare all'elenco unico premi «Raggruppa per cartella» nella barra in alto. La scelta vale per tutti i progetti e
+  resta riaprendo Fantino.
+- «Espandi tutto» e «Comprimi tutto» aprono e chiudono tutte le cartelle.
 - Un clic su un file apre il confronto nella scheda «(modifiche)».
 - Il confronto è in un unico testo: righe tolte su fondo rosso, righe aggiunte su fondo verde. Le parti uguali sono
   ripiegate in «N righe invariate» e si possono riaprire.
@@ -289,6 +294,7 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 - Nella vista Modifiche ogni file del progetto ha una casella: i file con la casella piena entrano nel commit. All'inizio
   sono tutti scelti, anche i file nuovi.
 - Un clic sulla casella toglie o rimette il file senza aprire il confronto. Da tastiera usa Spazio sulla riga attiva.
+- La casella di una cartella sceglie o toglie tutti i suoi file; con un trattino ne è scelta solo una parte.
 - La casella nella riga del progetto sceglie o toglie tutti i file. Con il filtro aperto vale solo per i file visibili.
 - In fondo alla vista c'è l'area del commit: «Commit su main» e quanti file hai scelto, per esempio «4 di 5 file».
 - Scrivi il messaggio e premi «Commit» o Ctrl+Invio. Ctrl+K porta il cursore nel messaggio da qualsiasi punto.
@@ -418,7 +424,7 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Alt+9 | Apri la cronologia o torna al file |
 | Alt+Ins | Nell'albero, nuovo file o nuova cartella |
 | Maiusc+F6, F6, Canc | Nell'albero, rinomina, sposta ed elimina |
-| Spazio | Nella vista Modifiche, scegli o togli il file per il commit |
+| Spazio | Nella vista Modifiche, scegli o togli il file o la cartella per il commit |
 | Ctrl+K | Scrivi il messaggio del commit |
 | Ctrl+Invio | Nel messaggio, fai il commit |
 | Ctrl+Alt+Z | Nella vista Modifiche, scarta le modifiche del file |
