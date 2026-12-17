@@ -67,7 +67,13 @@ impl<'a, 'i> Ctx<'a, 'i> {
             }
         }
         chain.reverse();
-        let ns = chain.first().map(|&t| self.r.s(self.r.decl(t).ns).to_string()).unwrap_or_default();
+        // Fuori dai corpi (basi, attributi, direttive Razor) vale il namespace del tipo che si sta dichiarando o,
+        // in un file Razor, quello del componente.
+        let outer = || {
+            let k = self.s.decls.iter().position(|d| d.kind.is_type() && d.span.0 <= i && i < d.span.1).or_else(|| self.razor.and_then(|_| self.s.decls.iter().position(|d| d.kind == Kind::Component || d.kind.is_type())))?;
+            Some(self.r.s(self.r.decl((self.file, k as u32)).ns).to_string())
+        };
+        let ns = chain.first().map(|&t| self.r.s(self.r.decl(t).ns).to_string()).or_else(outer).unwrap_or_default();
         Scope { file: self.file, ns, chain, member }
     }
 

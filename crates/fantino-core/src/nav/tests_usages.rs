@@ -112,7 +112,9 @@ fn interfacce_annidate() {
             "namespace Eventi;\n\
              public interface IGestore { void Gestisci(object e); }\n\
              public interface IGestore<T> : IGestore\n{\n    void Gestisci(T e);\n    void IGestore.Gestisci(object e) => Gestisci((T)e);\n}\n\
-             public class Ordini : IGestore<int> { public void Gestisci(int e) { } }\n",
+             public class Ordini : IGestore<int> { public void Gestisci(int e) { } }\n\
+             public interface IStampa { void Stampa(int n); void Stampa(string s); }\n\
+             public class Stampante : IStampa { public void Stampa(int n) { } public void Stampa(string s) { } }\n",
         )],
     );
     let vuoto = HashMap::new();
@@ -122,4 +124,12 @@ fn interfacce_annidate() {
     assert_eq!(breve(&p.idx.derived("Gestori.cs", l, c, &vuoto, &|| false)), "certo Gestori.cs:8 Method");
     let (l, c) = punto(&p.dir, "Gestori.cs", "public interface IGestore { void |Gestisci");
     assert_eq!(breve(&p.idx.derived("Gestori.cs", l, c, &vuoto, &|| false)), "certo Gestori.cs:6 Method");
+    // Overload con lo stesso numero di parametri: decidono i tipi scritti.
+    let (l, c) = punto(&p.dir, "Gestori.cs", "public void Stampa(int n) { } public void |Stampa(string s)");
+    assert_eq!(breve(&p.idx.bases("Gestori.cs", l, c, &vuoto)), "certo Gestori.cs:9 Method");
+    let (l, c) = punto(&p.dir, "Gestori.cs", "void |Stampa(int n); void");
+    let d = p.idx.derived("Gestori.cs", l, c, &vuoto, &|| false);
+    assert_eq!(breve(&d), "certo Gestori.cs:10 Method");
+    let super::result::Lookup::Found { targets, .. } = d else { panic!() };
+    assert_eq!(targets[0].column, 48);
 }

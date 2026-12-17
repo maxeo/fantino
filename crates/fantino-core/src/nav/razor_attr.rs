@@ -111,7 +111,9 @@ impl Scan<'_> {
         let r = self.rest();
         if let Some(q) = r.chars().next().filter(|c| *c == '"' || *c == '\'') {
             let start = self.pos + 1;
-            let end = self.src[start..].find(q).map_or(self.src.len(), |i| start + i);
+            // `"@(f("x"))"`: le virgolette dentro l'espressione non chiudono il valore.
+            let from = if self.src[start..].starts_with("@(") { paren_end(self.src, start + 1).unwrap_or(start) } else { start };
+            let end = self.src[from..].find(q).map_or(self.src.len(), |i| from + i);
             self.pos = (end + 1).min(self.src.len());
             return (start, end);
         }
@@ -157,4 +159,21 @@ impl Scan<'_> {
         }
         self.pos = save;
     }
+}
+
+/// Byte dopo la `)` che chiude la `(` in `open`, leggendo il C# con stringhe e caratteri.
+fn paren_end(src: &str, open: usize) -> Option<usize> {
+    let mut l = Lexer::at(src, open);
+    let mut depth = 0;
+    while let Some(t) = l.next_tok() {
+        if t.is("(") {
+            depth += 1;
+        } else if t.is(")") {
+            depth -= 1;
+            if depth == 0 {
+                return Some(t.e as usize);
+            }
+        }
+    }
+    None
 }

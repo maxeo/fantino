@@ -139,6 +139,9 @@ class Indizi
         var comp = b.Render<Ordine>(p => p.Numero);
         var n = comp.Instance.Nota;
     }
+    bool Pronto => true;
+    object Q() => Pronto ? this.R<int>(1) : null;
+    object R<T>(int x) => null;
 }
 "#;
 
@@ -238,6 +241,11 @@ fn regole_di_risoluzione_csharp() {
         // Metodo generico esterno: i tipi tra `<>` sono un indizio possibile, anche per le lambda.
         ("Web/Indizi.cs", "p => p.|Numero", "possibile Dati/Ordine.cs:4 Property"),
         ("Web/Indizi.cs", "comp.Instance.|Nota", "possibile Dati/Ordine.Parte.cs:4 Property"),
+        // REQ-550: basi scritte nell'intestazione, nel namespace del tipo.
+        ("Dati/Ordine.cs", "partial class Ordine : |Documento", "certo Dati/Ordine.cs:2 Class"),
+        ("Dati/Ordine.cs", "Documento, |IOrdine", "certo Dati/Altro.cs:6 Interface"),
+        // Condizione prima di `?`: non è un tipo nullable.
+        ("Web/Indizi.cs", "=> |Pronto ?", "certo Web/Indizi.cs:12 Property"),
     ];
     let mut errori = vec![];
     for (file, segno, atteso) in casi {

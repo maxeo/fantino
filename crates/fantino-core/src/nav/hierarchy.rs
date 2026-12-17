@@ -92,19 +92,37 @@ impl Ctx<'_, '_> {
                 continue;
             }
             for (t, depth, c) in derived_types(r, &r.parts(owner), certain, cancel) {
+                let mut hits = vec![];
                 for p in r.parts(t) {
                     for k in r.children(p) {
                         // Un membro implementa quello dell'interfaccia più vicina che lo dichiara.
                         let ok = if iface { same_member(r, k, s) && base_members(r, k, true).iter().any(|&(b, _, _)| b == s) } else { same_member(r, k, s) && r.decl(k).mods & m::OVERRIDE != 0 };
                         if ok {
-                            out.push((k, depth, c));
+                            hits.push(k);
                         }
                     }
                 }
+                out.extend(pick(r, hits, s, c).into_iter().map(|(k, c)| (k, depth, c)));
             }
         }
         out
     }
+}
+
+/// Tra più membri di un tipo con lo stesso nome e numero di parametri vale quello con gli stessi tipi scritti;
+/// se non si distinguono restano tutti, come possibili.
+fn pick(r: &Resolver, hits: Vec<D>, s: D, sure: bool) -> Vec<(D, bool)> {
+    if hits.len() <= 1 {
+        return hits.into_iter().map(|h| (h, sure)).collect();
+    }
+    let exact: Vec<D> = hits.iter().copied().filter(|&h| param_types(r, h) == param_types(r, s)).collect();
+    if exact.len() == 1 { vec![(exact[0], sure)] } else { hits.into_iter().map(|h| (h, false)).collect() }
+}
+
+fn param_types(r: &Resolver, d: D) -> Vec<String> {
+    let x = r.decl(d);
+    let f = &r.idx.files[d.0 as usize];
+    f.params[x.params as usize..x.params as usize + x.nparams as usize].iter().map(|p| r.s(p.ty).replace(' ', "")).collect()
 }
 
 /// Stesso nome, stesso genere e, per metodi e indicizzatori, stesso numero di parametri (REQ-571).
@@ -162,7 +180,7 @@ fn base_members(r: &Resolver, s: D, certain: bool) -> Vec<(D, usize, bool)> {
             if !hits.is_empty() {
                 if iface { iface_hit = true } else { class_done = true }
             }
-            out.extend(hits.into_iter().map(|k| (k, depth, sure)));
+            out.extend(pick(r, hits, s, sure).into_iter().map(|(k, c)| (k, depth, c)));
         }
         iface_done |= iface_hit;
         level = next;

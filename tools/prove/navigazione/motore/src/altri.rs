@@ -38,6 +38,8 @@ struct Albero {
 struct Altri {
     usages: Vec<Utilizzo>,
     hierarchy: Vec<Albero>,
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 #[derive(Default)]
@@ -60,7 +62,12 @@ pub fn esegui(root: &Path, file: &Path, rapporto: &Path, pubblico: bool) {
     let mut errori = String::new();
 
     // Utilizzi: quanti usi del compilatore sono tra certi e possibili, quanti certi sono usi veri.
-    let (mut attesi, mut trovati, mut certi, mut certi_giusti) = (0, 0, 0, 0);
+    let (mut attesi, mut trovati, mut certi, mut certi_giusti, mut nei_tag) = (0, 0, 0, 0, 0);
+    let mut righe: HashMap<String, Vec<String>> = HashMap::new();
+    // I file dei progetti che la soluzione non apre (per esempio le app MAUI) il compilatore non li vede.
+    let compilati: HashSet<&str> = altri.files.iter().map(String::as_str).collect();
+    let visto = |t: &Target| compilati.is_empty() || compilati.contains(t.path.as_str());
+    let mut fuori = 0;
     let mut tempi = vec![];
     for u in &altri.usages {
         let t = Instant::now();
@@ -76,6 +83,20 @@ pub fn esegui(root: &Path, file: &Path, rapporto: &Path, pubblico: bool) {
             }
         };
         let di = |t: &Target| veri.contains(&(t.path.as_str(), t.line, t.column));
+        // I tag dei componenti non hanno righe `#line` nel codice generato: il compilatore non li riporta e restano fuori
+        // dal conto dei certi.
+        let targets: Vec<Target> = targets
+            .into_iter()
+            .filter(|t| {
+                if !visto(t) {
+                    fuori += 1;
+                    return false;
+                }
+                let tag = !di(t) && in_tag(root, &mut righe, t);
+                nei_tag += tag as usize;
+                !tag
+            })
+            .collect();
         let presi: HashSet<(&str, u32, u32)> = targets.iter().filter(|t| di(t)).map(|t| (t.path.as_str(), t.line, t.column)).collect();
         trovati += presi.len();
         certi += targets.iter().filter(|t| t.certain).count();
@@ -92,7 +113,7 @@ pub fn esegui(root: &Path, file: &Path, rapporto: &Path, pubblico: bool) {
     for a in &altri.hierarchy {
         let l = if a.down { idx.derived(&a.path, a.line, a.column, &vuoto, &|| false) } else { idx.bases(&a.path, a.line, a.column, &vuoto) };
         let targets: Vec<&Target> = match &l {
-            Lookup::Found { targets, .. } => targets.iter().collect(),
+            Lookup::Found { targets, .. } => targets.iter().filter(|t| visto(t)).collect(),
             _ => vec![],
         };
         let su = |t: &Target, simbolo: &Vec<Pos>| simbolo.iter().any(|p| p.path == t.path && p.line == t.line);
@@ -114,6 +135,7 @@ pub fn esegui(root: &Path, file: &Path, rapporto: &Path, pubblico: bool) {
     let mut out = String::new();
     let _ = writeln!(out, "| Utilizzi | Simboli | Usi del compilatore | Trovati tra certi e possibili | Certi giusti |\n|---|---|---|---|---|");
     let _ = writeln!(out, "| Totale | {} | {attesi} | {:.1}% | {:.1}% |", altri.usages.len(), pc(trovati, attesi), pc(certi_giusti, certi));
+    let _ = writeln!(out, "\nFuori dal conto: {nei_tag} utilizzi nei tag dei componenti, che il compilatore non riporta, e {fuori} in file che la soluzione non compila.");
     let _ = writeln!(out, "\nTempo della ricerca completa: massimo {fino_mille:.0} ms con al più 1.000 usi del nome.\n");
     let _ = writeln!(out, "| Gerarchia | Casi | Certi uguali al compilatore | Con un risultato giusto mancante |\n|---|---|---|---|");
     for (i, nome) in ["Tipi, Ctrl+U", "Tipi, Ctrl+Alt+B", "Membri, Ctrl+U", "Membri, Ctrl+Alt+B"].iter().enumerate() {
@@ -139,4 +161,15 @@ fn breve(l: &Lookup) -> String {
         Lookup::Declaration { .. } => "dichiarazione".into(),
         Lookup::None { message } => format!("nessuno: {message}"),
     }
+}
+
+/// Vero se l'utilizzo è il nome di un tag Razor: subito dopo `<` o `</`.
+fn in_tag(root: &Path, righe: &mut HashMap<String, Vec<String>>, t: &Target) -> bool {
+    if !(t.path.ends_with(".razor") || t.path.ends_with(".cshtml")) {
+        return false;
+    }
+    let l = righe.entry(t.path.clone()).or_insert_with(|| std::fs::read_to_string(root.join(&t.path)).unwrap_or_default().lines().map(String::from).collect());
+    let Some(line) = l.get(t.line as usize - 1) else { return false };
+    let before: String = line.encode_utf16().take(t.column as usize - 1).map(|u| char::from_u32(u as u32).unwrap_or(' ')).collect();
+    before.ends_with('<') || before.ends_with("</")
 }

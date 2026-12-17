@@ -104,7 +104,7 @@ impl Ctx<'_, '_> {
         let after_name = self.t(e + 1).map_or("", |t| t.t);
         let decl_end = matches!(after_name, "=" | ";" | "," | ")" | "{" | "=>" | "(" | "in" | "<" | "]");
         let pointer_ok = !written.contains('*') || prev.is_none_or(|p| p.is("{") || p.is(";") || p.is("}"));
-        if next.is_some_and(|n| n.ident() && !NOT_NAMES.contains(&n.t)) && decl_end && pointer_ok || next.is_some_and(|n| n.is("this") || n.is("operator")) {
+        if next.is_some_and(|n| n.ident() && !NOT_NAMES.contains(&n.t)) && decl_end && pointer_ok || next.is_some_and(|n| n.is("this") && self.is(e + 1, "[") || n.is("operator")) {
             return true;
         }
         // Cast `(Tipo)espressione`.

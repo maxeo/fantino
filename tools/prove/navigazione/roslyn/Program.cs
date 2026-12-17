@@ -17,7 +17,8 @@ record Case(string Path, int Line, int Column, string Name, bool Razor, List<Pos
 record UsageCase(string Path, int Line, int Column, string Name, List<Pos> Expected);
 // Verso l'alto (Ctrl+U) o verso il basso (Ctrl+Alt+B); ogni simbolo atteso con tutte le sue dichiarazioni.
 record TreeCase(string Path, int Line, int Column, string Name, bool Down, bool Member, List<List<Pos>> Expected);
-record Others(List<UsageCase> Usages, List<TreeCase> Hierarchy);
+// `Files`: i file compilati, per non giudicare i risultati nei progetti che la soluzione non apre.
+record Others(List<UsageCase> Usages, List<TreeCase> Hierarchy, List<string> Files);
 
 static class Prova
 {
@@ -53,6 +54,7 @@ static class Prova
         // Lo stesso simbolo visto da progetti diversi è un oggetto diverso: si riconosce dalla dichiarazione.
         var uses = new Dictionary<string, (ISymbol Symbol, HashSet<Pos> Uses)>();
         var sources = new Dictionary<string, ISymbol>();
+        var files = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var project in solution.Projects.Where(p => p.Language == LanguageNames.CSharp))
         {
             var comp = await project.GetCompilationAsync();
@@ -63,6 +65,7 @@ static class Prova
             {
                 var razor = RazorPath(tree);
                 if (razor == null && !Inside(tree.FilePath)) continue;
+                files.Add(Rel(razor ?? tree.FilePath));
                 var model = comp.GetSemanticModel(tree);
                 var text = tree.GetText();
                 foreach (var node in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>())
@@ -70,6 +73,7 @@ static class Prova
                     var name = node.Identifier.ValueText;
                     if (name is "var" or "nameof" or "dynamic" or "_" or "value" or "unmanaged" or "notnull") continue;
                     var at = Place(tree, node.Identifier.Span, razor != null);
+                    if (at != null && razor != null && !TextAt(at, name)) at = Nearest(at, name);
                     if (at == null || !TextAt(at, name)) continue;
                     var symbol = Resolve(model, node);
                     if (symbol == null) continue;
@@ -105,7 +109,7 @@ static class Prova
         await File.WriteAllTextAsync(output, JsonSerializer.Serialize(chosen, json));
         if (args.Length > 6)
         {
-            var others = new Others(ChooseUsages(uses, rng), ChooseTree(sources, rng));
+            var others = new Others(ChooseUsages(uses, rng), ChooseTree(sources, rng), files.ToList());
             Console.Error.WriteLine($"utilizzi: {others.Usages.Count} simboli, gerarchia: {others.Hierarchy.Count} casi");
             await File.WriteAllTextAsync(args[6], JsonSerializer.Serialize(others, json));
         }
@@ -136,7 +140,9 @@ static class Prova
     static List<UsageCase> ChooseUsages(Dictionary<string, (ISymbol Symbol, HashSet<Pos> Uses)> uses, Random rng)
     {
         var kinds = new[] { SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field, SymbolKind.Event };
-        var cands = uses.Where(u => kinds.Contains(u.Value.Symbol.Kind) && Start(u.Value.Symbol) != null).OrderBy(u => u.Key, StringComparer.Ordinal);
+        // Un costruttore primario sta nella stessa posizione del tipo: da lì si cercano gli utilizzi del tipo.
+        bool primary(ISymbol s) => s is IMethodSymbol { MethodKind: MethodKind.Constructor } c && Start(c) == Start(c.ContainingType);
+        var cands = uses.Where(u => kinds.Contains(u.Value.Symbol.Kind) && Start(u.Value.Symbol) != null && !primary(u.Value.Symbol)).OrderBy(u => u.Key, StringComparer.Ordinal);
         return Shuffle(cands, rng).Take(50).Select(u =>
         {
             var at = Start(u.Value.Symbol)!;
@@ -275,6 +281,22 @@ static class Prova
         var col = at.Column - 1;
         if (col < line.Length && line[col] == '@') col++;
         return col + name.Length <= line.Length && line.Substring(col, name.Length) == name;
+    }
+
+    /// Nei file Razor la colonna mappata con `#line` a volte non cade sul nome: si prende il nome intero più vicino
+    /// sulla stessa riga.
+    static Pos? Nearest(Pos at, string name)
+    {
+        if (!lines.TryGetValue(at.Path, out var l) || at.Line > l.Length) return null;
+        var line = l[at.Line - 1];
+        Pos? best = null;
+        for (int i = line.IndexOf(name, StringComparison.Ordinal); i >= 0; i = line.IndexOf(name, i + 1, StringComparison.Ordinal))
+        {
+            bool start = i == 0 || !(char.IsLetterOrDigit(line[i - 1]) || line[i - 1] == '_');
+            bool end = i + name.Length == line.Length || !(char.IsLetterOrDigit(line[i + name.Length]) || line[i + name.Length] == '_');
+            if (start && end && (best == null || Math.Abs(i + 1 - at.Column) < Math.Abs(best.Column - at.Column))) best = at with { Column = i + 1 };
+        }
+        return best;
     }
 
     static ISymbol? Resolve(SemanticModel model, SimpleNameSyntax node)
