@@ -2,6 +2,7 @@
 pub mod blame;
 pub mod branch;
 pub mod commit;
+pub mod discard;
 pub mod document;
 pub mod files;
 pub mod git;
@@ -16,5 +17,6 @@ pub mod search;
 pub mod solution;
 pub mod startup;
 pub mod text;
+pub mod trash;
 #[cfg(test)]
 mod testgit;

@@ -12,6 +12,7 @@ import { BranchMenu } from "./branches";
 import { runCommit } from "./commit";
 import { busy, busyRoots, paintOp, setupOps } from "./ops";
 import { setupPrompts } from "./prompt";
+import { startDiscard } from "./discard";
 import { startFetch, startPull } from "./pull";
 import { startPush } from "./push";
 
@@ -25,6 +26,8 @@ export interface GitViewEvents {
   tabs: Tabs;
   /** Salva il testo delle schede del progetto attivo: dei file `paths` o, senza, di tutti. */
   save: (paths?: string[]) => Promise<{ written: Map<string, string>; failed: string[] }>;
+  /** REQ-225: aggiorna le schede di un file appena scartato. */
+  discarded: (root: string, c: Change) => Promise<void>;
   say: (text: string) => void;
   refresh: () => Promise<void>;
   /** Apre la colonna sulla vista Modifiche. */
@@ -201,6 +204,21 @@ export class GitView {
     if (!r || this.branchBlock()) return;
     const status = this.on.status();
     await this.plan(r.root, () => newBranch(r.root, r.name, status, { ...this.events(r), save: () => this.on.save() }));
+  }
+
+  /** REQ-192, REQ-198: perché ora non si possono scartare le modifiche. */
+  discardBlock(): string | undefined {
+    return this.notGit() ?? this.commitBlock();
+  }
+
+  /** «Scarta modifiche...» (REQ-223). */
+  async discard(c: Change): Promise<void> {
+    const r = this.on.repo();
+    if (!r || this.discardBlock()) return;
+    await this.plan(r.root, () => startDiscard(r.root, r.name, c.path, {
+      ...this.events(r), save: this.on.save, done: (x) => this.on.discarded(r.root, x),
+      change: (path) => this.on.status().changes.find((x) => x.path === path),
+    }));
   }
 
   private async fetch(): Promise<void> {

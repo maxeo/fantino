@@ -385,10 +385,13 @@ fn salvataggio_durante_il_pull_controlla_la_versione_finale() {
         }
         let next = scope.spawn(|| document::save(&r.dir, "a.txt", "mio\n", Some(&doc.version), &doc.format));
         drop(saving);
-        task.join().unwrap().unwrap();
-        assert!(matches!(next.join().unwrap(), Ok(Saved::Changed { .. })));
+        // Il sistema decide chi passa per primo: l'altro deve accorgersi del file cambiato, senza perdere testo.
+        match (task.join().unwrap(), next.join().unwrap()) {
+            (Ok(_), Ok(Saved::Changed { .. })) => assert_eq!(read(&r, "a.txt"), "nuovo\n"),
+            (Err(PullError::Touched { .. }), Ok(Saved::Saved { .. })) => assert_eq!(read(&r, "a.txt"), "mio\n"),
+            (pull, _) => panic!("{pull:?}"),
+        }
     });
-    assert_eq!(read(&r, "a.txt"), "nuovo\n");
 }
 
 #[test]

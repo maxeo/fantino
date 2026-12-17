@@ -62,6 +62,7 @@ export class Preview {
     this.body.className = "md-body";
     this.pane.append(this.body);
     this.buttons.id = "mdmodes";
+    this.buttons.className = "modes";
     for (const m of MODES) {
       const b = document.createElement("button");
       b.dataset.mode = m.mode;

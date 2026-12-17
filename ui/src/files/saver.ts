@@ -100,6 +100,17 @@ export class Saver {
     return this.run(tab, () => this.reload(tab, requested));
   }
 
+  /** REQ-225: il testo della scheda non vale più; se non è mostrata il file si rilegge quando lo sarà. */
+  discarded(tab: FileTab): Promise<void> {
+    clearTimeout(tab.timer);
+    if (tab.live) return this.reloadNow(tab);
+    return this.run(tab, async () => {
+      if (tab.live || !this.dirty(tab)) return;
+      Object.assign(tab, { loaded: false, stash: undefined, saved: undefined });
+      this.set(tab, undefined);
+    });
+  }
+
   private async reload(tab: FileTab, requested?: Text): Promise<void> {
     const d = await readDoc(tab.root, tab.path, tab.readonly && !!tab.note).catch(() => undefined);
     if (!d) return;

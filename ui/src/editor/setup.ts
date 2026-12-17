@@ -31,8 +31,8 @@ function lazy(kind: string, loading: Promise<Language | undefined>): Extension {
       languages.set(kind, l ?? []);
       if (!alive || !l) return;
       const effects: StateEffect<unknown>[] = [slot.reconfigure(l)];
-      // Il confronto disegna le righe tolte una volta sola: si ricalcola perché prendano i colori.
-      if (getChunks(view.state)) {
+      // Il confronto unificato disegna le righe tolte una volta sola: si ricalcola perché prendano i colori.
+      if (getChunks(view.state) && !view.dom.closest(".cm-mergeView")) {
         const doc = getOriginalDoc(view.state);
         effects.push(updateOriginalDoc.of({ doc, changes: ChangeSet.of({ from: 0, to: doc.length, insert: doc }, doc.length) }));
       }
@@ -86,6 +86,7 @@ export const theme = EditorView.theme({
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": { background: "#176081" },
   ".cm-cursor": { borderLeftColor: "#f7f7f7" },
   ".cm-changedLine, &.cm-merge-b .cm-changedLine": { backgroundColor: "#26352a" },
+  "&.cm-merge-a .cm-changedLine": { backgroundColor: "#3d2a2b" },
   ".cm-deletedChunk": { backgroundColor: "#3d2a2b" },
   "&.cm-merge-b .cm-changedText, .cm-changedText": { background: "#3a5c41" },
   ".cm-deletedChunk .cm-deletedText": { background: "#6b3a3c" },

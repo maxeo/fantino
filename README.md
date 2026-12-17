@@ -18,7 +18,7 @@ Nasce per chi trova Rider troppo pesante quando deve solo consultare il codice, 
 - Ricerca in tutti i file con `Ctrl+Shift+F`, anche di blocchi su più righe, con anteprima; ricerca dei file per nome con `Ctrl+Shift+N`
 - Colorazione di C#, Razor, XML, JSON, HTML, CSS, JavaScript, TypeScript, Python, Rust, Go, C e C++, Java, PHP, SQL, shell e molti altri linguaggi, ognuno caricato solo quando serve; tema scuro
 - Anteprima dei file Markdown
-- Elenco dei file modificati rispetto all'ultimo commit, con righe aggiunte e tolte e confronto; stessi colori e numeri nell'albero
+- Elenco dei file modificati rispetto all'ultimo commit, con righe aggiunte e tolte, confronto unificato o affiancato e scarto delle modifiche di un file; stessi colori e numeri nell'albero
 - Blame di Git accanto alle righe
 - Commit dei file scelti con le caselle nella vista Modifiche (`Ctrl+K`, `Ctrl+Invio`), senza toccare quanto preparato da altri programmi
 - Fetch e pull (`Ctrl+T`), con merge quando serve: mai un rebase, e se i commit ricevuti toccano file modificati o sono in conflitto non cambia nulla
@@ -29,7 +29,7 @@ Come si usa: [guida](docs/ux/guida.md).
 
 ## Cosa manca
 
-Il resto della fase 2 porta cronologia, lo scarto delle modifiche, il confronto affiancato e la gestione dei file dall'albero, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
+Il resto della fase 2 porta la cronologia e la gestione dei file dall'albero, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
 
 ## Piattaforme
 

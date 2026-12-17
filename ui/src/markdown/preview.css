@@ -1,9 +1,6 @@
 /* Anteprima Markdown con i colori del tema scuro; si carica insieme all'anteprima. */
 #mdpreview { flex: 1 1 0; min-width: 0; overflow: auto; background: var(--editor); border-left: 1px solid var(--border); outline: none; }
 #editor[hidden] + #mdpreview { border-left: 0; }
-#mdmodes { position: absolute; top: 6px; right: 18px; z-index: 5; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
-#mdmodes button { display: grid; place-items: center; padding: 3px 5px; color: var(--muted); border-radius: 4px; }
-#mdmodes button.on { color: var(--text); background: var(--sel); box-shadow: none; }
 
 .md-body { max-width: 920px; padding: 18px 28px 40px; font-size: 14px; line-height: 1.6; color: var(--text); user-select: text; -webkit-user-select: text; cursor: text; overflow-wrap: break-word; }
 .md-body > :first-child { margin-top: 0; }

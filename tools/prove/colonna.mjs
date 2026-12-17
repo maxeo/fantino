@@ -311,7 +311,7 @@ async function steps({ js, until, cdp, type, closes }) {
   await js(`c.row("Altro.cs").click()`);
   await until(`c.active() === "Altro.cs (modifiche)" && document.getElementById("file").textContent.includes("Altro.cs")`);
   check("REQ-170 il percorso nella barra di stato comincia con l'altro progetto", (await js(`document.querySelector("#file span")?.textContent`)) === "Magazzino", await js(`document.getElementById("file").textContent`));
-  check("REQ-176 menu su un file eliminato: «Mostra nella cartella» disattivata", JSON.stringify(await js(`c.menu(c.row("Clienti.cs"))`)) === JSON.stringify(["Copia percorso", "Mostra nella cartella (off)"]));
+  check("REQ-176 menu su un file eliminato: «Mostra nella cartella» disattivata", JSON.stringify(await js(`c.menu(c.row("Clienti.cs"))`)) === JSON.stringify(["Scarta modifiche...Ctrl+Alt+Z", "Copia percorso", "Mostra nella cartella (off)"]));
   await js(`c.closeMenu()`);
   check("REQ-176 «Copia percorso» nella vista Modifiche", (await copied("Clienti.cs")) === join(repo, "Officina.Dati", "Clienti.cs"));
   check("REQ-176 le righe dei progetti non hanno menu", (await js(`c.menu(c.row("Magazzino"))`)).length === 0);

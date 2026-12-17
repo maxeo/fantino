@@ -251,10 +251,21 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 - Un clic su un file apre il confronto nella scheda «(modifiche)».
 - Il confronto è in un unico testo: righe tolte su fondo rosso, righe aggiunte su fondo verde. Le parti uguali sono
   ripiegate in «N righe invariate» e si possono riaprire.
+- I due pulsanti in alto a destra scelgono tra «Unificato», un unico testo, e «Affiancato»: a sinistra l'ultimo commit,
+  a destra il file su disco. I due lati scorrono insieme. La scelta vale per tutti i confronti e resta riaprendo
+  Fantino.
 - Il confronto è in sola lettura. Aprendone un altro si riusa la stessa scheda.
 - Sotto «Altri progetti» trovi i progetti recenti con modifiche. Un clic apre l'elenco dei loro file, «Apri» passa a
   quel progetto.
 - Se il progetto non ha modifiche, la vista dice «Nessuna modifica nel progetto corrente».
+
+### Scartare le modifiche di un file
+
+- Fai clic destro sul file e scegli «Scarta modifiche...», oppure premi Ctrl+Alt+Z sulla riga attiva.
+- La conferma dice cosa si perde. Con «Scarta» il file torna com'era nell'ultimo commit, anche se era stato eliminato o
+  rinominato.
+- Un file nuovo va nel Cestino. Le altre modifiche scartate non si possono recuperare.
+- Se il file cambia su disco mentre la conferma è aperta, Fantino non lo tocca e te lo dice.
 
 ## Commit, pull, push e branch
 
@@ -368,6 +379,7 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Spazio | Nella vista Modifiche, scegli o togli il file per il commit |
 | Ctrl+K | Scrivi il messaggio del commit |
 | Ctrl+Invio | Nel messaggio, fai il commit |
+| Ctrl+Alt+Z | Nella vista Modifiche, scarta le modifiche del file |
 | Ctrl+T | Pull |
 | Ctrl+Shift+K | Push |
 | Alt+trascinamento | Selezione a rettangolo |
@@ -386,8 +398,7 @@ Ctrl+D e Ctrl+G non fanno nulla: in Rider hanno funzioni che Fantino non ha anco
 - Creare, rinominare, spostare o eliminare file e cartelle.
 - Cronologia di Git, rinomina ed eliminazione dei branch.
 - Risolvere i conflitti di un merge.
-- Scartare le modifiche di un file.
-- Confronto affiancato.
+- Scartare solo alcune righe di un file, o più file insieme.
 - Sostituire testo in più file insieme.
 - Compilare, avviare e fare debug.
 - Gestire i pacchetti NuGet.
@@ -460,6 +471,11 @@ cima al file.
 
 - Un altro programma, per esempio un agente, ha cambiato un file dopo l'ultimo aggiornamento dell'elenco. Il commit
   non è stato fatto: controlla le modifiche e riprova.
+
+### «Impossibile scartare le modifiche»
+
+- Il riquadro dice il motivo, per esempio «file bloccato da un altro programma». Il file è rimasto com'era: chiudi il
+  programma che lo usa e riprova.
 
 ### «Push rifiutato»
 

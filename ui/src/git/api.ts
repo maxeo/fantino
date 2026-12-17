@@ -62,6 +62,11 @@ export type BranchError =
   | { kind: "exists"; name: string }
   | { kind: "failed"; message: string; details: string };
 
+export type DiscardError =
+  | { kind: "changed" } | { kind: "noTrash" } | { kind: "locked" }
+  | { kind: "operation"; name: string }
+  | { kind: "failed"; message: string; details: string };
+
 /** Domanda di Git per la finestra «Git chiede una risposta» (REQ-202). */
 export interface Prompt { id: number; root: string; project: string; text: string; hidden: boolean }
 
@@ -96,6 +101,10 @@ export const gitSwitch = (root: string, project: string, target: Target, leave: 
   invoke<Switched>("git_switch", { root, project, target, leave });
 export const gitNewBranch = (root: string, project: string, name: string, go: boolean) =>
   invoke<void>("git_new_branch", { root, project, name, switch: go });
+
+/** `permanent`: il Cestino non c'è e l'utente ha confermato di eliminare per sempre un file nuovo. */
+export const gitDiscard = (root: string, project: string, { path, oldPath, kind, stamp }: Change, permanent: boolean) =>
+  invoke<void>("git_discard", { root, project, file: { path, oldPath, kind, stamp }, permanent });
 
 /** Testo della barra e dei suggerimenti di REQ-198. */
 export const operationText = (name: string) =>
