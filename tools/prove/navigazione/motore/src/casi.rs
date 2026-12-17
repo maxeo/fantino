@@ -134,6 +134,10 @@ pub fn esegui(root: &Path, casi: &Path, rapporto: &Path, pubblico: bool) {
     let p95 = tempi.get(tempi.len() * 95 / 100).copied().unwrap_or(0.0);
     let max = tempi.last().copied().unwrap_or(0.0);
     let mut out = String::new();
+    // Il titolo con il nome della cartella solo per i progetti pubblici.
+    if pubblico {
+        let _ = writeln!(out, "# Dichiarazioni: {}\n", root.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+    }
     let _ = writeln!(out, "| Parte | Casi | Giusti | Sbagliati certi | Sbagliati possibili | Mancati | Certi |\n|---|---|---|---|---|---|---|");
     let _ = writeln!(out, "{}\n{}\n{}", cs.riga("C#"), rz.riga("Razor"), tutti.riga("Totale"));
     let _ = writeln!(out, "\nTempo di risposta: 95% entro {p95:.1} ms, massimo {max:.1} ms.");

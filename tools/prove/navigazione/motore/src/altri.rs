@@ -140,6 +140,9 @@ pub fn esegui(root: &Path, file: &Path, rapporto: &Path, pubblico: bool) {
     let fino_mille = tempi.iter().filter(|t| t.1 <= 1000).map(|t| t.0).fold(0.0, f64::max);
     let (lento, volte) = tempi.last().copied().unwrap_or_default();
     let mut out = String::new();
+    if pubblico {
+        let _ = writeln!(out, "# Utilizzi e gerarchia: {}\n", root.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+    }
     let _ = writeln!(out, "| Utilizzi | Simboli | Usi del compilatore | Trovati tra certi e possibili | Certi giusti |\n|---|---|---|---|---|");
     let _ = writeln!(out, "| Totale | {} | {attesi} | {:.1}% | {:.1}% |", altri.usages.len(), pc(trovati, attesi), pc(certi_giusti, certi));
     let _ = writeln!(out, "\nFuori dal conto: {nei_tag} utilizzi nei tag dei componenti, che il compilatore non riporta, e {fuori} in file che la soluzione non compila.");
