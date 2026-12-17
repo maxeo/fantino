@@ -2,10 +2,7 @@ import { type Change, type Recent, type Status, copyPath, showInFolder, span } f
 import { icon } from "../explorer/icons";
 import { Rows } from "../explorer/rows";
 import { type MenuItem, addMenu } from "../menu/context";
-
-export const LABEL = { modified: "Modificato", added: "Nuovo", deleted: "Eliminato", renamed: "Rinominato", conflict: "In conflitto" };
-/** Altezza di una riga, come in style.css. */
-const ROW = 26;
+import { FILE_ROW, LABEL, counts } from "./filerow";
 
 /** Un altro progetto recente con il suo stato Git. */
 export interface Other { project: Recent; status: Status }
@@ -26,13 +23,11 @@ export interface ChangesEvents {
   /** REQ-223: scarta le modifiche di un file del progetto attivo; `discardBlock` dice perché ora non si può. */
   discard: (c: Change) => void;
   discardBlock: () => string | undefined;
+  /** Voce «Mostra cronologia» di un file del progetto attivo. */
+  history: (path: string) => MenuItem;
   /** Cambiano i file scelti per il commit. */
   picked: () => void;
 }
-
-/** Righe aggiunte e tolte, o «binario»: uguali nella vista Modifiche e nell'albero. */
-export const counts = (added: number | null, removed: number | null) =>
-  added === null ? [span("dir", "binario")] : [span("plus", `+${added}`), span("minus", `-${removed}`)];
 
 export function totals(changes: Change[]): HTMLElement[] {
   const total = (k: "added" | "removed") => changes.reduce((n, c) => n + (c[k] ?? 0), 0);
@@ -72,7 +67,7 @@ export class ChangesList {
   private lineOf = new WeakMap<Element, Line>();
 
   constructor(private host: HTMLElement, private on: ChangesEvents) {
-    this.rows = new Rows(host, ROW, (l) => this.row(l));
+    this.rows = new Rows(host, FILE_ROW, (l) => this.row(l));
     host.addEventListener("click", (e) => {
       const l = this.lineAt(e.target);
       if (!l || (e.target as Element).closest("button")) return;
@@ -335,6 +330,7 @@ export class ChangesList {
       ...(l.other ? [] : [{ label: "Scarta modifiche...", keys: "Ctrl+Alt+Z", disabled: !!why, title: why, run: () => this.on.discard(change) }]),
       { label: "Copia percorso", separator: !l.other, run: () => void copyPath(root, change.path).catch((e) => this.on.status(String(e))) },
       { label: "Mostra nella cartella", disabled: change.kind === "deleted", run: () => void showInFolder(root, change.path).catch((e) => this.on.status(String(e))) },
+      ...(l.other ? [] : [this.on.history(change.path)]),
     ];
   }
 }

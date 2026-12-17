@@ -158,8 +158,9 @@ async function steps({ js, click, until, key, type, cdp }) {
   await until("!!window.release");
   await click('[data-view="changes"]');
   await js("release()");
+  await until('!!qs("#tree .change")');
   await sleep(150);
-  assert.ok(await js('!!qs("#tree .change") && !qs("#tree .row")'));
+  assert.ok(await js('!!qs("#tree .change") && !qs("#tree .row")'), await js('qs("#tree").innerHTML.slice(0, 600)'));
   console.log("OK REQ-61 Espandi tutto interrotto dal cambio di vista");
 
   await click('[data-view="folders"]');

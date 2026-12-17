@@ -154,7 +154,7 @@ pub fn run(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, mut li
 }
 
 #[cfg(windows)]
-fn spawn(c: &mut Command, cancel: Option<&Cancel>) -> std::io::Result<std::process::Child> {
+pub(crate) fn spawn(c: &mut Command, cancel: Option<&Cancel>) -> std::io::Result<std::process::Child> {
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
     // Sospeso finché non è nel gruppo da interrompere: così ci finiscono anche i processi che avvia subito.
@@ -163,7 +163,7 @@ fn spawn(c: &mut Command, cancel: Option<&Cancel>) -> std::io::Result<std::proce
 }
 
 #[cfg(unix)]
-fn spawn(c: &mut Command, cancel: Option<&Cancel>) -> std::io::Result<std::process::Child> {
+pub(crate) fn spawn(c: &mut Command, cancel: Option<&Cancel>) -> std::io::Result<std::process::Child> {
     use std::os::unix::process::CommandExt;
     if cancel.is_some() {
         // Un gruppo di processi a sé: si interrompe tutto insieme.

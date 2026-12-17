@@ -1,6 +1,6 @@
 // Albero delle viste Soluzione e Cartelle: righe visibili, cartelle aperte, filtro, tastiera e menu del clic destro.
 import { type Change, type Repo, copyPath, filesExist, showInFolder, span } from "../api";
-import { counts } from "../changes/list";
+import { counts } from "../changes/filerow";
 import { type MenuItem, addMenu } from "../menu/context";
 import { type Move, movedPath } from "./entryapi";
 import { icon } from "./icons";

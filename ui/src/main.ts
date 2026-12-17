@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type Repo, type Status, el, gitStatus, span } from "./api";
+import { NO_STATUS, type Repo, el, gitStatus } from "./api";
 import { blameChanged, blameShown, setupBlame } from "./blame/blame";
 import { ChangesList, type ChangesState, totals } from "./changes/list";
 import { OtherProjects } from "./changes/others";
@@ -15,33 +15,26 @@ import type { Tab } from "./files/tab";
 import { gitMessage } from "./git/api";
 import { closeGuard } from "./git/ops";
 import { GitView } from "./git/view";
+import { HistoryPanel } from "./history/panel";
 import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
 import "./menu/clipboard";
 import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
-import { hideEmpty, lockControls, showEmpty } from "./projects/empty";
+import { hideEmpty, lockControls } from "./projects/empty";
 import { ProjectMenu } from "./projects/menu";
-import { type Launch, setupRequests } from "./projects/requests";
+import { launch } from "./projects/launch";
 import { Tabs } from "./projects/tabs";
 import { SearchDialog } from "./search/dialog";
 import { NameSearch } from "./search/names";
 import { scopesOf } from "./search/scope";
+import { showPath, status } from "./statusbar";
 import { setupWindow } from "./window";
-
-const NO_STATUS: Status = { branch: "", detached: false, commit: "", upstream: null, gone: false, ahead: 0, behind: 0, remotes: [], operation: null, changes: [] };
 
 /** Come si era lasciato un progetto aperto in un'altra scheda; le schede dei file le ricorda `Files`. */
 interface Left { view: string; projectView: string; all: boolean; tree: TreeState; list: ChangesState }
 const left = new Map<string, Left>();
 
-/** `run`: il messaggio si può cliccare, finché non ne arriva un altro. */
-const status = (text: string, run?: () => void) => {
-  const at = el("status");
-  at.textContent = text;
-  at.classList.toggle("link", !!run);
-  at.onclick = run ?? null;
-};
-const files = new Files({ shown: (t, restoring) => void shown(t, restoring), status });
+const files = new Files({ shown: (t, restoring) => void shown(t, restoring), status, history: (path) => history.item(path, false) });
 /** Assente finché non si apre un progetto (REQ-36). */
 let repo!: Repo;
 /** REQ-30: il progetto attivo non esiste più su disco e resta aperto solo per il testo non salvato. */
@@ -78,13 +71,10 @@ async function shown(t: Tab | undefined, restoring = false): Promise<void> {
   markdownShown(missing ? undefined : t);
   blameShown(missing ? undefined : t);
   el<HTMLButtonElement>("btn-locate").disabled = missing || !t || t.root !== repo.project.root;
-  if (!t) {
-    el("file").textContent = "";
-    return;
-  }
+  if (!t) return showPath([]);
   // Il confronto di un altro progetto comincia con il nome di quel progetto.
   const name = t.kind === "diff" && t.project ? t.project : t.root === repo.project.root ? repo.project.name : t.root.split(/[\\/]/).filter(Boolean).pop()!;
-  el("file").replaceChildren(...[name, ...t.path.split("/")].map((p) => span("", p)));
+  showPath([name, ...t.path.split("/")]);
   if (!restoring || !left.has(repo.project.path)) await reveal();
 }
 
@@ -100,7 +90,7 @@ const tree = new Tree(el("tree"), {
     if (filter.open) openedInFilter = true;
     openFile(path);
   },
-  items: (e) => entries.items(e),
+  items: (e) => [...entries.items(e), ...(e.fixed ? [] : [{ ...history.item(e.path, e.dir), separator: true }])],
   status,
 });
 const entries = new Entries({
@@ -114,6 +104,7 @@ const list = new ChangesList(el("tree"), {
   switchTo: (p) => void openProject(p.path),
   status,
   picked: () => gitView.paint(),
+  history: (path) => history.item(path, false),
   discard: (c) => void gitView.discard(c),
   discardBlock: () => gitView.discardBlock(),
 });
@@ -159,6 +150,13 @@ const gitView = new GitView({
   refresh: () => onChanged(true),
   openChanges: () => openColumn("changes"),
   changesShown: () => columnOpen() && view === "changes",
+});
+const history = new HistoryPanel({
+  root: () => (repo && !missing ? repo.project.root : undefined),
+  changes: () => git.changes,
+  openDiff: (root, c, commit) => files.openDiff(root, c, undefined, commit),
+  openFile, status,
+  back: () => files.focus(),
 });
 const projects = new ProjectMenu(() => repo?.project.path ?? "", (path) => void openProject(path));
 const filter = new FilterBox({
@@ -323,6 +321,7 @@ async function onChanged(structure: boolean): Promise<void> {
   if (project !== projectId) return;
   markdownDiskChanged();
   blameChanged();
+  void history.changed();
 }
 
 function enter(next: Opened): void {
@@ -344,7 +343,7 @@ function enter(next: Opened): void {
   missing = !!next.gone;
   search.reset();
   tabs.activate(repo.project, missing);
-  el("file").textContent = "";
+  showPath([]);
   el("n-changes").replaceChildren();
   el("st-changes").replaceChildren();
   lockControls(missing);
@@ -359,6 +358,7 @@ function enter(next: Opened): void {
   if (before) tree.restore(before.tree);
   list.restore(before?.list);
   gitView.enter();
+  history.enter();
 }
 
 let switching = Promise.resolve();
@@ -414,8 +414,8 @@ el("file").onclick = () => {
 };
 el("btn-all").onclick = () => { all = !all; void draw(); };
 el("btn-locate").onclick = () => {
-  const t = files.active;
-  if (t && t.root === repo.project.root) void tree.reveal(t.path, view, all);
+  const path = activePath();
+  if (path) void tree.reveal(path, view, all);
 };
 function expand(open: boolean): void {
   if (view !== "changes") return void (open ? tree.expandAll() : tree.collapseAll());
@@ -427,6 +427,7 @@ el("btn-collapse").onclick = () => expand(false);
 el("btn-search").onclick = openSearch;
 el("strip-project").onclick = () => stripClick(true);
 el("strip-changes").onclick = () => stripClick(false);
+el("strip-history").onclick = () => history.toggle();
 el("st-changes").onclick = () => void openColumn("changes");
 // REQ-77: tastiera nell'albero e nella vista Modifiche; Esc torna al file senza chiudere la colonna.
 el("tree").addEventListener("keydown", (e) => {
@@ -450,7 +451,8 @@ setupAppMenu({
   recents: (at, bar, onClose) => void projects.show(at, bar, onClose),
   usable: () => !!repo && !missing,
   search: openSearch, names: () => names.show(), find,
-  tree: () => void altKey(false), changes: () => void altKey(true), git: () => gitView.items(),
+  tree: () => void altKey(false), changes: () => void altKey(true), history: () => history.toggle(),
+  git: () => [...gitView.items(), { label: "Mostra cronologia", keys: "Alt+9", separator: true, disabled: !repo || missing || !!gitProblem, run: () => history.show() }],
   exit: () => void getCurrentWindow().close(),
 });
 setupKeys({
@@ -461,6 +463,7 @@ setupKeys({
   closeTab: () => void files.closeActive(),
   find,
   column: (changes) => void altKey(changes),
+  history: () => history.key(),
   git: (e) => gitView.key(e),
 });
 // La finestra non più attiva salva il testo delle schede.
@@ -483,16 +486,9 @@ await setupWindow(async () => {
   }
 });
 await listen<boolean>("repo-changed", (e) => void switching.then(() => onChanged(e.payload)));
-// REQ-33 - REQ-38: progetto indicato, recente più nuovo o nessun progetto; il messaggio resta nella barra di stato.
-const start = await invoke<Launch>("start");
-if (start.path) await openProject(start.path);
-if (!repo) showEmpty({ pickSolution: () => void projects.pick("pick_solution"), pickFolder: () => void projects.pick("pick_folder") });
-if (start.warning) status(start.warning);
-// REQ-39: progetti indicati da lanci successivi, nella stessa finestra.
-await setupRequests(async (l) => {
+await launch({
+  open: openProject, opened: () => !!repo, status,
+  pick: (command) => void projects.pick(command),
   // REQ-30: il percorso non esiste più, ma la sua scheda ha testo non salvato da poter ancora leggere.
-  const kept = !l.path && l.asked ? tabs.find(l.asked, (p) => !!files.keeps(p)) : undefined;
-  if (kept) return openProject(kept.path);
-  if (l.path) await openProject(l.path);
-  if (l.warning) status(l.warning);
+  kept: (asked) => tabs.find(asked, (p) => !!files.keeps(p))?.path,
 });

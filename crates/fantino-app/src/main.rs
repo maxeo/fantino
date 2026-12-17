@@ -4,6 +4,7 @@ mod askpass;
 mod browser;
 mod entryops;
 mod gitops;
+mod historyops;
 mod icon;
 mod instance;
 mod memory;
@@ -294,6 +295,7 @@ fn main() {
         .manage(app)
         .manage(instance::Requests::default())
         .manage(gitops::Ops::default())
+        .manage(historyops::Histories::default())
         .setup(|app| {
             // La finestra si crea qui per dare all'interfaccia l'accesso agli appunti senza richieste del sistema.
             let config = app.config().app.windows.first().cloned().ok_or("finestra mancante")?;
@@ -310,6 +312,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start, instance::take_requests, current, open_project, leave_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search, cancel_search,
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
+            historyops::history_open, historyops::history_close, historyops::history_rows, historyops::history_find,
+            historyops::history_details, historyops::history_stamp, historyops::history_known,
             preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
             gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard_plan, gitops::git_discard,
             gitops::git_cancel, gitops::git_answer,

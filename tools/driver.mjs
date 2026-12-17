@@ -37,6 +37,13 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
     @($all | Where-Object { $ids -contains $_.ProcessId } | ForEach-Object { $r = if ($_.CommandLine -match '--utility-sub-type=(\\S+)') { $Matches[1] } elseif ($_.CommandLine -match '--type=(\\S+)') { $Matches[1] } else { $_.Name }; @{ role = $r; ms = ($_.KernelModeTime + $_.UserModeTime) / 10000 } }) | ConvertTo-Json -Compress`;
     return Object.fromEntries(JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" })).map((p) => [p.role, p.ms]));
   };
+  /** Memoria privata in MB per processo, con il ruolo di ogni processo WebView2. */
+  const parts = () => {
+    const ps = `$all = Get-CimInstance Win32_Process; $ids = @(${app.pid}); do { $n = $ids.Count; $ids = @($ids + ($all | Where-Object { $ids -contains $_.ParentProcessId }).ProcessId | Select-Object -Unique) } while ($ids.Count -gt $n);
+    $m = @{}; Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $m[[int]$_.IDProcess] = $_.WorkingSetPrivate };
+    @($all | Where-Object { $ids -contains $_.ProcessId } | ForEach-Object { $r = if ($_.CommandLine -match '--utility-sub-type=(\\S+)') { $Matches[1] } elseif ($_.CommandLine -match '--type=(\\S+)') { $Matches[1] } else { $_.Name }; @{ role = $r; mb = [math]::Round($m[[int]$_.ProcessId] / 1MB) } }) | ConvertTo-Json -Compress`;
+    return Object.fromEntries(JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" })).map((p) => [p.role, p.mb]));
+  };
   try {
     let page;
     for (let i = 0; i < 300 && !page; i++) {
@@ -67,8 +74,8 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
     /** Tasto con modificatori, come premuto dall'utente: `key("s", { ctrl: true })`. */
     const key = async (k, { ctrl = false, shift = false, alt = false } = {}) => {
       const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0);
-      const code = k.length === 1 ? `Key${k.toUpperCase()}` : k;
-      const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { F4: 115, F6: 117, Insert: 45, Delete: 46, Enter: 13, Escape: 27, Backspace: 8, Home: 36, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowDown: 40 }[k] ?? 0;
+      const code = k.length > 1 ? k : /\d/.test(k) ? `Digit${k}` : `Key${k.toUpperCase()}`;
+      const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Tab: 9, F4: 115, F6: 117, Insert: 45, Delete: 46, Enter: 13, Escape: 27, Backspace: 8, Home: 36, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowDown: 40 }[k] ?? 0;
       const ev = { modifiers, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
       await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...ev });
       await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...ev });
@@ -76,7 +83,7 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
     /** Testo scritto nell'elemento attivo, come digitato. */
     const type = (t) => cdp("Input.insertText", { text: t });
     const listen = (f) => listeners.push(f);
-    await steps({ js, until, shot, text, click, ram, cpu, cdp, key, type, closes, listen, pid: app.pid });
+    await steps({ js, until, shot, text, click, ram, parts, cpu, cdp, key, type, closes, listen, pid: app.pid });
   } finally {
     closing = true;
     app.kill();

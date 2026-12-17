@@ -51,6 +51,13 @@ export class Rows<T> {
     this.draw();
   }
 
+  /** Cambia quante sono le righe senza ricreare quelle mostrate, per un elenco che si allunga. */
+  resize(n: number): void {
+    this.items.length = n;
+    this.box.style.height = `${n * this.height}px`;
+    this.draw();
+  }
+
   /** Ricrea le righe presenti, per esempio quando cambia la riga scelta. */
   redraw(): void {
     this.shown.clear();

@@ -1,8 +1,9 @@
 // Schede dei file: cosa si ricorda di ognuna.
 import type { EditorSelection, Text } from "@codemirror/state";
-import { type Change, type Format, type Recent, committedText, readFile } from "../api";
+import { type Change, type Format, type Recent, commitTexts, committedText, readFile } from "../api";
 import type { Scroll, Stash } from "../editor/editor";
 import type { Sides } from "../editor/split";
+import { short } from "../history/api";
 
 /** Perché il testo della scheda non è salvato. */
 export type Problem = { kind: "failed"; reason: string } | { kind: "changed"; version: string } | { kind: "deleted" };
@@ -37,12 +38,16 @@ export interface FileTab extends Common {
   timer: number;
 }
 
-/** Confronto con l'ultimo commit, aperto dalla vista Modifiche. */
+/** Commit di cui si confronta un file: con quello prima o, con `disk`, con il file su disco. */
+export interface CommitRef { hash: string; parent: string; disk: boolean }
+
+/** Confronto con l'ultimo commit, aperto dalla vista Modifiche, o di un commit della cronologia. */
 export interface DiffTab extends Common {
   kind: "diff";
   change: Change;
   /** Nome dell'altro progetto, se il file non è del progetto attivo. */
   project?: string;
+  commit?: CommitRef;
 }
 
 export type Tab = FileTab | DiffTab;
@@ -55,8 +60,15 @@ export interface Session { project: Recent; tabs: Tab[]; active?: Tab; closed: C
 
 export const fileTabs = (s: Session) => s.tabs.filter((t): t is FileTab => t.kind === "file");
 
-/** Testi del confronto con l'ultimo commit (REQ-229, REQ-231). */
-export async function readSides({ root, path, change: c }: DiffTab): Promise<Sides> {
+/** Testi del confronto con l'ultimo commit (REQ-229, REQ-231) o di un commit (REQ-266). */
+export async function readSides({ root, path, change: c, commit }: DiffTab): Promise<Sides> {
+  if (commit) {
+    const [old, now] = await commitTexts(root, commit.hash, c);
+    const here = { title: `Commit ${short(commit.hash)}`, text: c.kind === "deleted" ? null : now };
+    if (commit.disk) return { path, before: here, after: { title: "Su disco", text: await readFile(root, path, true) } };
+    const before = c.kind === "added" ? null : old;
+    return { path, before: { title: `Commit ${short(commit.parent)}${c.oldPath ? ` - ${c.oldPath}` : ""}`, text: before }, after: here };
+  }
   const after = c.kind === "deleted" ? null : await readFile(root, path, true);
   const before = c.kind === "added" ? null : await committedText(root, c.oldPath ?? path);
   return { path, before: { title: `Ultimo commit${c.oldPath ? ` - ${c.oldPath}` : ""}`, text: before }, after: { title: "Su disco", text: after } };

@@ -361,6 +361,30 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 - Se un'operazione non riesce, in basso a destra compare un riquadro con il motivo. «Dettagli» mostra il testo completo
   di Git, che puoi selezionare e copiare. La × chiude il riquadro.
 
+## Cronologia
+
+- Premi Alt+9 o l'icona «Git» in fondo alla striscia di sinistra: in basso si apre il pannello Git. Alt+9 dal pannello lo
+  chiude, Esc torna al file senza chiuderlo.
+- A sinistra ci sono i commit del branch, dal più recente, con branch, tag, autore e data. «Tutti i branch» mostra anche
+  quelli degli altri branch.
+- Scegli un commit con un clic o con le frecce: a destra vedi messaggio, codice, autore e file cambiati. Il codice di un
+  commit precedente porta a quel commit.
+- Un clic su un file mostra le differenze introdotte da quel commit, nella scheda del confronto.
+- Con il clic destro su un file del commit puoi confrontarlo con il file attuale, aprirlo o vederne la cronologia. Con il
+  clic destro su un commit copi il codice o il messaggio.
+- «Cerca nei commit» trova le parole in messaggio, autore, email e codice. Esc svuota la casella.
+- Trascina il bordo in alto per cambiare l'altezza, quello in mezzo per la larghezza del dettaglio. Un doppio clic sul
+  bordo in alto torna all'altezza iniziale.
+- L'elenco si aggiorna da solo dopo commit, pull, push e cambi di branch, anche fatti con altri programmi.
+
+### La storia di un file o di una cartella
+
+- Fai clic destro sul file o sulla cartella nell'albero, sulla scheda o nella vista Modifiche e scegli «Mostra
+  cronologia».
+- Restano solo i commit che lo hanno cambiato. Scegliendone uno si apre subito il confronto di quel file.
+- Se il file aveva un altro nome, i commit di allora mostrano «(come <vecchio percorso>)».
+- La × accanto a «File: ...» torna alla cronologia completa.
+
 ## Blame: chi ha scritto una riga
 
 - Fai clic con il tasto destro sui numeri di riga e scegli «Mostra blame».
@@ -391,6 +415,7 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+Shift+T | Riapri l'ultima scheda del file chiusa |
 | Alt+1 | Apri l'albero o torna al file |
 | Alt+0 | Apri la vista Modifiche o torna al file |
+| Alt+9 | Apri la cronologia o torna al file |
 | Alt+Ins | Nell'albero, nuovo file o nuova cartella |
 | Maiusc+F6, F6, Canc | Nell'albero, rinomina, sposta ed elimina |
 | Spazio | Nella vista Modifiche, scegli o togli il file per il commit |
@@ -413,7 +438,7 @@ Ctrl+D e Ctrl+G non fanno nulla: in Rider hanno funzioni che Fantino non ha anco
 ## Cosa Fantino non fa ancora
 
 - Trascinare, copiare e incollare file nell'albero, o lavorare su più file insieme.
-- Cronologia di Git, rinomina ed eliminazione dei branch.
+- Rinominare ed eliminare i branch, annullare un commit, il grafico dei branch.
 - Risolvere i conflitti di un merge.
 - Scartare solo alcune righe di un file, o più file insieme.
 - Sostituire testo in più file insieme.

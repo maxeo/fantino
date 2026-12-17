@@ -1,6 +1,7 @@
 // Riga delle schede dei file: nomi, segni, scorrimento ed elenco di tutti i file aperti.
-import { copyPath, showInFolder, span } from "../api";
+import { copyPath, filesExist, showInFolder, span } from "../api";
 import { icon } from "../explorer/icons";
+import { short } from "../history/api";
 import type { MenuItem } from "../menu/context";
 import { type Tab, fileName, readonlyReason, reason } from "./tab";
 
@@ -10,7 +11,7 @@ export interface TabEvents {
 }
 
 /** Nome mostrato sulla scheda. */
-export const label = (t: Tab) => (t.kind === "diff" ? `${fileName(t.path)} (modifiche)` : fileName(t.path));
+export const label = (t: Tab) => (t.kind === "diff" ? `${fileName(t.path)} (${t.commit ? short(t.commit.hash) : "modifiche"})` : fileName(t.path));
 
 /** Per i nomi ripetuti, la parte finale della cartella che li distingue (almeno due livelli, se ci sono). */
 function folders(tabs: Tab[]): Map<Tab, string> {
@@ -114,16 +115,20 @@ export interface TabMenuEvents {
   missing: boolean;
   alone: boolean;
   status: (text: string) => void;
+  /** Voce «Mostra cronologia», se il file è del progetto attivo. */
+  history?: MenuItem;
   close: () => void;
   others: () => void;
 }
 
 /** Menu del clic destro di una scheda. */
 export function tabMenu(t: Tab, on: TabMenuEvents): MenuItem[] {
+  const commit = t.kind === "diff" && !!t.commit;
   const gone = t.kind === "file" ? t.problem?.kind === "deleted" : t.change.kind === "deleted";
   return [
     { label: "Copia percorso", run: () => void copyPath(t.root, t.path).catch((e) => on.status(String(e))) },
-    { label: "Mostra nella cartella", disabled: gone || on.missing, run: () => void showInFolder(t.root, t.path).catch((e) => on.status(String(e))) },
+    { label: "Mostra nella cartella", disabled: gone || on.missing, later: commit ? filesExist(t.root, [t.path]).then(([there]) => ({ disabled: !there || on.missing })) : undefined, run: () => void showInFolder(t.root, t.path).catch((e) => on.status(String(e))) },
+    ...(on.history ? [on.history] : []),
     { label: "Chiudi", keys: "Ctrl+W", separator: true, run: on.close },
     { label: "Chiudi le altre", disabled: on.alone, run: on.others },
   ];

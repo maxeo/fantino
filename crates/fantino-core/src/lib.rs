@@ -8,6 +8,7 @@ pub mod document;
 pub mod entries;
 pub mod files;
 pub mod git;
+pub mod history;
 pub mod nav;
 pub mod preview;
 pub mod process;

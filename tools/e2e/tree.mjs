@@ -98,7 +98,7 @@ await launchApp({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(
   await toggle("App");
   await until(`!!row("Ordini.razor")`);
   await context("note.txt");
-  check("REQ-273 menu di un file", (await js(`menu().join("|")`)) === "Nuovo file...|Nuova cartella...|Rinomina... Maiusc+F6|Sposta... F6|Elimina Canc|Copia percorso|Mostra nella cartella", await js(`menu().join("|")`));
+  check("REQ-273 menu di un file", (await js(`menu().join("|")`)) === "Nuovo file...|Nuova cartella...|Rinomina... Maiusc+F6|Sposta... F6|Elimina Canc|Mostra cronologia|Copia percorso|Mostra nella cartella", await js(`menu().join("|")`));
   await shot("albero-menu");
   await key("Escape");
   await js(`(() => { row("Officina").querySelector(".label").click(); })()`);

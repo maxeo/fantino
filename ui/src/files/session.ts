@@ -6,20 +6,23 @@ import type { Sides } from "../editor/split";
 import { DiffMode } from "../editor/diffmode";
 import { Editor } from "../editor/editor";
 import { type Done, type Move, inside, movedPath, relocateEntries, removeEntries } from "../explorer/entryapi";
+import { short } from "../history/api";
 import { type MenuItem, addMenu } from "../menu/context";
-import { checkOpen, deletionConsent, follow } from "./follow";
+import { checkOpen, deletionConsent, follow, prepareDiscard } from "./follow";
 import { leaveProjects, leaveWindow, savedText } from "./leaving";
 import { loadTab } from "./load";
 import { drawNotice } from "./notice";
 import { Saver } from "./saver";
 import { storeTabs, storedTabs } from "./stored";
 import { TabBar, tabMenu } from "./tabbar";
-import { type Closed, type DiffTab, type FileTab, type Session, type Tab, fileName, fileTabs, line, newFile, readSides, readonlyReason, reason } from "./tab";
+import { type Closed, type CommitRef, type DiffTab, type FileTab, type Session, type Tab, fileName, fileTabs, line, newFile, readSides, readonlyReason, reason } from "./tab";
 
 export interface FilesEvents {
   /** Cambia il file mostrato. */
   shown: (t: Tab | undefined, restoring?: boolean) => void;
   status: (text: string) => void;
+  /** Voce di menu «Mostra cronologia» di un file del progetto attivo. */
+  history: (path: string) => MenuItem;
 }
 
 export class Files {
@@ -119,16 +122,16 @@ export class Files {
     this.editor.focus();
   }
 
-  /** Confronto con l'ultimo commit: c'è al massimo una scheda «(modifiche)» per progetto. */
-  async openDiff(root: string, change: Change, project?: string): Promise<void> {
+  /** Confronto con l'ultimo commit, o di `commit`: c'è al massimo una scheda «(modifiche)» per progetto. */
+  async openDiff(root: string, change: Change, project?: string, commit?: CommitRef): Promise<void> {
     const s = this.s;
     if (!s || this.missing) return;
     let t = s.tabs.find((x): x is DiffTab => x.kind === "diff");
-    if (t) Object.assign(t, { root, path: change.path, change, project, scroll: undefined });
-    else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, scroll: undefined }));
+    if (t) Object.assign(t, { root, path: change.path, change, project, commit, scroll: undefined });
+    else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, commit, scroll: undefined }));
     if (this.mounted === t) this.mounted = undefined;
     await this.activate(t);
-    if (this.mounted === t) this.on.status("Differenze rispetto all'ultimo commit");
+    if (this.mounted === t) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
   }
 
   async activate(t: Tab, line?: number, endLine?: number, restoring = false): Promise<void> {
@@ -275,7 +278,7 @@ export class Files {
   /** Un file è cambiato su disco: si controllano la scheda mostrata e, se cambia l'elenco, l'esistenza delle altre. */
   async diskChanged(structure: boolean, changes?: Change[]): Promise<void> {
     const diff = this.s?.tabs.find((t): t is DiffTab => t.kind === "diff");
-    if (changes && diff && diff.root === this.s?.project.root) {
+    if (changes && diff && !diff.commit && diff.root === this.s?.project.root) {
       // Dopo un commit un file aggiunto o rinominato ha una nuova base.
       diff.change = changes.find((c) => c.path === diff.path) ?? { ...diff.change, kind: "modified", oldPath: null };
     }
@@ -291,21 +294,8 @@ export class Files {
   }
 
   /** REQ-225: le modifiche sono state scartate; la scheda prende il testo ripristinato o, se il file non c'è più, si chiude. */
-  prepareDiscard(c: Change) {
-    const s = this.s!;
-    const matches = (x: Tab) => x.root === s.project.root && x.path === c.path;
-    const file = fileTabs(s).find(matches);
-    const doc = file?.loaded && this.saver.dirty(file) ? this.saver.doc(file) : undefined;
-    return { dirty: !!doc, done: async () => {
-      for (const t of s.tabs.filter(matches)) {
-        if (!s.tabs.includes(t) || !matches(t)) continue;
-        // Durante lo scarto si può continuare a scrivere, anche in una scheda riaperta.
-        if (t.kind === "file" && this.saver.dirty(t) && (t !== file || this.saver.doc(t) !== doc)) await this.saver.check(t);
-        else if (c.kind === "added" || c.kind === "renamed") void this.remove(s, t);
-        else if (t.kind === "file" && t.loaded) await this.saver.discarded(t);
-      }
-    } };
-  }
+  prepareDiscard(c: Change) { return prepareDiscard(this.s!, this.saver, c, (s, t) => void this.remove(s, t)); }
+
   /** Salva ciò che si può e restituisce i file del progetto attivo con testo rimasto non salvato. */
   async locked(): Promise<string[]> {
     await this.saveFiles();
@@ -346,7 +336,7 @@ export class Files {
       const lost = (path: string) => paths.some((p) => inside(path, p));
       if (s.tabs.some((t) => lost(t.path) && !accepts(t))) throw new Error("il testo è cambiato dopo la conferma");
       const done = await removeEntries(s.project.root, paths, permanent, locked, folderCount);
-      const gone = s.tabs.filter((t) => t.root === s.project.root && lost(t.path) && accepts(t) && (t.kind === "file" || t.change.kind === "added"));
+      const gone = s.tabs.filter((t) => t.root === s.project.root && lost(t.path) && accepts(t) && (t.kind === "file" || (t.commit ? t.commit.disk : t.change.kind === "added")));
       // Quella mostrata per ultima: la scheda che prende il suo posto non deve essere da chiudere.
       for (const t of gone.sort((a, b) => Number(a === s.active) - Number(b === s.active))) await this.remove(s, t);
       s.closed = s.closed.filter((c) => !lost(c.path));
@@ -490,6 +480,7 @@ export class Files {
     const t = box && this.bar.tabOf.get(box);
     if (!t || !this.s) return undefined;
     return tabMenu(t, {
+      history: t.root === this.s.project.root ? this.on.history(t.path) : undefined,
       missing: this.missing, alone: this.s.tabs.length < 2, status: this.on.status,
       close: () => void closing(() => this.close(t)), others: () => void closing(() => this.closeOthers(t)),
     });

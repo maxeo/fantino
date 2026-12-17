@@ -140,7 +140,7 @@ fn messages(root: &Path, commits: &[Commit]) -> HashMap<String, String> {
         .collect()
 }
 
-fn checked(hash: &str) -> Result<&str, String> {
+pub(crate) fn checked(hash: &str) -> Result<&str, String> {
     if is_hash(hash) { Ok(hash) } else { Err("codice del commit non valido".into()) }
 }
 

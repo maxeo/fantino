@@ -21,6 +21,7 @@ export interface Status {
   branch: string; detached: boolean; commit: string; upstream: string | null; gone: boolean; ahead: number; behind: number;
   remotes: string[]; operation: string | null; changes: Change[];
 }
+export const NO_STATUS: Status = { branch: "", detached: false, commit: "", upstream: null, gone: false, ahead: 0, behind: 0, remotes: [], operation: null, changes: [] };
 /** Perché lo stato Git non si può leggere. */
 export type GitError = { kind: "missing" } | { kind: "notRepo" } | { kind: "failed"; message: string };
 

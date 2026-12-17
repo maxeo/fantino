@@ -134,7 +134,7 @@ await launchApp({ repo, out, recent: [repo, alone], data: join(base, "dati") }, 
   check("REQ-234 «Pull» (Ctrl+T) e «Fetch» nel menu del branch", (await js(`[...document.querySelectorAll("#branches button:not(.branch)")].map((b) => b.textContent).join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K|Nuovo branch...", await js(`[...document.querySelectorAll("#branches button:not(.branch)")].map((b) => b.textContent).join("|")`));
   await shot("pull-menu-branch");
   await key("Escape");
-  check("REQ-302 le stesse voci nel menu «Git»", (await menuItems()).join("|") === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K|Nuovo branch...");
+  check("REQ-302 le stesse voci nel menu «Git»", (await menuItems()).join("|") === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K|Nuovo branch...|Mostra cronologiaAlt+9");
 
   // REQ-235: fetch, numeri aggiornati subito, «nessuna novità».
   theirs("lungo.txt", ["riga 1 cambiata dal collega", ...lines.slice(1)].join("\n") + "\n");

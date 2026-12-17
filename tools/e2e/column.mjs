@@ -146,7 +146,7 @@ async function steps({ js, until, cdp, type, closes }) {
   // REQ-4, REQ-72: disposizione e striscia dei pannelli
   const [head, strip, aside, filesArea, foot] = [await rect("header"), await rect("#strip"), await rect("aside"), await rect("#files"), await rect("footer")];
   check("REQ-4 schede dei progetti in alto, striscia, colonna, file e barra di stato", strip.l === 0 && strip.t >= head.b - 1 && aside.l === strip.r && filesArea.l >= aside.r - 3 && foot.t >= filesArea.b - 1, JSON.stringify({ head, strip, aside, filesArea, foot }));
-  check("REQ-72 icone «Progetto» e «Modifiche» con il suggerimento", (await js(`[...document.querySelectorAll("#strip button")].map((b) => b.title).join("|")`)) === "Progetto (Alt+1)|Modifiche (Alt+0)");
+  check("REQ-72 icone «Progetto» e «Modifiche» con il suggerimento", (await js(`[...document.querySelectorAll("#strip button")].map((b) => b.title).join("|")`)) === "Progetto (Alt+1)|Modifiche (Alt+0)|Git (Alt+9)");
   check("REQ-72 evidenziata l'icona della vista aperta", await js(`document.getElementById("strip-project").classList.contains("on") && !document.getElementById("strip-changes").classList.contains("on")`));
 
   // REQ-57, REQ-66: barra sopra l'albero
@@ -236,7 +236,7 @@ async function steps({ js, until, cdp, type, closes }) {
   const menuOf = (name) => js(`c.menu(c.row(${JSON.stringify(name)}))`);
   /** «Copia percorso» dal menu dell'elemento; restituisce il testo copiato. */
   const copied = async (name) => { await menuOf(name); await act(`c.pick("Copia percorso")`, 100); return js(`c.copied`); };
-  check("REQ-176 menu su un file", JSON.stringify(await menuOf("Ordini.cs")) === JSON.stringify(["Nuovo file...", "Nuova cartella...", "Rinomina...Maiusc+F6", "Sposta...F6", "EliminaCanc", "Copia percorso", "Mostra nella cartella"]));
+  check("REQ-176 menu su un file", JSON.stringify(await menuOf("Ordini.cs")) === JSON.stringify(["Nuovo file...", "Nuova cartella...", "Rinomina...Maiusc+F6", "Sposta...F6", "EliminaCanc", "Mostra cronologia", "Copia percorso", "Mostra nella cartella"]));
   await js(`c.closeMenu()`);
   check("REQ-176 «Copia percorso» copia il percorso completo del file", (await copied("Ordini.cs")) === join(repo, "Officina.Dati", "Ordini.cs"));
   check("REQ-176 radice della vista Soluzione: il file della soluzione", (await copied("Officina")) === sln);
@@ -311,7 +311,7 @@ async function steps({ js, until, cdp, type, closes }) {
   await js(`c.row("Altro.cs").click()`);
   await until(`c.active() === "Altro.cs (modifiche)" && document.getElementById("file").textContent.includes("Altro.cs")`);
   check("REQ-170 il percorso nella barra di stato comincia con l'altro progetto", (await js(`document.querySelector("#file span")?.textContent`)) === "Magazzino", await js(`document.getElementById("file").textContent`));
-  check("REQ-176 menu su un file eliminato: «Mostra nella cartella» disattivata", JSON.stringify(await js(`c.menu(c.row("Clienti.cs"))`)) === JSON.stringify(["Scarta modifiche...Ctrl+Alt+Z", "Copia percorso", "Mostra nella cartella (off)"]));
+  check("REQ-176 menu su un file eliminato: «Mostra nella cartella» disattivata", JSON.stringify(await js(`c.menu(c.row("Clienti.cs"))`)) === JSON.stringify(["Scarta modifiche...Ctrl+Alt+Z", "Copia percorso", "Mostra nella cartella (off)", "Mostra cronologia"]));
   await js(`c.closeMenu()`);
   check("REQ-176 «Copia percorso» nella vista Modifiche", (await copied("Clienti.cs")) === join(repo, "Officina.Dati", "Clienti.cs"));
   check("REQ-176 le righe dei progetti non hanno menu", (await js(`c.menu(c.row("Magazzino"))`)).length === 0);

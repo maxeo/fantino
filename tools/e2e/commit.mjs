@@ -186,7 +186,8 @@ await launchApp({ repo, out, recent: [repo, other], data }, async ({ js, until, 
   check("REQ-214 file cambiato su disco: il commit non si fa", (await js(`alertText()`)).includes("I file selezionati sono cambiati su disco") && (await js(`alertText()`)).includes("c.txt"), await js(`alertText() || say()`));
 
   // REQ-218: nome ed email mancanti.
-  config("");
+  // Senza `useConfigOnly` Git può ricavare l'email dal nome del PC, per esempio in un dominio aziendale.
+  config("[user]\n\tuseConfigOnly = true\n");
   await js(`qs("#status").textContent = ""; qs("#commit-run").click()`);
   await until(`!!qs("dialog.identity[open]")`);
   const id = await js(`qs("dialog.identity").textContent`);

@@ -1,14 +1,10 @@
 // Finestra sopra il programma con i file cambiati in un commit, con lo stesso aspetto della vista Modifiche; un clic su un
 // file mostra il confronto con la versione precedente al commit (REQ-132).
-import { type Change, type Commit, commitFiles, commitTexts, span } from "../api";
-import { LABEL, counts } from "../changes/list";
+import { type Change, type Commit, commitFiles, commitTexts } from "../api";
+import { FILE_ROW, commitFileRow } from "../changes/filerow";
 import { Viewer } from "../editor/viewer";
-import { icon } from "../explorer/icons";
 import { Rows } from "../explorer/rows";
 import { dayTime } from "./column";
-
-/** Altezza di una riga, come nella vista Modifiche. */
-const ROW = 26;
 
 function part(tag: string, className: string, text = ""): HTMLElement {
   const e = document.createElement(tag);
@@ -35,12 +31,8 @@ export async function showCommit(root: string, c: Commit): Promise<void> {
   let viewer: Viewer | undefined;
   let selected: Change | undefined;
   let request = 0;
-  const rows = new Rows<Change>(list, ROW, (ch) => {
-    const row = part("div", `change ${ch.kind}${ch === selected ? " sel" : ""}`);
-    const at = ch.path.lastIndexOf("/");
-    row.title = `${LABEL[ch.kind]}: ${ch.oldPath ? `${ch.oldPath} → ` : ""}${ch.path}`;
-    row.style.paddingLeft = "10px";
-    row.append(icon("file", ch.path), span("name", ch.path.slice(at + 1)), span("dir", ch.path.slice(0, Math.max(at, 0))), ...counts(ch.added, ch.removed));
+  const rows = new Rows<Change>(list, FILE_ROW, (ch) => {
+    const row = commitFileRow(ch, ch === selected);
     row.onclick = () => void choose(ch);
     return row;
   });

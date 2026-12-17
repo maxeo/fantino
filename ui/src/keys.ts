@@ -11,6 +11,8 @@ export interface KeyEvents {
   find: (replace: boolean) => void;
   /** Alt+1 e Alt+0: colonna sull'albero o sulla vista Modifiche (REQ-74, REQ-211). */
   column: (changes: boolean) => void;
+  /** Alt+9: pannello Git (REQ-260). */
+  history: () => void;
   /** Scorciatoie Git; vero se il tasto è stato usato. */
   git: (e: KeyboardEvent) => boolean;
 }
@@ -40,6 +42,7 @@ export function setupKeys(on: KeyEvents): void {
     else if (ctrl && !e.shiftKey && (e.key === "F4" || e.code === "KeyW")) { if (!modal) on.closeTab(); }
     else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) { if (!modal) on.find(e.code === "KeyR"); }
     else if (alt && (e.code === "Digit1" || e.code === "Digit0")) { if (!modal && !busy) on.column(e.code === "Digit0"); }
+    else if (alt && e.code === "Digit9") { if (!modal && !busy) on.history(); }
     else if (ctrl && (e.code === "KeyK" || (e.code === "KeyT" && !e.shiftKey))) { if (!modal) on.git(e); }
     else return;
     hidePanel();

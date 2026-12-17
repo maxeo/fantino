@@ -9,6 +9,8 @@ export interface MenuItem {
   separator?: boolean;
   /** Suggerimento, per esempio il motivo per cui la voce è disattivata. */
   title?: string;
+  /** Correzioni della voce che arrivano a menu già aperto. */
+  later?: Promise<Partial<Pick<MenuItem, "label" | "disabled" | "title">>>;
   run: () => void;
 }
 
@@ -90,6 +92,11 @@ function show(items: MenuItem[], x: number, y: number, nested = false): void {
     keys.className = "keys";
     keys.textContent = i.keys ?? "";
     b.append(label, keys);
+    void i.later?.then((now) => {
+      if (now.label) label.textContent = now.label;
+      if (now.disabled !== undefined) b.disabled = now.disabled;
+      if (now.title) b.title = now.title;
+    }, () => {});
     // Il clic non toglie lo stato attivo al testo su cui si lavora.
     b.onmousedown = (e) => e.preventDefault();
     b.onclick = () => { m.hidePopover(); i.run(); };

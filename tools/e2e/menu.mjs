@@ -56,7 +56,7 @@ await launchApp({ repo: projects[0], out: base, recent: projects, data: join(bas
   check("REQ-180 menu della barra", (await js(`names("#menubar button").join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti");
   check("REQ-180 si apre File", (await js(`qs("#menubar .on").textContent`)) === "File" && (await js(`qs("#menu button").textContent`)) === "Apri soluzione...");
   await move("Visualizza");
-  check("REQ-180 col mouse si passa a un altro menu", (await js(`names("#menu button span:first-child").join()`)).startsWith("Albero dei file,Modifiche,Mostra blame") && await js(`bar()`), await js(`names("#menu button").join()`));
+  check("REQ-180 col mouse si passa a un altro menu", (await js(`names("#menu button span:first-child").join()`)).startsWith("Albero dei file,Modifiche,Git,Mostra blame") && await js(`bar()`), await js(`names("#menu button").join()`));
   check("REQ-180 «Modifiche» con Alt+0", (await js(`names("#menu button").join("|")`)).includes("ModificheAlt+0"));
   check("REQ-180 il menu sta sotto il suo nome", await js(`Math.abs(qs("#menu").getBoundingClientRect().left - qs("#menubar .on").getBoundingClientRect().left) < 2`));
   await move("Cerca");

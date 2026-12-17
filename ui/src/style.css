@@ -61,6 +61,10 @@ main.closed aside, main.closed #splitter { display: none; }
 #strip { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 34px; padding-top: 6px; border-right: 1px solid var(--border); }
 #strip button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; color: var(--muted); }
 #strip button.on { color: var(--text); box-shadow: none; }
+#strip-history { margin: auto 0 6px; }
+/* Colonna e file sopra, pannello Git sotto per tutta la larghezza */
+#work { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#top { flex: 1 1 0; display: flex; min-height: 150px; }
 /* Barra sopra l'albero: le viste restano intere, le icone passano a capo allineate a destra. */
 .toolbar { display: flex; flex-wrap: wrap; gap: 2px; padding: 5px 6px; }
 .views, .tools { display: flex; flex-wrap: wrap; gap: 2px; }
@@ -385,3 +389,39 @@ select { font: inherit; color: inherit; background: var(--field); border: 1px so
 .entry .suggest { flex: none; max-height: 154px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--field); }
 .entry .suggest[hidden] { display: none; }
 .entry .suggest .item { display: block; padding: 2px 8px; overflow-wrap: anywhere; cursor: pointer; } .entry .suggest .item:hover { background: var(--line); } .entry .suggest .item.sel { background: var(--sel); }
+
+/* Pannello Git (REQ-260 - REQ-272) */
+#history { position: relative; flex: 0 1 var(--altezza); min-height: 120px; display: flex; border-top: 1px solid var(--border); }
+#history .edge-top { position: absolute; top: -3px; left: 0; right: 0; height: 5px; z-index: 1; cursor: row-resize; }
+#history .edge-side { flex: none; width: 5px; margin: 0 -2px; z-index: 1; cursor: col-resize; }
+#history .edge-top:hover, #history .edge-side:hover, #history .drag { background: var(--faint); }
+#history .log { flex: 1 1 0; min-width: 250px; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+#history .bar { flex: none; display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--border); overflow: hidden; }
+#history-find { flex: 0 1 260px; min-width: 100px; }
+#history .seg { flex: none; display: flex; gap: 2px; }
+#history-file { display: flex; align-items: center; min-width: 0; padding-left: 9px; border-radius: 6px; background: var(--sel); }
+#history-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#history-file button { flex: none; padding: 2px 8px; color: var(--muted); }
+#history-list, #history .files { flex: 1; min-height: 0; overflow: auto; outline: none; }
+#history .rows { position: relative; }
+#history .rows > * { position: absolute; left: 0; right: 0; }
+.commit-line { display: flex; gap: 8px; align-items: center; height: 24px; padding: 0 10px; white-space: nowrap; }
+.commit-line:hover { background: #2b2b2d; }
+.commit-line.sel { background: var(--sel); box-shadow: inset 2px 0 var(--line); }
+#history-list:focus .sel, #history .files:focus .sel { outline: 1px solid var(--line); outline-offset: -1px; }
+.commit-line mark { background: #6b5a24; color: inherit; }
+.commit-line .subject { flex: 0 1 auto; min-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.commit-line .was { flex: 0 2 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 12px; }
+.commit-line .label { flex: 0 3 auto; min-width: 34px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; border: 1px solid; border-radius: 4px; font-size: 11.5px; line-height: 16px; }
+.label.local { color: var(--green); } .label.remote { color: var(--purple); } .label.tag { color: var(--yellow); }
+.commit-line .author { flex: 0 0 130px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.commit-line .when { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.commit-line .hash { flex: none; width: 66px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+#history-detail { flex: 0 1 var(--dettaglio); min-width: 200px; display: flex; flex-direction: column; }
+#history-detail.none > * { display: none; }
+#history-detail .head { flex: none; max-height: 60%; overflow: auto; padding: 8px 10px 6px; border-bottom: 1px solid var(--border); user-select: text; -webkit-user-select: text; }
+#history-detail .message { white-space: pre-wrap; overflow-wrap: anywhere; padding-bottom: 6px; }
+#history-detail .line { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; min-height: 22px; font-size: 12px; color: var(--muted); }
+#history-detail .hash, #history-detail .parent { font-family: var(--mono); }
+#history-detail .hash { overflow-wrap: anywhere; }
+#history-detail .line button { padding: 1px 8px; background: var(--border); color: var(--text); }

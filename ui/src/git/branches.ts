@@ -1,6 +1,7 @@
 // Menu del branch (REQ-234, REQ-251, REQ-252, REQ-259): azioni, casella di ricerca, branch locali e remoti. L'elenco si
 // legge a ogni apertura: il menu si apre subito, poi compaiono i nomi e infine i numeri.
 import { span } from "../api";
+import { marked } from "../marked";
 import { type MenuItem, hidePanel, openPanel } from "../menu/context";
 import { syncTitle } from "../projects/tabs";
 import { type Branches, type Target, gitBranches } from "./api";
@@ -11,25 +12,6 @@ export interface BranchMenuEvents {
   /** Perché non si può cambiare branch adesso. */
   blocked: () => string | undefined;
   go: (to: Target) => void;
-}
-
-/** Parti di `text` uguali alle parole cercate, evidenziate. */
-function marked(text: string, words: string[]): HTMLElement {
-  const name = span("name", "");
-  const lower = text.toLowerCase();
-  const hit = new Uint8Array(text.length);
-  for (const w of words) for (let i = lower.indexOf(w); i >= 0; i = lower.indexOf(w, i + 1)) hit.fill(1, i, i + w.length);
-  for (let from = 0, i = 1; i <= text.length; i++) {
-    if (i < text.length && hit[i] === hit[from]) continue;
-    const part = text.slice(from, i);
-    if (hit[from]) {
-      const mark = document.createElement("mark");
-      mark.textContent = part;
-      name.append(mark);
-    } else name.append(part);
-    from = i;
-  }
-  return name;
 }
 
 export class BranchMenu {
@@ -112,7 +94,7 @@ export class BranchMenu {
       b.dataset.kind = to.kind;
       b.disabled = !!why && !on;
       b.title = (!on && why) || name;
-      b.append(span("tick", on ? "✓" : ""), marked(name, words));
+      b.append(span("tick", on ? "✓" : ""), marked("name", name, words));
       b.onclick = () => {
         hidePanel();
         if (!on) this.on.go(to);

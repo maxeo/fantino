@@ -23,7 +23,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 | 3. Branch | pubblicato con revisione (`fc5f10c`) |
 | 4. Scarto e confronto affiancato | pubblicato con revisione (`ce6cf76`, `e3d6738`) |
 | 5. File dall'albero | pubblicato (`aae6965`), revisione pubblicata (`c97df6a`) |
-| 6. Cronologia | scritto e provato in un ramo locale, **non unito** |
+| 6. Cronologia | pubblicato su `main`, provato su Windows; revisione di Astra e prova su Ubuntu da fare |
 | 7. Modifiche ad albero | solo requisiti (REQ-303, REQ-304) |
 | 8. Scrittura nel testo | solo requisiti (REQ-305 - REQ-309, REQ-273, REQ-274) |
 
@@ -34,7 +34,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 **Pipeline** `.github/workflows/build.yml`:
 - pubblica una alpha numerata 1, 2, 3 con `gh workflow run build.yml -f alpha=true`, oppure una release con un tag `vX.Y.Z`;
-- l'ultima pubblicata è `v0.0.1-alpha.1`.
+- l'ultima pubblicata è `v0.0.1-alpha.2`, senza la cronologia e con l'icona di prima.
 
 **Requisiti segnati «(da fare)» il 17/12**, su richiesta dell'utente:
 - Apertura e file: «Apri...» unico con una finestra propria e l'albero dei dischi (Ctrl+O; Ctrl+Shift+O per i recenti), proposta di aprire il repository Git che contiene la cartella scelta, file non leggibili aperti in una scheda con informazioni per tipo.
@@ -53,7 +53,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
 - Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (78 casi). I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (189 test). Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Test: `cargo test -p fantino-core` (194 test). Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Flusso per blocco, con autorizzazione permanente a commit e push:
@@ -82,14 +82,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 Si riprende solo quando lo dice l'utente.
 
-1. **Blocco 6 «Cronologia»:**
-   - il ramo `cronologia` è solo sul PC di sviluppo: si lavora lì, o prima lo si pubblica;
-   - unire `main` nel ramo, con un conflitto atteso in `ui/src/files/tab.ts`; la prova `cronologia.mjs` va in `tools/e2e/history.mjs` e importa `launchApp` da `../driver.mjs`;
-   - usare `readFile(root, path, true)` anche per `commit.disk`;
-   - tenere `main.ts` e `session.ts` sotto le 500 righe;
-   - riapplicare la riga della cronologia nel README;
-   - lanciare tutte le prove, poi fare un solo commit su `main` con `git merge --squash`;
-   - revisione di Astra.
+1. **Blocco 6 «Cronologia»:** revisione di Astra, eventuali correzioni e prova su Ubuntu. La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
 2. Blocchi 7 e 8 della fase 2, poi i requisiti «(da fare)» della fase 1.
 3. Motore della fase 3: riprendere dal worktree locale.
 4. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
@@ -101,6 +94,8 @@ Si riprende solo quando lo dice l'utente.
 
 **Limiti noti:**
 - installer di Windows (`installer/setup.iss`, Inno Setup): provati installazione, aggiornamento, PATH, Fantino aperto e disinstallazione, e lo scaricamento di Git e WebView2; l'installazione vera di Git e WebView2 va ancora provata su un PC che non li ha. Si installa l'ultima versione di Git; in cima al file c'è quella di riserva, se GitHub non risponde;
+- `tools/e2e/languages.mjs` su un PC supera il limite di 200 MB (241 MB), con e senza la cronologia: causa da cercare;
+- con un repository di 130.000 commit la cronologia scorsa arriva a 183 MB, vicino al limite di 200;
 - il rpm non è provato;
 - avviso del linker di Windows sui manifest multipli;
 - su Linux, senza `RENAME_NOREPLACE`, rinominare e spostare danno errore;
