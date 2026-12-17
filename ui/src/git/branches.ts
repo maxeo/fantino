@@ -40,7 +40,6 @@ export class BranchMenu {
   private list?: Branches;
   private error = "";
   private request = 0;
-  private open?: HTMLElement;
   /** Voce scelta con le frecce. */
   private chosen?: HTMLButtonElement;
 
@@ -64,7 +63,7 @@ export class BranchMenu {
 
   /** Clic sul branch della scheda attiva: il menu si apre sotto, un altro clic lo chiude. */
   async toggle(at: HTMLElement): Promise<void> {
-    if (this.open === at) return hidePanel();
+    if (this.panel.matches(":popover-open")) return hidePanel();
     const root = this.on.root();
     if (!root) return;
     this.find.value = "";
@@ -81,18 +80,18 @@ export class BranchMenu {
     this.draw();
     const r = at.getBoundingClientRect();
     this.panel.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 380))}px`;
-    openPanel(this.panel, at, () => (this.open = undefined));
-    this.open = at;
+    openPanel(this.panel, at, () => this.request++);
     this.find.focus();
     const request = ++this.request;
     let full = false;
     const read = async (sync: boolean) => {
       const list = await gitBranches(root, sync).catch((e) => {
-        this.error = e?.message ?? String(e);
+        if (request === this.request) this.error = e?.message ?? String(e);
         return undefined;
       });
-      if (request !== this.request || this.on.root() !== root || full) return;
-      full = sync;
+      if (request !== this.request || this.on.root() !== root || full || !this.panel.matches(":popover-open")) return;
+      if (!list && this.list) return;
+      full = sync && !!list;
       this.list = list;
       this.draw(this.chosen);
     };
@@ -110,6 +109,7 @@ export class BranchMenu {
       const b = document.createElement("button");
       b.className = on ? "branch current" : "branch";
       b.dataset.name = name;
+      b.dataset.kind = to.kind;
       b.disabled = !!why && !on;
       b.title = (!on && why) || name;
       b.append(span("tick", on ? "✓" : ""), marked(name, words));
@@ -135,8 +135,11 @@ export class BranchMenu {
       ...(!this.list ? [span("empty", this.error || "Lettura dei branch...")] : words.length && !here.length && !there.length ? [span("empty", "Nessun branch trovato")] : []),
     );
     this.chosen = undefined;
-    const same = chosen && (chosen.isConnected ? chosen : [...this.body.querySelectorAll<HTMLButtonElement>(".branch")].find((b) => b.dataset.name === chosen.dataset.name));
-    if (same) return this.choose(same);
+    const same = chosen && (chosen.isConnected ? chosen : [...this.body.querySelectorAll<HTMLButtonElement>(".branch")].find((b) => b.dataset.name === chosen.dataset.name && b.dataset.kind === chosen.dataset.kind));
+    if (chosen) {
+      if (same) this.choose(same);
+      return;
+    }
     // Senza testo nessuna voce è già scelta: un Invio non deve avviare niente.
     if (words.length) this.step(1);
   }

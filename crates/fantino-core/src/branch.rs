@@ -64,7 +64,7 @@ pub enum BranchError {
     /// REQ-255: il branch locale con lo stesso nome non è collegato a quello remoto.
     NotLinked { name: String, remote: String },
     /// REQ-258: commit fatti con HEAD staccato che non sono su nessun branch.
-    Orphans { commits: Vec<Line>, total: usize },
+    Orphans { head: String, commits: Vec<Line>, total: usize },
     /// Il branch è già aperto in un'altra cartella di lavoro della stessa repository.
     Elsewhere { name: String, path: String },
     /// REQ-257.
@@ -135,11 +135,11 @@ fn ready(place: &repo::Place) -> Result<(), BranchError> {
     if let Some(name) = repo::operation(&place.git_dir) {
         return Err(BranchError::Operation { name: name.into() });
     }
-    if place.git_dir.join("index.lock").exists() { Err(BranchError::Locked) } else { Ok(()) }
+    if place.git_dir.join("index.lock").exists() || place.git_dir.join("HEAD.lock").exists() { Err(BranchError::Locked) } else { Ok(()) }
 }
 
-/// REQ-253 - REQ-255, REQ-258. `leave`: i commit senza branch si possono lasciare.
-pub fn switch(env: &Env, root: &Path, target: &Target, leave: bool) -> Result<Switched, BranchError> {
+/// REQ-253 - REQ-255, REQ-258. `leave`: commit senza branch per cui è stato confermato il cambio.
+pub fn switch(env: &Env, root: &Path, target: &Target, leave: Option<&str>) -> Result<Switched, BranchError> {
     let place = open(root)?;
     ready(&place)?;
     let g = Git { top: &place.top, env };
@@ -171,27 +171,27 @@ pub fn switch(env: &Env, root: &Path, target: &Target, leave: bool) -> Result<Sw
     if !created && branch.as_ref() == Some(&full) {
         return Ok(Switched { behind: behind(&g, &name), name, created, kept: false });
     }
+    if created && place.common_dir().join("config.lock").exists() {
+        return Err(BranchError::Locked);
+    }
     if let Some(path) = elsewhere(&g, &full) {
         return Err(BranchError::Elsewhere { name, path });
     }
-    if let (None, Some(commit), false) = (&branch, &commit, leave) {
+    if leave.is_some() && (branch.is_some() || commit.as_deref() != leave) {
+        return Err(BranchError::Moved);
+    }
+    if let (None, Some(commit), None) = (&branch, &commit, leave) {
         orphans(&g, commit)?;
     }
     let from = if created { format!("refs/remotes/{}/{name}", remote.unwrap()) } else { full.clone() };
     let new = g.text(&["rev-parse", "-q", "--verify", &format!("{from}^{{commit}}")]).ok_or_else(|| failed(format!("Il branch {name} non esiste più"), ""))?;
-    if created {
-        make(&g, &name, &["--track"], &from)?;
-    }
-    let moved = go(&g, &place, env, (branch, commit), &full, &new);
-    if moved.is_err() && created {
-        let _ = g.run(&["branch", "-D", "--", &name], None);
-    }
-    let kept = moved?;
+    let track = created.then_some(from.as_str());
+    let kept = go(&g, &place, (branch, commit), &full, &new, track)?;
     Ok(Switched { behind: behind(&g, &name), name, created, kept })
 }
 
 /// Porta i file a `new` e HEAD su `full`; vero se restano modifiche non committate.
-fn go(g: &Git, place: &repo::Place, env: &Env, from: (Option<String>, Option<String>), full: &str, new: &str) -> Result<bool, BranchError> {
+fn go(g: &Git, place: &repo::Place, from: (Option<String>, Option<String>), full: &str, new: &str, track: Option<&str>) -> Result<bool, BranchError> {
     let Some(old) = from.1.clone() else {
         return Err(failed("Il branch corrente non ha ancora commit: fai prima un commit", ""));
     };
@@ -210,30 +210,62 @@ fn go(g: &Git, place: &repo::Place, env: &Env, from: (Option<String>, Option<Str
     if !changes.is_empty() {
         update(g, place, &changes, &old, new)?;
     }
-    let back = || {
-        if !changes.is_empty() {
-            let _ = g.run(&["read-tree", "-m", "-u", new, &old], None);
-        }
-    };
-    // Un altro programma può aver cambiato branch mentre si aggiornavano i file.
-    if head(g) != from {
-        back();
-        return Err(BranchError::Moved);
-    }
     let short = |r: &str| r.strip_prefix("refs/heads/").unwrap_or(r).to_string();
     let was = from.0.as_deref().map(short).unwrap_or_else(|| old.clone());
-    let out = g.run(&["symbolic-ref", "-m", &format!("checkout: moving from {was} to {}", short(full)), "HEAD", full], None)?;
-    if !out.ok {
-        back();
-        return Err(if out.text().contains(".lock") { BranchError::Locked } else { failed(first_line(&out.text()), &out.text()) });
+    // Creiamo il branch locale collegato solo dopo aver aggiornato i file.
+    let mut created = false;
+    let mut finish = || -> Result<(), BranchError> {
+        ready(place)?;
+        if let Some(remote) = track {
+            if head(g) != from || g.text(&["show-ref", "--verify", "--hash", remote]).as_deref() != Some(new) {
+                return Err(BranchError::Moved);
+            }
+            // Con --track Git può creare il branch e poi fallire scrivendo la configurazione.
+            // Separiamo i due passi per sapere se il branch da togliere è nostro.
+            make(g, &short(full), new)?;
+            created = true;
+            let link = g.run(&["branch", &format!("--set-upstream-to={remote}"), "--", &short(full)], None)?;
+            if !link.ok {
+                let text = link.text();
+                return Err(if text.contains("could not lock config file") { BranchError::Locked } else { failed(first_line(&text), &text) });
+            }
+        }
+        if let Some(path) = elsewhere(g, full) {
+            return Err(BranchError::Elsewhere { name: short(full), path });
+        }
+        if g.text(&["show-ref", "--verify", "--hash", full]).as_deref() != Some(new) || head(g) != from {
+            return Err(BranchError::Moved);
+        }
+        let out = g.run(&["symbolic-ref", "-m", &format!("checkout: moving from {was} to {}", short(full)), "HEAD", full], None)?;
+        if !out.ok {
+            return Err(if out.text().contains(".lock") { BranchError::Locked } else { failed(first_line(&out.text()), &out.text()) });
+        }
+        Ok(())
+    };
+    if let Err(error) = finish() {
+        if created { undo_creation(g, full, new); }
+        if !changes.is_empty() {
+            let back = g.run(&["read-tree", "-m", "-u", new, &old], None)?;
+            if !back.ok {
+                return Err(failed("Cambio di branch interrotto: non è stato possibile ripristinare tutti i file. Controlla il repository prima di continuare.", &back.text()));
+            }
+        }
+        return Err(error);
     }
     drop(writing);
-    let kept = g.run(&["status", "--porcelain", "-z", "--ignore-submodules=dirty"], None)?.stdout.iter().any(|b| *b != 0);
+    let kept = g.run(&["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=dirty"], None).is_ok_and(|o| o.ok && !o.stdout.is_empty());
     // Come `git switch`: l'hook riceve il commit di prima, quello nuovo e 1 (cambio di branch); il suo esito non conta.
-    let mut hook = process::command(g.top, env);
+    let mut hook = process::command(g.top, g.env);
     hook.args(["hook", "run", "--ignore-missing", "post-checkout", "--", &old, new, "1"]);
     let _ = process::run(hook, None, None, |_| {});
     Ok(kept)
+}
+
+/// Git verifica sotto blocco il commit da eliminare. Non seguire un riferimento simbolico creato nel frattempo.
+fn undo_creation(g: &Git, full: &str, commit: &str) {
+    if elsewhere(g, full).is_none() && !g.ok(&["symbolic-ref", "-q", full]) {
+        let _ = g.run(&["update-ref", "--no-deref", "-d", full, commit], None);
+    }
 }
 
 fn behind(g: &Git, name: &str) -> u32 {
@@ -249,17 +281,17 @@ fn elsewhere(g: &Git, full: &str) -> Option<String> {
 
 /// REQ-258: si ferma se `commit` e i suoi precedenti non sono tutti su un branch.
 fn orphans(g: &Git, commit: &str) -> Result<(), BranchError> {
-    let range = [commit, "--not", "--branches", "--remotes"];
+    let range = [commit, "--not", "--branches", "--remotes", "--"];
     let total = g.text(&[&["rev-list", "--count"], &range[..]].concat()).and_then(|n| n.parse().ok()).ok_or_else(|| failed("Impossibile leggere i commit del branch", ""))?;
     if total == 0 {
         return Ok(());
     }
     let text = g.text(&[&["log", "-z", "--format=%h%x00%an%x00%at%x00%s", "-n", "200"], &range[..]].concat()).unwrap_or_default();
-    Err(BranchError::Orphans { commits: Line::parse(&text), total })
+    Err(BranchError::Orphans { head: commit.into(), commits: Line::parse(&text), total })
 }
 
-fn make(g: &Git, name: &str, options: &[&str], from: &str) -> Result<(), BranchError> {
-    let out = g.run(&[&["branch"], options, &["--", name, from]].concat(), None)?;
+fn make(g: &Git, name: &str, from: &str) -> Result<(), BranchError> {
+    let out = g.run(&["branch", "--no-track", "--", name, from], None)?;
     if out.ok {
         return Ok(());
     }
@@ -286,11 +318,12 @@ pub fn create(env: &Env, root: &Path, name: &str, switch: bool) -> Result<(), Br
     let Some(commit) = from.1.clone() else {
         return Err(failed("Il repository non ha ancora commit: fai prima un commit", ""));
     };
-    make(&g, name, &["--no-track"], &commit)?;
+    make(&g, name, &commit)?;
     if switch {
-        let moved = go(&g, &place, env, from, &format!("refs/heads/{name}"), &commit);
+        let full = format!("refs/heads/{name}");
+        let moved = go(&g, &place, from, &full, &commit, None);
         if moved.is_err() {
-            let _ = g.run(&["branch", "-D", "--", name], None);
+            undo_creation(&g, &full, &commit);
         }
         moved?;
     }

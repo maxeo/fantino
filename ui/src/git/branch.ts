@@ -36,7 +36,7 @@ function alertFor(title: string, e: BranchError): Alert {
 export async function startSwitch(root: string, project: string, to: Target, on: BranchEvents): Promise<"new" | void> {
   const saved = await on.save();
   if (saved.failed.length) return showAlert(root, { title: "Cambio di branch non fatto", text: "Alcuni file non si possono salvare", items: saved.failed });
-  for (let leave = false; ;) {
+  for (let leave: string | null = null; ;) {
     if (!on.active()) return;
     try {
       const s = await track(root, project, "Cambio di branch", false, () => gitSwitch(root, project, to, leave));
@@ -57,7 +57,7 @@ export async function startSwitch(root: string, project: string, to: Target, on:
         });
         if (answer === "ok") return "new";
         if (answer !== "other") return;
-        leave = true;
+        leave = err.head;
         continue;
       }
       await on.refresh();
@@ -73,7 +73,7 @@ export async function startSwitch(root: string, project: string, to: Target, on:
 
 /** Le regole di `git check-ref-format`: si controllano mentre si scrive. */
 const invalid = (n: string) =>
-  /[\s~^:?*[\\\x00-\x1f\x7f]|\.\.|@\{|\/\/|^[-/.]|\/\.|[/.]$|\.lock(\/|$)/.test(n) || n === "@" || n === "HEAD";
+  /[~^:?*[\\\x00-\x20\x7f]|\.\.|@\{|\/\/|^[-/.]|\/\.|[/.]$|\.lock(\/|$)/.test(n) || n === "HEAD";
 
 export async function newBranch(root: string, project: string, status: Status, on: BranchEvents): Promise<void> {
   const from = status.branch || status.commit;
@@ -81,6 +81,11 @@ export async function newBranch(root: string, project: string, status: Status, o
   if (!on.active()) return;
   const made = await askBranch(from, names);
   if (!made || !on.active()) return;
+  if (made.go) {
+    const saved = await on.save();
+    if (saved.failed.length) return showAlert(root, { title: "Branch non creato", text: "Alcuni file non si possono salvare", items: saved.failed });
+    if (!on.active()) return;
+  }
   try {
     await track(root, project, "Creazione del branch", false, () => gitNewBranch(root, project, made.name, made.go));
     await on.refresh();

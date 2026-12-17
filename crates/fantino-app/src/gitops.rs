@@ -179,11 +179,11 @@ pub fn git_branches(app: State<App>, root: PathBuf, sync: bool) -> Result<Branch
 
 /// REQ-253 - REQ-255, REQ-258. `leave`: si possono lasciare i commit che non sono su nessun branch.
 #[tauri::command(async)]
-pub fn git_switch(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, target: Target, leave: bool) -> Result<Switched, BranchError> {
+pub fn git_switch(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, target: Target, leave: Option<String>) -> Result<Switched, BranchError> {
     let fail = |message: String| BranchError::Failed { message, details: String::new() };
     let root = app.known(&root).map_err(fail)?;
     let (_running, env) = ops.begin(&handle, root.clone(), project).map_err(fail)?;
-    branch::switch(&env, &root, &target, leave)
+    branch::switch(&env, &root, &target, leave.as_deref())
 }
 
 /// REQ-256.
