@@ -1,5 +1,5 @@
 // L'unico editor montato: mostra la scheda attiva; le altre tengono solo testo, cronologia e posizione.
-import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, type Extension, type StateEffect, type Text, Transaction } from "@codemirror/state";
+import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, type EditorStateConfig, type Extension, type StateEffect, type Text, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyField, redo, undo } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
@@ -32,6 +32,9 @@ const keys = keymap.of([
   ...[...defaultKeymap, ...searchKeymap].filter((k) => !FOREIGN.includes(k.key!)),
 ]);
 
+/** Testo che si modifica in un confronto. */
+export interface Editable { stash: Stash; readonly: boolean }
+
 /** Punto mostrato; un numero per il confronto affiancato. */
 export type Scroll = StateEffect<unknown> | number;
 
@@ -54,18 +57,22 @@ export class Editor {
     return this.split.view ?? this.view;
   }
 
-  get doc(): Text {
-    return this.view.state.doc;
+  /** Testo che si modifica: nel confronto affiancato quello di dopo. */
+  private get text(): EditorView {
+    return this.split.after ?? this.view;
   }
 
-  /** Monta il testo di una scheda del file, con la sua cronologia. */
-  showFile(path: string, stash: Stash, readonly: boolean, scroll?: Scroll): void {
-    this.single();
-    this.view.setState(EditorState.create({
+  get doc(): Text {
+    return this.text.state.doc;
+  }
+
+  /** Cronologia, scrittura e avviso a ogni modifica, per il testo di un file. */
+  private writable(path: string, { stash, readonly }: Editable): EditorStateConfig {
+    return {
       doc: stash.doc,
       selection: stash.selection,
       extensions: [
-        common(path), history(), stash.history ? historyField.init(() => stash.history as never) : [], completion(path), writing(path), keys, find, multiCursor,
+        history(), stash.history ? historyField.init(() => stash.history as never) : [], completion(path), writing(path),
         this.lock.of(EditorState.readOnly.of(readonly)),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) this.typed();
@@ -74,25 +81,35 @@ export class Editor {
           beforeinput: (_, v) => { if (v.state.readOnly) this.blocked(); return false; },
           paste: (_, v) => { if (v.state.readOnly) this.blocked(); return false; },
         }),
-        fileExtensions.map((make) => make(path)),
       ],
+    };
+  }
+
+  /** Monta il testo di una scheda del file, con la sua cronologia. */
+  showFile(path: string, stash: Stash, readonly: boolean, scroll?: Scroll): void {
+    this.single();
+    const text = this.writable(path, { stash, readonly });
+    this.view.setState(EditorState.create({
+      ...text,
+      extensions: [common(path), text.extensions!, keys, find, multiCursor, fileExtensions.map((make) => make(path))],
     }));
     this.restore(scroll);
   }
 
-  /** Confronto in sola lettura, in un unico testo o affiancato. */
-  showDiff(s: Sides, split: boolean, scroll?: Scroll): void {
+  /** Confronto in un unico testo o affiancato; senza `edit` è in sola lettura. */
+  showDiff(s: Sides, split: boolean, scroll?: Scroll, edit?: Editable): void {
+    const text = edit && this.writable(s.path, edit);
     if (split) {
       if (!this.split.view) this.clear();
       el("content").classList.add("split");
-      this.split.show(s, typeof scroll === "number" ? scroll : 0);
+      this.split.show(s, typeof scroll === "number" ? scroll : 0, text);
       return;
     }
     this.single();
     this.view.setState(EditorState.create({
-      doc: s.after.text ?? "",
+      ...(text ?? { doc: s.after.text ?? "" }),
       extensions: [
-        common(s.path), keys, find, multiCursor, EditorState.readOnly.of(true),
+        common(s.path), text?.extensions ?? EditorState.readOnly.of(true), keys, find, multiCursor,
         unifiedMergeView({ original: lf(s.before.text ?? ""), mergeControls: false, collapseUnchanged: { margin: 4, minSize: 8 } }),
       ],
     }));
@@ -101,7 +118,7 @@ export class Editor {
 
   /** Stato da conservare quando la scheda non è più quella mostrata. */
   stash(): Stash {
-    const s = this.view.state;
+    const s = this.text.state;
     return { doc: s.doc, selection: s.selection, history: s.field(historyField, false) };
   }
 
@@ -111,29 +128,30 @@ export class Editor {
   }
 
   setReadonly(readonly: boolean): void {
-    if (this.view.state.readOnly !== readonly) this.view.dispatch({ effects: this.lock.reconfigure(EditorState.readOnly.of(readonly)) });
+    if (this.text.state.readOnly !== readonly) this.text.dispatch({ effects: this.lock.reconfigure(EditorState.readOnly.of(readonly)) });
   }
 
   /** Testo nuovo dal disco: cambia solo la parte diversa, così riga del cursore, scorrimento e cronologia restano. */
   replace(text: string): void {
-    const doc = this.view.state.doc;
+    const view = this.text;
+    const doc = view.state.doc;
     const next = doc.toString();
     const part = patch(next, lf(text));
     if (!part) return;
     // Termina il ripristino della scheda prima di leggere le coordinate (REQ-98).
-    this.view.lineBlockAtHeight(0);
-    const top = this.view.scrollDOM.scrollTop;
-    const left = this.view.scrollDOM.scrollLeft;
-    const line = doc.lineAt(this.view.state.selection.main.head).number;
+    view.lineBlockAtHeight(0);
+    const top = view.scrollDOM.scrollTop;
+    const left = view.scrollDOM.scrollLeft;
+    const line = doc.lineAt(view.state.selection.main.head).number;
     const changes = ChangeSet.of(part, doc.length);
     const after = changes.apply(doc);
-    this.view.dispatch({
+    view.dispatch({
       changes, selection: { anchor: after.line(Math.min(line, after.lines)).from },
       annotations: [external.of(true), Transaction.addToHistory.of(false)],
     });
     // CodeMirror riallinea il testo alla parte cambiata durante la misura.
-    this.view.lineBlockAtHeight(0);
-    this.view.scrollDOM.scrollTo(left, top);
+    view.lineBlockAtHeight(0);
+    view.scrollDOM.scrollTo(left, top);
   }
 
   clear(): void {

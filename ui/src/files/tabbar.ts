@@ -3,7 +3,7 @@ import { copyPath, filesExist, showInFolder, span } from "../api";
 import { icon } from "../explorer/icons";
 import { short } from "../history/api";
 import type { MenuItem } from "../menu/context";
-import { type Tab, fileName, readonlyReason, reason } from "./tab";
+import { type Tab, fileName, readonlyReason, reason, textOf } from "./tab";
 
 export interface TabEvents {
   activate: (t: Tab) => void;
@@ -64,15 +64,16 @@ export class TabBar {
     const dirs = folders(tabs);
     this.strip.replaceChildren(...tabs.map((t) => {
       const el = document.createElement("div");
-      const problem = t.kind === "file" ? t.problem : undefined;
+      const file = textOf(t);
+      const problem = file?.problem;
       el.className = `ftab${t === active ? " on" : ""}${problem?.kind === "deleted" ? " gone" : ""}`;
       el.title = (t.kind === "diff" && t.project ? `${t.project} - ${t.path}` : t.path) + (problem && dirty(t) ? `\n${reason(problem)}` : "");
       el.append(icon("file", t.path), span("name", label(t)));
       const dir = dirs.get(t);
       if (dir) el.append(span("dir", dir));
-      if (t.kind === "file" && t.readonly) {
+      if (file?.readonly) {
         const lock = span("lock", "");
-        lock.title = readonlyReason(t);
+        lock.title = readonlyReason(file);
         el.append(lock);
       }
       if (problem && dirty(t)) el.append(span("warn", "!"));

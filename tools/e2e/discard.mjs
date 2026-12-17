@@ -161,9 +161,10 @@ await launchApp({ repo, out, recent: [repo], data }, async ({ js, until, key, ty
   await sleep(200);
   const tops = await js(`["a","b"].map((s) => side(s).getBoundingClientRect().top)`);
   check("REQ-230 i due lati scorrono insieme", tops[0] === tops[1] && tops[0] < 0, JSON.stringify(tops));
-  check("REQ-230 sola lettura", await js(`(() => { const c = side("b").querySelector(".cm-content"); c.focus(); return c.getAttribute("aria-readonly") === "true"; })()`));
+  check("REQ-230 il testo di prima è in sola lettura, quello su disco no", await js(`(() => { const of = (s) => side(s).querySelector(".cm-content"); of("a").focus(); return of("a").getAttribute("aria-readonly") === "true" && !of("b").hasAttribute("aria-readonly"); })()`));
   await type("xyz");
-  check("REQ-230 scrivere non cambia il testo", !(await js(`side("b").textContent`)).includes("xyz") && read("Cassa.cs") === EDITED.join("\n"));
+  check("REQ-230 scrivere nel testo di prima non lo cambia", !(await js(`side("a").textContent + side("b").textContent`)).includes("xyz") && read("Cassa.cs") === EDITED.join("\n"));
+  await js(`side("b").querySelector(".cm-content").focus()`);
   await key("f", { ctrl: true });
   await until(`!!side("b").querySelector(".cm-panels")`);
   check("ricerca nel lato usato", true);

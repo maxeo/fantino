@@ -374,7 +374,7 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   await change("Clienti.cs");
   await until(`t.active() === "Clienti.cs (modifiche)" && !!document.querySelector("#editor .cm-merge-b")`);
   check("REQ-90 una sola scheda «(modifiche)», riusata", (await js(`t.tabs().filter((n) => n.includes("(modifiche)")).length`)) === 1);
-  check("REQ-90 confronto in sola lettura", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)).includes("IncollaCtrl+V (off)"));
+  check("REQ-90 nel confronto si può incollare", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)).includes('"IncollaCtrl+V"'));
   await js(`t.closeMenu()`);
   await until(`!!document.querySelector(".change.other")`);
   await js(`document.querySelector(".change.other").click()`);

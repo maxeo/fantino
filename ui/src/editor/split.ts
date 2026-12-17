@@ -1,6 +1,6 @@
-// Confronto affiancato (REQ-228 - REQ-231): prima a sinistra, dopo a destra, in sola lettura. I due testi scorrono
-// insieme perché a scorrere è il riquadro che li contiene.
-import { EditorState, type Extension } from "@codemirror/state";
+// Confronto affiancato (REQ-228 - REQ-231): prima a sinistra, dopo a destra. I due testi scorrono insieme
+// perché a scorrere è il riquadro che li contiene.
+import { EditorState, type EditorStateConfig, type Extension } from "@codemirror/state";
 import { type EditorView, placeholder } from "@codemirror/view";
 import { MergeView } from "@codemirror/merge";
 import { span } from "../api";
@@ -33,6 +33,7 @@ export class Split {
   private sizes = new ResizeObserver(() => this.measure());
   private last?: EditorView;
   private shown?: Sides;
+  private editable = false;
 
   constructor(private host: HTMLElement, private extensions: (path: string) => Extension) {
     this.heads.className = "heads";
@@ -44,12 +45,13 @@ export class Split {
     this.sizes.observe(host);
   }
 
-  show(s: Sides, top = 0): void {
+  /** `text`: il testo di dopo che si modifica, con le sue estensioni; senza, anche quel lato è in sola lettura. */
+  show(s: Sides, top = 0, text?: EditorStateConfig): void {
     // Lo stesso confronto con testi nuovi: parti riaperte, selezione e punto mostrato restano (REQ-168).
     const was = this.shown;
-    if (this.merge && was?.path === s.path && (["before", "after"] as const).every((k) => was[k].title === s[k].title && (was[k].text === null) === (s[k].text === null))) {
-      for (const [v, t] of [[this.merge.a, s.before.text], [this.merge.b, s.after.text]] as const) {
-        const changes = patch(v.state.doc.toString(), lf(t ?? ""));
+    if (this.merge && was?.path === s.path && this.editable === !!text && (!text || this.merge.b.state.doc === text.doc) && (["before", "after"] as const).every((k) => was[k].title === s[k].title && (was[k].text === null) === (s[k].text === null))) {
+      for (const [v, t] of [[this.merge.a, s.before.text], [this.merge.b, text ? undefined : s.after.text]] as const) {
+        const changes = t !== undefined && patch(v.state.doc.toString(), lf(t ?? ""));
         if (changes) v.dispatch({ changes });
       }
       this.shown = s;
@@ -58,6 +60,7 @@ export class Split {
     }
     this.clear();
     this.shown = s;
+    this.editable = !!text;
     const side = (text: string | null, missing: string) => ({
       doc: lf(text ?? ""),
       extensions: [this.extensions(s.path), EditorState.readOnly.of(true), text === null ? placeholder(missing) : []],
@@ -65,13 +68,13 @@ export class Split {
     this.heads.replaceChildren(span("", s.before.title), span("", s.after.title));
     this.host.replaceChildren(this.heads);
     const m = new MergeView({
-      a: side(s.before.text, "File nuovo"), b: side(s.after.text, "File eliminato"), parent: this.host,
+      a: side(s.before.text, "File nuovo"), b: text ? { ...text, extensions: [text.extensions ?? [], this.extensions(s.path)] } : side(s.after.text, "File eliminato"), parent: this.host,
       highlightChanges: false, gutter: false, collapseUnchanged: { margin: 4, minSize: 8 },
     });
     this.merge = m;
     this.host.append(this.bar);
     m.a.dom.classList.toggle("blank", s.before.text === null);
-    m.b.dom.classList.toggle("blank", s.after.text === null);
+    m.b.dom.classList.toggle("blank", !text && s.after.text === null);
     this.last = m.b;
     for (const v of this.sides) {
       v.dom.addEventListener("focusin", () => { this.last = v; });

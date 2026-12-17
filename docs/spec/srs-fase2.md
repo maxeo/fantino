@@ -19,7 +19,7 @@ Parole usate, oltre a quelle della fase 1:
 - **Operazione Git**: commit, fetch, pull, push, cambio o creazione di branch e scarto delle modifiche fatti da Fantino.
 - **Riquadro di avviso**: riquadro che compare in basso a destra, sopra la barra di stato, per dire che un'operazione non
   è riuscita (REQ-193).
-- **Scheda del confronto**: la scheda del file che mostra un confronto in sola lettura (REQ-90), una sola per progetto.
+- **Scheda del confronto**: la scheda del file che mostra un confronto (REQ-90), una sola per progetto.
 
 ## Regole comuni alle operazioni Git
 
@@ -88,7 +88,7 @@ Fuori da questa funzione: scarto di singole righe o blocchi, scarto di più file
 
 REQ-228: in alto a destra nella scheda del confronto ci sono due pulsanti con icona, «Unificato» e «Affiancato», nella stessa posizione di quelli dell'anteprima Markdown (REQ-119); quello scelto è evidenziato.
 REQ-229: in modalità «Affiancato» a sinistra c'è la versione di prima e a destra quella di dopo, ciascuna con un'intestazione: «Ultimo commit» e «Su disco» per i confronti della vista Modifiche, il codice breve del commit precedente e quello del commit per i confronti della cronologia (REQ-266). Le righe corrispondenti stanno alla stessa altezza, con uno spazio vuoto di fronte alle righe aggiunte o tolte; le righe tolte sono su fondo rosso a sinistra, quelle aggiunte su fondo verde a destra, quelle cambiate colorate sui due lati. Le parti invariate sono ripiegate su entrambi i lati con la scritta «N righe invariate» e si riaprono insieme. La colorazione è quella del tipo di file.
-REQ-230: scorrendo, in verticale o in orizzontale, un lato si sposta anche l'altro; la barra orizzontale è una sola, sempre visibile in basso. Entrambi i lati sono in sola lettura; il testo si seleziona e si copia (REQ-11, REQ-179).
+REQ-230: scorrendo, in verticale o in orizzontale, un lato si sposta anche l'altro; la barra orizzontale è una sola, sempre visibile in basso. Il testo su disco si modifica (REQ-90), le versioni di un commit sono in sola lettura; il testo si seleziona e si copia (REQ-11, REQ-179).
 REQ-231: per un file nuovo il lato sinistro è vuoto con la scritta «File nuovo»; per un file eliminato il lato destro è vuoto con la scritta «File eliminato»; per un file rinominato l'intestazione di sinistra porta il vecchio nome.
 REQ-232: la modalità scelta vale per tutte le schede del confronto di tutti i progetti e resta riaprendo Fantino; al primo avvio è «Unificato».
 

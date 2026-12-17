@@ -48,6 +48,8 @@ export interface DiffTab extends Common {
   /** Nome dell'altro progetto, se il file non è del progetto attivo. */
   project?: string;
   commit?: CommitRef;
+  /** Testo del lato su disco, che si modifica; è quello della scheda del file, se è aperta. */
+  file?: FileTab;
 }
 
 export type Tab = FileTab | DiffTab;
@@ -59,6 +61,12 @@ export interface Closed { path: string; at: number; scroll?: Scroll; selection?:
 export interface Session { project: Recent; tabs: Tab[]; active?: Tab; closed: Closed[] }
 
 export const fileTabs = (s: Session) => s.tabs.filter((t): t is FileTab => t.kind === "file");
+
+/** Testo che si modifica nella scheda. */
+export const textOf = (t: Tab | undefined) => (t?.kind === "diff" ? t.file : t);
+
+/** Testi del progetto da salvare: quelli delle schede dei file e del confronto. */
+export const texts = (s: Session) => [...new Set(s.tabs.map(textOf).filter((t) => !!t))];
 
 /** Testi del confronto con l'ultimo commit (REQ-229, REQ-231) o di un commit (REQ-266). */
 export async function readSides({ root, path, change: c, commit }: DiffTab): Promise<Sides> {

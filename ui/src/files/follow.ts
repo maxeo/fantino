@@ -2,14 +2,17 @@
 import type { Change } from "../api";
 import { type Followed, type Move, inside, movedPath } from "../explorer/entryapi";
 import type { Saver } from "./saver";
-import { fileTabs, type Session, type Tab } from "./tab";
+import { fileTabs, type Session, type Tab, textOf, texts } from "./tab";
 
 /** Solo il testo indicato nella conferma si può perdere. Chi digita nel frattempo conserva la scheda. */
 export function deletionConsent(s: Session, saver: Saver) {
-  const warned = new Map(fileTabs(s).filter((t) => saver.dirty(t)).map((t) => [t, saver.doc(t)]));
+  const warned = new Map(texts(s).filter((t) => saver.dirty(t)).map((t) => [t, saver.doc(t)]));
   return {
     paths: [...warned.keys()].map((t) => t.path),
-    accepts: (t: Tab) => t.kind !== "file" || !saver.dirty(t) || warned.get(t) === saver.doc(t),
+    accepts: (t: Tab) => {
+      const f = textOf(t);
+      return !f || !saver.dirty(f) || warned.get(f) === saver.doc(f);
+    },
   };
 }
 
@@ -17,15 +20,16 @@ export function deletionConsent(s: Session, saver: Saver) {
 export function prepareDiscard(s: Session, saver: Saver, c: Change, remove: (s: Session, t: Tab) => void) {
   // Solo il confronto fra due commit è indipendente dal file su disco.
   const matches = (x: Tab) => x.root === s.project.root && x.path === c.path && !(x.kind === "diff" && x.commit && !x.commit.disk);
-  const file = fileTabs(s).find(matches);
+  const file = texts(s).find(matches);
   const doc = file?.loaded && saver.dirty(file) ? saver.doc(file) : undefined;
   return { dirty: !!doc, done: async () => {
     for (const t of s.tabs.filter(matches)) {
       if (!s.tabs.includes(t) || !matches(t)) continue;
       // Durante lo scarto si può continuare a scrivere, anche in una scheda riaperta.
-      if (t.kind === "file" && saver.dirty(t) && (t !== file || saver.doc(t) !== doc)) await saver.check(t);
+      const f = textOf(t);
+      if (f && saver.dirty(f) && (f !== file || saver.doc(f) !== doc)) await saver.check(f);
       else if (c.kind === "added" || c.kind === "renamed") remove(s, t);
-      else if (t.kind === "file" && t.loaded) await saver.discarded(t);
+      else if (f?.loaded) await saver.discarded(f);
     }
   } };
 }

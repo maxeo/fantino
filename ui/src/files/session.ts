@@ -2,12 +2,11 @@
 import type { EditorView } from "@codemirror/view";
 import { type Change, type Recent, el, filesExist } from "../api";
 import { closing, confirm } from "../dialogs/confirm";
-import type { Sides } from "../editor/split";
-import { DiffMode } from "../editor/diffmode";
 import { Editor } from "../editor/editor";
 import { type Done, type Move, inside, movedPath, relocateEntries, removeEntries } from "../explorer/entryapi";
 import { short } from "../history/api";
 import { type MenuItem, addMenu } from "../menu/context";
+import { DiffPane } from "./diff";
 import { checkOpen, deletionConsent, follow, prepareDiscard } from "./follow";
 import { leaveProjects, leaveWindow, savedText } from "./leaving";
 import { loadTab } from "./load";
@@ -15,7 +14,7 @@ import { drawNotice } from "./notice";
 import { Saver } from "./saver";
 import { storeTabs, storedTabs } from "./stored";
 import { TabBar, tabMenu } from "./tabbar";
-import { type Closed, type CommitRef, type DiffTab, type FileTab, type Session, type Tab, fileName, fileTabs, line, newFile, readSides, readonlyReason, reason } from "./tab";
+import { type Closed, type CommitRef, type DiffTab, type FileTab, type Session, type Tab, fileName, fileTabs, line, newFile, readonlyReason, reason, textOf, texts } from "./tab";
 
 export interface FilesEvents {
   /** Cambia il file mostrato. */
@@ -38,23 +37,30 @@ export class Files {
   private request = 0;
   private visit = 0;
   private missing = false;
-  private diffRequest = 0;
   private loading = new WeakMap<FileTab, Promise<boolean>>();
-  /** Confronto mostrato, per ridisegnarlo solo se cambia. */
-  private diffShown?: Sides;
-  private mode: DiffMode;
+  private diff: DiffPane;
 
   constructor(private on: FilesEvents) {
-    this.editor = new Editor(el("editor"), () => this.typed(), () => on.status(this.mounted?.kind === "file" ? readonlyReason(this.mounted) : "File in sola lettura"));
-    this.saver = new Saver(this.editor, (t) => { if (this.s?.tabs.includes(t)) this.draw(); }, (t) => this.drop(t));
-    this.mode = new DiffMode(() => {
-      if (this.mounted?.kind === "diff" && this.diffShown) this.editor.showDiff(this.diffShown, this.mode.split);
+    this.editor = new Editor(el("editor"), () => this.typed(), () => {
+      const t = textOf(this.mounted);
+      on.status(t ? readonlyReason(t) : "File in sola lettura");
+    });
+    this.saver = new Saver(this.editor, (t) => { if (this.s && texts(this.s).includes(t)) this.draw(); }, (t) => this.drop(t));
+    this.diff = new DiffPane(this.editor, this.saver, {
+      mounted: () => this.mounted, wanted: (t) => this.wanted === t && this.s?.active === t,
+      capture: () => this.capture(), mount: (t) => (this.mounted = t),
+      opened: (root, path) => this.everyTab.map(textOf).find((t) => t?.root === root && t.path === path),
+      loading: (t) => this.loading.get(t), status: on.status,
     });
     this.bar = new TabBar(el("filetabs"), { activate: (t) => void this.activate(t).then(() => { if (this.mounted === t) this.editor.focus(); }), close: (t) => void closing(() => this.close(t)) });
     addMenu((target) => this.menu(target));
   }
 
   get active(): Tab | undefined { return this.s?.active; }
+
+  private get everyTab(): Tab[] { return [...this.sessions.values()].flatMap((s) => s.tabs); }
+  /** Vero se il testo resta in un'altra scheda, quella del file o del confronto. */
+  private elsewhere(f: FileTab, t?: Tab): boolean { return this.everyTab.some((x) => x !== t && textOf(x) === f); }
 
   /** Passa alle schede di un altro progetto; quelle del progetto lasciato restano in memoria.
    * `missing`: il progetto non esiste più su disco e restano solo le schede con testo non salvato (REQ-30). */
@@ -72,8 +78,9 @@ export class Files {
       this.sessions.set(project.path, s);
     }
     if (missing) {
-      for (const t of fileTabs(s)) if (!this.saver.dirty(t)) clearTimeout(t.timer);
-      s.tabs = s.tabs.filter((t) => t.kind === "file" && this.saver.dirty(t));
+      const all = texts(s);
+      for (const t of all) if (!this.saver.dirty(t)) clearTimeout(t.timer);
+      s.tabs = all.filter((t) => this.saver.dirty(t));
       if (!s.tabs.includes(s.active!)) s.active = s.tabs[0];
     }
     this.missing = missing;
@@ -86,7 +93,7 @@ export class Files {
     this.draw();
     if (a) await this.activate(a, undefined, undefined, true);
     else this.on.shown(undefined);
-    for (const t of fileTabs(s)) if (t !== a && this.saver.dirty(t)) void this.saver.check(t);
+    for (const t of texts(s)) if (t !== textOf(a) && this.saver.dirty(t)) void this.saver.check(t);
     void this.checkGone();
   }
 
@@ -100,8 +107,9 @@ export class Files {
     const find = () => fileTabs(s).find((t) => t.path === path);
     let t = find();
     if (!t) {
-      const n = newFile(s.project.root, path);
-      if (!(await loadTab(n, this.on.status)) || visit !== this.visit) return;
+      // Il confronto può avere già il testo di questo file, anche non salvato.
+      const n = texts(s).find((x) => x.path === path && x.root === s.project.root) ?? newFile(s.project.root, path);
+      if (!n.loaded && !(await loadTab(n, this.on.status)) || visit !== this.visit) return;
       t = find() ?? n;
       if (t === n) {
         s.tabs.splice(back?.at ?? s.tabs.length, 0, n);
@@ -129,11 +137,12 @@ export class Files {
     let t = s.tabs.find((x): x is DiffTab => x.kind === "diff");
     // Scegliendo di nuovo il confronto mostrato il testo resta dov'è e si aggiorna solo se è cambiato.
     const same = !!t && this.mounted === t && t.root === root && t.path === change.path && t.commit?.hash === commit?.hash && t.commit?.parent === commit?.parent && t.commit?.disk === commit?.disk;
+    if (t && !same) await this.diff.release(t, (f) => { if (!this.elsewhere(f, t)) s.tabs.push(f); });
+    if (this.s !== s || (t && !s.tabs.includes(t))) return;
     if (t) Object.assign(t, { root, path: change.path, change, project, commit, scroll: undefined });
     else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, commit, scroll: undefined }));
-    if (this.mounted === t && !same) this.mounted = undefined;
     await this.activate(t);
-    if (same) await this.showDiff(t, true);
+    if (same) await this.diff.show(t, true);
     if (line && this.mounted === t && t.change === change) this.editor.goTo(line);
     if (this.mounted === t && t.change === change && t.commit === commit) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
   }
@@ -154,7 +163,8 @@ export class Files {
     // Mentre si legge il file nessun testo resta modificabile nell'editor.
     if (t.kind === "diff" || !t.loaded) this.editor.clear();
     // Cambiando scheda il testo della precedente si salva.
-    if (prev?.kind === "file") void this.saver.save(prev);
+    const left = textOf(prev);
+    if (left) void this.saver.save(left);
     s.active = t;
     this.draw();
     if (t.kind === "file") {
@@ -169,7 +179,7 @@ export class Files {
       if (line) this.editor.goTo(line, endLine);
       // Il file può essere cambiato mentre la scheda non era mostrata.
       void this.saver.check(t);
-    } else if (!(await this.showDiff(t)) || this.wanted !== t) return;
+    } else if (!(await this.diff.show(t)) || this.wanted !== t) return;
     this.draw();
     this.persist();
     this.on.shown(t, restoring);
@@ -179,9 +189,10 @@ export class Files {
   private async close(t: Tab): Promise<void> {
     const s = this.s;
     if (!s || !s.tabs.includes(t)) return;
-    if (t.kind === "file") {
-      await this.saver.save(t);
-      if (this.saver.dirty(t) && !(await confirm({ title: `${fileName(t.path)} non è stato salvato: ${reason(t.problem)}`, ok: "Chiudi senza salvare" }))) return;
+    const f = textOf(t);
+    if (f) {
+      await this.saver.save(f);
+      if (this.saver.dirty(f) && !this.elsewhere(f, t) && !(await confirm({ title: `${fileName(t.path)} non è stato salvato: ${reason(f.problem)}`, ok: "Chiudi senza salvare" }))) return;
     }
     const at = s.tabs.indexOf(t);
     if (at < 0) return;
@@ -220,21 +231,21 @@ export class Files {
 
   /** Salva il testo delle schede del progetto attivo: cambio di progetto, finestra non più attiva. */
   async saveCurrent(): Promise<void> {
-    if (this.s) await Promise.all(fileTabs(this.s).map((t) => this.saver.save(t)));
+    if (this.s) await Promise.all(texts(this.s).map((t) => this.saver.save(t)));
   }
 
   /** REQ-195: prima del commit si salvano i file scelti, prima del pull tutti (`paths` assente); restituisce quelli
    * scritti e quelli rimasti, con il motivo. */
   async saveFiles(paths?: string[]): Promise<{ written: Map<string, string>; failed: string[] }> {
     const want = paths && new Set(paths);
-    const tabs = this.s && !this.missing ? fileTabs(this.s).filter((t) => (!want || want.has(t.path)) && this.saver.dirty(t)) : [];
+    const tabs = this.s && !this.missing ? texts(this.s).filter((t) => t.root === this.s!.project.root && (!want || want.has(t.path)) && this.saver.dirty(t)) : [];
     const ok = await Promise.all(tabs.map((t) => this.saver.save(t)));
     return { written: new Map(tabs.filter((_, i) => ok[i]).map((t) => [t.path, t.version!])), failed: tabs.filter((_, i) => !ok[i]).map(line) };
   }
 
   /** Ctrl+S: salva subito ogni file con testo non salvato e dice com'è andata. */
   async saveAll(): Promise<string> {
-    const all = [...this.sessions.values()].flatMap(fileTabs).filter((t) => this.saver.dirty(t));
+    const all = [...new Set([...this.sessions.values()].flatMap(texts))].filter((t) => this.saver.dirty(t));
     const ok = await Promise.all(all.map((t) => this.saver.save(t)));
     return savedText(ok.filter(Boolean).length, ok.length);
   }
@@ -242,7 +253,7 @@ export class Files {
   /** Progetto di cui una scheda ha testo non salvato, anche se il progetto non esiste più su disco (REQ-30). */
   keeps(path: string): Recent | undefined {
     const s = this.sessions.get(path);
-    return s && fileTabs(s).some((t) => this.saver.dirty(t)) ? s.project : undefined;
+    return s && texts(s).some((t) => this.saver.dirty(t)) ? s.project : undefined;
   }
 
   async canCloseProject(projects: Recent[]): Promise<boolean> {
@@ -259,8 +270,8 @@ export class Files {
   forgetProject(path: string): void {
     const s = this.sessions.get(path);
     if (s) {
-      for (const t of fileTabs(s)) clearTimeout(t.timer);
       this.sessions.delete(path);
+      for (const t of texts(s)) if (!this.elsewhere(t)) clearTimeout(t.timer);
       if (this.s === s) {
         this.capture();
         this.s = undefined;
@@ -275,7 +286,7 @@ export class Files {
   async closeWindow(): Promise<boolean> {
     const all = [...this.sessions.values()];
     await Promise.all(all.map((s) => this.unsaved(s)));
-    const left = all.map((s) => fileTabs(s).filter((t) => this.saver.dirty(t)));
+    const left = all.map((s) => texts(s).filter((t) => this.saver.dirty(t)));
     const groups = all.map((s, i) => ({ name: s.project.name, items: left[i].map(line) })).filter((g) => g.items.length);
     return leaveWindow(groups);
   }
@@ -289,10 +300,10 @@ export class Files {
     }
     const a = this.mounted;
     if (a?.kind === "file") await this.saver.check(a);
-    else if (a?.kind === "diff") await this.showDiff(a, true);
+    else if (a?.kind === "diff") await this.diff.show(a, true);
     if (this.s) {
-      for (const t of fileTabs(this.s)) {
-        if (t !== a && this.saver.dirty(t)) void this.saver.check(t);
+      for (const t of texts(this.s)) {
+        if (t !== textOf(a) && this.saver.dirty(t)) void this.saver.check(t);
       }
     }
     if (structure) await this.checkGone();
@@ -304,22 +315,22 @@ export class Files {
   /** Salva ciò che si può e restituisce i file del progetto attivo con testo rimasto non salvato. */
   async locked(): Promise<string[]> {
     await this.saveFiles();
-    return this.s ? fileTabs(this.s).filter((t) => this.saver.dirty(t)).map((t) => t.path) : [];
+    return this.s ? texts(this.s).filter((t) => t.root === this.s!.project.root && this.saver.dirty(t)).map((t) => t.path) : [];
   }
 
   deletionConsent() { return deletionConsent(this.s!, this.saver); }
   private async hold(work: (s: Session, locked: string[]) => Promise<Done>): Promise<Done> {
     const s = this.s!;
     const locked = await this.locked();
-    await Promise.all(fileTabs(s).map((t) => this.loading.get(t)));
-    return this.saver.still(fileTabs(s), () => work(s, locked));
+    await Promise.all(texts(s).map((t) => this.loading.get(t)));
+    return this.saver.still(texts(s), () => work(s, locked));
   }
   /** Rinomina o sposta file e cartelle; le loro schede li seguono con testo, posizione e cronologia (REQ-288). */
   relocate(moves: Move[]): Promise<Done> {
     return this.hold(async (s, locked) => {
       const { root } = s.project;
       checkOpen(s, moves);
-      const done = await relocateEntries(root, moves, fileTabs(s).map((t) => t.path), locked);
+      const done = await relocateEntries(root, moves, texts(s).filter((t) => t.root === root).map((t) => t.path), locked);
       const shown = this.mounted;
       const again = shown?.root === root && moves.some((m) => inside(shown.path, m.from));
       if (again) {
@@ -327,7 +338,7 @@ export class Files {
         this.capture();
         this.editor.clear();
       }
-      for (const t of s.tabs) if (t.root === root) follow(t, moves, done.followed);
+      for (const t of new Set([...s.tabs, ...texts(s)])) if (t.root === root) follow(t, moves, done.followed);
       for (const c of s.closed) c.path = movedPath(c.path, moves) ?? c.path;
       this.draw();
       this.persist(s);
@@ -344,6 +355,8 @@ export class Files {
       const gone = s.tabs.filter((t) => t.root === s.project.root && lost(t.path) && accepts(t) && (t.kind === "file" || (t.commit ? t.commit.disk : t.change.kind === "added")));
       // Quella mostrata per ultima: la scheda che prende il suo posto non deve essere da chiudere.
       for (const t of gone.sort((a, b) => Number(a === s.active) - Number(b === s.active))) await this.remove(s, t);
+      // Il confronto di un file eliminato resta, senza più testo da scrivere.
+      for (const t of s.tabs) if (t.root === s.project.root && lost(t.path)) this.detach(t);
       s.closed = s.closed.filter((c) => !lost(c.path));
       return done;
     });
@@ -363,10 +376,18 @@ export class Files {
   }
 
   private typed(): void {
-    const t = this.mounted;
-    if (t?.kind !== "file") return;
+    const t = textOf(this.mounted);
+    if (!t) return;
     this.saver.schedule(t);
     if (t.problem) this.draw();
+  }
+
+  /** Il confronto resta senza il file: non c'è più dove scrivere. */
+  private detach(t: Tab): void {
+    if (t.kind !== "diff" || !t.file) return;
+    clearTimeout(t.file.timer);
+    if (this.mounted === t) this.editor.setReadonly(true);
+    t.file = undefined;
   }
 
   private loadOnce(t: FileTab): Promise<boolean> {
@@ -378,33 +399,13 @@ export class Files {
     return pending;
   }
 
-  /** Mostra il confronto; con `refresh` lo ridisegna solo se i testi sono cambiati. */
-  private async showDiff(t: DiffTab, refresh = false): Promise<boolean> {
-    const request = ++this.diffRequest;
-    try {
-      const sides = await readSides(t);
-      const last = this.diffShown;
-      if (request !== this.diffRequest || this.wanted !== t || this.s?.active !== t) return false;
-      if (refresh && this.mounted === t && last && sides.path === last.path && sides.before.title === last.before.title
-          && sides.before.text === last.before.text && sides.after.text === last.after.text) return true;
-      if (refresh && this.mounted === t) t.scroll = this.editor.scroll;
-      this.diffShown = sides;
-      this.editor.showDiff(sides, this.mode.split, t.scroll);
-      this.mounted = t;
-      return true;
-    } catch (e) {
-      if (request === this.diffRequest && this.s?.active === t) this.on.status(`${t.path}: ${e}`);
-      return false;
-    }
-  }
-
   /** Il testo della scheda mostrata torna nella scheda. */
   private capture(): void {
     const t = this.mounted;
     if (!t) return;
-    this.diffShown = undefined;
     if (this.view) t.scroll = this.editor.scroll;
-    if (t.kind === "file" && t.live) Object.assign(t, { stash: this.editor.stash(), live: false });
+    const f = textOf(t);
+    if (f?.live) Object.assign(f, { stash: this.editor.stash(), live: false });
     this.mounted = undefined;
   }
 
@@ -414,7 +415,8 @@ export class Files {
     if (this.wanted === t) this.wanted = undefined;
     if (this.mounted === t) this.capture();
     s.tabs.splice(at, 1);
-    if (t.kind === "file") clearTimeout(t.timer);
+    const f = textOf(t);
+    if (f && !this.elsewhere(f, t)) clearTimeout(f.timer);
     if (s.active === t) {
       s.active = undefined;
       const next = s.tabs[at] ?? s.tabs[at - 1];
@@ -433,6 +435,7 @@ export class Files {
   /** File eliminato su disco da una scheda senza testo da salvare: la scheda si chiude. */
   private drop(t: FileTab): void {
     const s = this.s;
+    for (const x of this.everyTab) if (textOf(x) === t) this.detach(x);
     if (!s?.tabs.includes(t)) return;
     void this.remove(s, t);
     this.on.status(`${fileName(t.path)} è stato eliminato`);
@@ -457,16 +460,16 @@ export class Files {
 
   /** Prova a salvare e restituisce le schede rimaste con testo non salvato. */
   private async unsaved(s: Session): Promise<FileTab[]> {
-    await Promise.all(fileTabs(s).map((t) => this.saver.save(t)));
-    return fileTabs(s).filter((t) => this.saver.dirty(t));
+    await Promise.all(texts(s).map((t) => this.saver.save(t)));
+    return texts(s).filter((t) => this.saver.dirty(t));
   }
 
   private draw(): void {
     const s = this.s;
-    const dirty = (t: Tab) => t.kind === "file" && this.saver.dirty(t);
+    const dirty = (t: Tab) => !!textOf(t) && this.saver.dirty(textOf(t)!);
     this.bar.draw(s?.tabs ?? [], s?.active, dirty);
-    this.mode.show(s?.active?.kind === "diff" && this.mounted === s.active);
-    const a = s?.active?.kind === "file" && this.mounted === s.active ? s.active : undefined;
+    this.diff.mode.show(s?.active?.kind === "diff" && this.mounted === s.active);
+    const a = this.mounted === s?.active ? textOf(s?.active) : undefined;
     drawNotice(el("notice"), a, !!a && dirty(a), {
       retry: () => a && void this.saver.save(a),
       reload: () => a && void this.saver.reloadNow(a),
