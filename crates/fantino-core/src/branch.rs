@@ -196,6 +196,9 @@ fn go(g: &Git, place: &repo::Place, env: &Env, from: (Option<String>, Option<Str
         return Err(failed("Il branch corrente non ha ancora commit: fai prima un commit", ""));
     };
     let changes = incoming(g, &old, new)?;
+    // Come nel pull: i salvataggi automatici aspettano e poi ricontrollano la versione del file.
+    let lock = crate::document::writes(g.top);
+    let writing = lock.write().unwrap();
     let files = touched(g, &changes)?;
     if !files.is_empty() {
         return Err(BranchError::Touched { files });
@@ -224,6 +227,7 @@ fn go(g: &Git, place: &repo::Place, env: &Env, from: (Option<String>, Option<Str
         back();
         return Err(if out.text().contains(".lock") { BranchError::Locked } else { failed(first_line(&out.text()), &out.text()) });
     }
+    drop(writing);
     let kept = g.run(&["status", "--porcelain", "-z", "--ignore-submodules=dirty"], None)?.stdout.iter().any(|b| *b != 0);
     // Come `git switch`: l'hook riceve il commit di prima, quello nuovo e 1 (cambio di branch); il suo esito non conta.
     let mut hook = process::command(g.top, env);

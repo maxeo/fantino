@@ -5,7 +5,7 @@ import { CommitBox } from "../changes/commitbox";
 import type { ChangesList } from "../changes/list";
 import type { MenuItem } from "../menu/context";
 import type { Tabs } from "../projects/tabs";
-import { paintAlert } from "./alert";
+import { blockPull, paintAlert } from "./alert";
 import { BUSY, type Target, operationText } from "./api";
 import { newBranch, startSwitch } from "./branch";
 import { BranchMenu } from "./branches";
@@ -82,6 +82,7 @@ export class GitView {
     bar.hidden = !shown || !s.operation;
     bar.textContent = s.operation ? operationText(s.operation) : "";
     this.on.tabs.setBusy(busyRoots());
+    blockPull(this.pullBlock());
     if (!git) return;
     this.box.setRunning(this.committing.has(r.root));
     this.box.update({ branch: s.branch, detached: s.detached, ...this.on.list.counts(), blocked: this.commitBlock() });

@@ -119,12 +119,14 @@ fn merge_anche_con_rebase_configurato() {
     theirs(&o, "c.txt", "c\n");
     commit(&r, "d.txt", "d\n");
     let mine = head(&r);
+    r.git(&["fetch", "origin", "main"]);
+    let message = r.git(&["fmt-merge-msg", "-F", ".git/FETCH_HEAD"]);
     r.hook("post-merge", "echo \"$1\" > post-merge.txt");
-    r.hook("pre-merge-commit", "exit 1");
+
     let p = run(&r).unwrap();
     assert_eq!((p.received, p.files, p.merge), (1, 1, true));
     assert_eq!(r.git(&["log", "-1", "--format=%P"]).trim(), format!("{mine} {}", o.git(&["rev-parse", "HEAD"]).trim()));
-    assert_eq!(r.git(&["log", "-1", "--format=%s"]).trim(), "Merge remote-tracking branch 'origin/main'");
+    assert_eq!(r.git(&["log", "-1", "--format=%s"]).trim(), message.trim());
     assert_eq!(read(&r, "c.txt"), "c\n");
     assert_eq!(read(&r, "post-merge.txt").trim(), "0");
     assert_eq!(r.git(&["rev-parse", "ORIG_HEAD"]).trim(), mine);
@@ -274,4 +276,222 @@ fn file_bloccato_durante_l_aggiornamento() {
     assert_eq!((read(&r, "a.txt").as_str(), read(&r, "b.txt").as_str()), ("uno\ndue\ntre\n", "b\n"));
     assert!(!r.dir.join("0.txt").exists());
     assert!(crate::git::status(&r.dir).unwrap().changes.is_empty());
+}
+
+#[test]
+fn branch_eliminato_con_riferimento_locale_ancora_presente() {
+    let (r, o, _) = setup("pull-eliminato");
+    r.git(&["push", "-qu", "origin", "main:lavoro"]);
+    o.git(&["push", "-q", "origin", "--delete", "lavoro"]);
+    assert_eq!(run(&r), Err(PullError::Gone { upstream: "origin/lavoro".into() }));
+}
+
+#[test]
+fn pull_non_scarica_altri_branch() {
+    let (r, o, _) = setup("pull-solo");
+    o.git(&["push", "-q", "origin", "main:altro"]);
+    theirs(&o, "c.txt", "nuovo\n");
+    run(&r).unwrap();
+    assert!(!r.git(&["branch", "-r"]).contains("origin/altro"));
+}
+
+#[test]
+fn hook_di_merge_rifiuta_prima_di_cambiare_file() {
+    let (r, o, _) = setup("pull-hook");
+    theirs(&o, "c.txt", "nuovo\n");
+    commit(&r, "d.txt", "mio\n");
+    let before = (head(&r), index(&r));
+    for name in ["pre-merge-commit", "prepare-commit-msg", "commit-msg"] {
+        r.hook(name, "echo rifiutato >&2; exit 1");
+        assert!(matches!(run(&r), Err(PullError::Failed { details, .. }) if details.contains("rifiutato")), "{name}");
+        assert_eq!((head(&r), index(&r)), before);
+        assert!(!r.dir.join("c.txt").exists());
+        r.hook(name, "exit 0");
+    }
+}
+
+#[test]
+fn modifiche_nascoste_e_file_ignorato_sopra_una_cartella() {
+    let (r, o, _) = setup("pull-nascosti");
+    r.git(&["update-index", "--assume-unchanged", "a.txt"]);
+    r.git(&["update-index", "--skip-worktree", "b.txt"]);
+    r.write("a.txt", "mio\n");
+    r.write("b.txt", "mio\n");
+    r.write(".gitignore", "segreto\n");
+    r.write("segreto", "mio\n");
+    o.write("a.txt", "nuovo\n");
+    o.write("b.txt", "nuovo\n");
+    theirs(&o, "segreto/dentro", "nuovo\n");
+    assert_eq!(run(&r), Err(PullError::Touched { files: vec!["a.txt".into(), "b.txt".into(), "segreto/dentro".into()] }));
+    for path in ["a.txt", "b.txt", "segreto"] {
+        assert_eq!(read(&r, path), "mio\n");
+    }
+    fs::remove_file(r.dir.join("a.txt")).unwrap();
+    assert!(matches!(run(&r), Err(PullError::Touched { files }) if files.contains(&"a.txt".into())));
+}
+
+#[test]
+fn cartella_tracciata_sostituita_da_file() {
+    let (r, o, _) = setup("pull-cartella");
+    theirs(&o, "dir/a", "prima\n");
+    run(&r).unwrap();
+    o.git(&["rm", "-qr", "dir"]);
+    theirs(&o, "dir", "dopo\n");
+    run(&r).unwrap();
+    assert_eq!(read(&r, "dir"), "dopo\n");
+    o.git(&["mv", "a.txt", "A.txt"]);
+    o.git(&["commit", "-qm", "maiuscola"]);
+    o.git(&["push", "-q"]);
+    run(&r).unwrap();
+    assert_eq!(read(&r, "A.txt"), "uno\ndue\ntre\n");
+}
+
+#[test]
+fn operazione_esterna_dopo_il_download() {
+    let (r, o, _) = setup("pull-operazione");
+    theirs(&o, "c.txt", "nuovo\n");
+    let res = pull(&r.env, &r.dir, &Cancel::default(), |step| {
+        if step == Step::Merging { r.write(".git/CHERRY_PICK_HEAD", &head(&r)); }
+    });
+    assert_eq!(res, Err(PullError::Operation { name: "cherry-pick".into() }));
+    assert!(!r.dir.join("c.txt").exists());
+}
+
+#[test]
+fn blocco_del_branch_non_e_un_cambio_di_commit() {
+    let (r, o, _) = setup("pull-blocco");
+    theirs(&o, "c.txt", "nuovo\n");
+    r.write(".git/refs/heads/main.lock", "altrui");
+    assert_eq!(run(&r), Err(PullError::Locked));
+    assert_eq!(read(&r, ".git/refs/heads/main.lock"), "altrui");
+    assert!(!r.dir.join("c.txt").exists());
+}
+
+#[test]
+fn salvataggio_durante_il_pull_controlla_la_versione_finale() {
+    use crate::document::{self, Saved};
+    let (r, o, _) = setup("pull-salva");
+    let doc = document::read(&r.dir, "a.txt", false).unwrap();
+    theirs(&o, "a.txt", "nuovo\n");
+    let lock = document::writes(&r.dir);
+    let saving = lock.read().unwrap();
+    std::thread::scope(|scope| {
+        let task = scope.spawn(|| run(&r));
+        // Il primo salvataggio è ancora in corso quando Git vuole aggiornare la cartella.
+        let start = Instant::now();
+        while lock.try_read().is_ok() {
+            assert!(!task.is_finished() && start.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let next = scope.spawn(|| document::save(&r.dir, "a.txt", "mio\n", Some(&doc.version), &doc.format));
+        drop(saving);
+        task.join().unwrap().unwrap();
+        assert!(matches!(next.join().unwrap(), Ok(Saved::Changed { .. })));
+    });
+    assert_eq!(read(&r, "a.txt"), "nuovo\n");
+}
+
+#[test]
+fn tag_non_e_un_branch_collegato() {
+    let (r, _, _) = setup("pull-tag");
+    r.git(&["config", "branch.main.merge", "refs/tags/versione"]);
+    assert_eq!(run(&r), Err(PullError::NoUpstream { branch: "main".into() }));
+}
+
+#[test]
+fn rifiuto_prima_della_scrittura_non_elimina_un_file_esterno_identico() {
+    let (r, o, _) = setup("pull-esterno");
+    theirs(&o, "c.txt", "uguale\n");
+    r.git(&["fetch", "origin"]);
+    let g = Git { top: &r.dir, env: &r.env };
+    let files = incoming(&g, "HEAD", "origin/main").unwrap();
+    r.write("c.txt", "uguale\n");
+    assert!(update(&g, &open(&r.dir).unwrap(), &files, "HEAD", "origin/main").is_err());
+    assert_eq!(read(&r, "c.txt"), "uguale\n");
+}
+
+#[test]
+fn filtro_obbligatorio_fallito_ripristina_anche_il_file_rimosso() {
+    let (r, o, _) = setup("pull-filtro");
+    o.write("a.txt", "nuovo\n");
+    theirs(&o, "b.txt", "nuovo b\n");
+    r.write(".git/info/attributes", "b.txt filter=prova\n");
+    r.git(&["config", "filter.prova.clean", "cat"]);
+    r.git(&["config", "filter.prova.smudge", "grep -v nuovo"]);
+    r.git(&["config", "filter.prova.required", "true"]);
+    let before = (head(&r), index(&r));
+    let error = run(&r);
+    assert!(matches!(error, Err(PullError::Failed { .. })) && r.dir.join("b.txt").exists(), "{error:?}");
+    assert_eq!((head(&r), index(&r)), before);
+    assert_eq!(read(&r, "a.txt"), "uno\ndue\ntre\n");
+    assert_eq!(read(&r, "b.txt"), "b\n");
+}
+
+#[test]
+fn cambio_di_branch_mentre_git_scrive_indice() {
+    let (r, o, _) = setup("pull-cambio");
+    theirs(&o, "nuovo", "nuovo\n");
+    r.git(&["branch", "altro"]);
+    let before = (head(&r), index(&r));
+    r.hook("post-index-change", "if test -f nuovo; then git symbolic-ref HEAD refs/heads/altro; fi");
+    assert_eq!(run(&r), Err(PullError::Moved));
+    assert_eq!(r.git(&["branch", "--show-current"]).trim(), "altro");
+    assert_eq!(r.git(&["rev-parse", "main"]).trim(), before.0);
+    assert_eq!((head(&r), index(&r)), before);
+    assert!(!r.dir.join("nuovo").exists());
+}
+
+#[test]
+fn annullamento_al_passaggio_dal_download_al_merge() {
+    let (r, o, _) = setup("pull-confine");
+    theirs(&o, "c.txt", "nuovo\n");
+    let cancel = Cancel::default();
+    let result = pull(&r.env, &r.dir, &cancel, |s| {
+        if s == Step::Merging { cancel.cancel(); }
+    });
+    assert_eq!(result, Err(PullError::Cancelled));
+    assert!(!r.dir.join("c.txt").exists());
+}
+
+#[test]
+fn pull_con_refspec_che_non_mappa_il_branch() {
+    let (r, o, _) = setup("pull-refspec");
+    theirs(&o, "nuovo", "nuovo\n");
+    r.git(&["config", "remote.origin.fetch", "+refs/heads/altro:refs/remotes/origin/altro"]);
+    assert_eq!(run(&r).unwrap().received, 1);
+    assert_eq!(head(&r), head(&o));
+}
+
+#[test]
+fn sha256_con_file_ignorato_e_intent_to_add() {
+    let base = temp("pull-sha256");
+    let seed = Repo::new(base.join("base"), true);
+    let r = Repo { dir: base.join("mia"), env: seed.env.clone() };
+    seed.git_in(&base, &["init", "-q", "--object-format=sha256", "mia"]);
+    commit(&r, ".gitignore", "segreto\n");
+    r.git(&["checkout", "-qb", "altro"]);
+    r.write("segreto", "nuovo\n");
+    r.git(&["add", "-f", "segreto"]);
+    commit(&r, "nuovo", "loro\n");
+    r.git(&["checkout", "-q", "main"]);
+    r.git(&["branch", "-q", "--set-upstream-to", "altro"]);
+    r.write("segreto", "mio\n");
+    r.write("nuovo", "mio\n");
+    r.git(&["add", "-N", "nuovo"]);
+    let before = index(&r);
+    assert_eq!(run(&r), Err(PullError::Touched { files: vec!["nuovo".into(), "segreto".into()] }));
+    assert_eq!(index(&r), before);
+    assert_eq!(read(&r, "segreto"), "mio\n");
+}
+
+#[test]
+fn checkout_sparso_non_crea_file_esclusi() {
+    let (r, o, _) = setup("pull-sparso");
+    theirs(&o, "fuori/a", "prima\n");
+    run(&r).unwrap();
+    r.git(&["sparse-checkout", "set", "--cone", "dentro"]);
+    theirs(&o, "fuori/a", "dopo\n");
+    run(&r).unwrap();
+    assert!(!r.dir.join("fuori/a").exists());
+    assert_eq!(r.git(&["show", ":fuori/a"]), "dopo\n");
 }

@@ -421,11 +421,12 @@ export class Files {
     if (!s || !files.length) return;
     const exist = await filesExist(s.project.root, files.map((t) => t.path)).catch(() => undefined);
     if (!exist || s !== this.s) return;
-    files.forEach((t, i) => {
+    // I messaggi delle schede eliminate devono precedere l'esito del pull.
+    await Promise.all(files.map((t, i) => {
       if (exist[i] || !s.tabs.includes(t)) return;
-      if (t.loaded) void this.saver.check(t);
-      else this.drop(t);
-    });
+      if (t.loaded) return this.saver.check(t);
+      this.drop(t);
+    }));
   }
 
   /** Prova a salvare e restituisce le schede rimaste con testo non salvato. */
