@@ -1,11 +1,11 @@
 // Repository Git attorno alla cartella scelta (REQ-17): si propone di aprire tutto il repository o uno di quelli che contiene.
 import { span } from "../api";
 import { choose } from "../dialogs/confirm";
-import { browseAround, nameOf, steps } from "./api";
+import { type Around, nameOf, steps } from "./api";
 
-/** Cartella da aprire al posto di `dir`, o niente se l'utente annulla. */
-export async function chooseFolder(dir: string): Promise<string | undefined> {
-  const { above, below } = await browseAround(dir);
+/** Cartella da aprire al posto di `dir`, o niente se l'utente annulla. `file`: si apre anche un file di `dir`, quindi i
+ * repository nelle sottocartelle non c'entrano. */
+export async function chooseFolder(dir: string, file: boolean, { above, below }: Around): Promise<string | undefined> {
   if (above) {
     const answer = await choose({
       title: `${nameOf(dir)} fa parte del repository Git ${nameOf(above)}. Aprire tutto il repository?`,
@@ -13,7 +13,7 @@ export async function chooseFolder(dir: string): Promise<string | undefined> {
     });
     return answer === "ok" ? above : answer === "other" ? dir : undefined;
   }
-  return below.length ? pick(dir, below) : dir;
+  return below.length && !file ? pick(dir, below) : dir;
 }
 
 /** «In <cartella> ci sono <N> repository Git»: il primo è già scelto. */

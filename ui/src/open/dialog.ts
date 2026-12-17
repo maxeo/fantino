@@ -2,7 +2,7 @@
 import { el, span } from "../api";
 import { icon } from "../explorer/icons";
 import { Rows } from "../explorer/rows";
-import { type Item, browseList, browseSolutions, browseTarget, join, nameOf, parent } from "./api";
+import { type Item, browseAround, browseList, browseSolutions, browseTarget, join, nameOf, parent } from "./api";
 import { chooseFolder } from "./git";
 import { FolderTree } from "./tree";
 import "./open.css";
@@ -32,6 +32,8 @@ export class OpenDialog {
   private solutions = new Set<string>();
   private at = -1;
   private request = 0;
+  /** Ultima azione dell'utente: le risposte a quelle di prima non contano più. */
+  private turn = 0;
 
   /** `open`: progetto da aprire e, se si è scelto un altro file, il suo percorso. */
   constructor(private open: (project: string, file?: string) => void) {
@@ -42,7 +44,8 @@ export class OpenDialog {
     this.hidden.onchange = () => {
       localStorage.setItem(HIDDEN, this.hidden.checked ? "1" : "0");
       this.tree.setHidden(this.hidden.checked);
-      this.draw(this.shown[this.at]?.name);
+      const now = this.shown[this.at];
+      this.draw(now?.hidden && !this.hidden.checked ? undefined : now?.name);
     };
     this.filter.oninput = () => this.draw();
     this.up.onclick = () => this.goUp();
@@ -56,7 +59,10 @@ export class OpenDialog {
       e.stopPropagation();
     });
     this.dialog.addEventListener("close", () => {
+      // L'avviso arriva dopo la chiusura: intanto la finestra può essersi riaperta.
+      if (this.dialog.open) return;
       this.request++;
+      this.turn++;
       this.items = this.shown = [];
       this.rows.set([], 0);
     });
@@ -65,27 +71,42 @@ export class OpenDialog {
   async start(): Promise<void> {
     if (this.dialog.open) return;
     this.dir = "";
-    this.say("");
+    this.path.value = this.filter.value = "";
+    this.ok.disabled = false;
     this.dialog.showModal();
     this.host.focus();
-    await this.tree.load();
+    // Un posto in rete che non risponde non ferma la cartella mostrata.
+    void this.tree.load().then(() => (this.dir ? this.tree.follow(this.dir) : undefined)).catch(() => {});
     const last = localStorage.getItem(LAST) ?? "";
-    const target = await browseTarget(last).catch(() => browseTarget("")).catch(() => undefined);
-    // Intanto l'utente può avere già scelto un posto nell'albero.
-    if (target && this.dialog.open && !this.dir) await this.show(target.dir);
+    const target = await this.ask(browseTarget(last).catch(() => browseTarget("")));
+    if (target) await this.show(target.dir);
+  }
+
+  /** Aspetta una risposta; niente se intanto l'utente ha fatto altro o se c'è un errore, che si mostra. */
+  private async ask<T>(work: Promise<T>): Promise<T | undefined> {
+    const turn = ++this.turn;
+    this.say("");
+    // Un disco lento non deve sembrare una finestra bloccata.
+    const slow = setTimeout(() => { if (turn === this.turn) this.say("Caricamento...", true); }, 200);
+    try {
+      const answer = await work;
+      if (turn !== this.turn) return undefined;
+      this.say("");
+      return answer;
+    } catch (e) {
+      if (turn === this.turn) this.say(String(e));
+      return undefined;
+    } finally {
+      clearTimeout(slow);
+    }
   }
 
   /** Mostra una cartella; `choose`: elemento da scegliere. */
   private async show(dir: string, choose?: string): Promise<void> {
-    const request = ++this.request;
-    this.say("");
-    // Un disco lento non deve sembrare una finestra bloccata.
-    const slow = setTimeout(() => { if (request === this.request) this.say("Caricamento...", true); }, 200);
     let problem = "";
-    const items = await browseList(dir).catch((e) => { problem = String(e); return []; });
-    clearTimeout(slow);
-    if (request !== this.request) return;
-    this.say("");
+    const items = await this.ask(browseList(dir).catch((e): Item[] => { problem = String(e); return []; }));
+    if (!items) return;
+    const request = ++this.request;
     this.dir = dir;
     this.items = items;
     this.solutions.clear();
@@ -117,13 +138,11 @@ export class OpenDialog {
 
   /** Percorso scritto o incollato nella casella. */
   private async go(): Promise<void> {
-    try {
-      const t = await browseTarget(this.path.value);
-      await this.show(t.dir, t.name ?? undefined);
-      this.host.focus();
-    } catch (e) {
-      this.say(String(e));
-    }
+    const t = await this.ask(browseTarget(this.path.value));
+    if (!t) return;
+    await this.show(t.dir, t.name ?? undefined);
+    // Se intanto l'utente scrive ancora, lo stato attivo resta dov'è.
+    if (this.dir === t.dir && document.activeElement === this.path) this.host.focus();
   }
 
   private say(text: string, hint = false): void {
@@ -154,13 +173,14 @@ export class OpenDialog {
   /** Doppio clic o Invio: una cartella si mostra, un file si apre. */
   private enter(item?: Item): void {
     if (!item) return;
-    if (item.dir) void this.show(join(this.dir, item.name));
+    if (item.dir && !item.odd) void this.show(join(this.dir, item.name));
     else void this.accept(item);
   }
 
   /** Pulsante «Apri»: senza un elemento scelto vale la cartella mostrata. */
   private async accept(item?: Item): Promise<void> {
     if (!this.dir || this.ok.disabled) return;
+    if (item?.odd) return this.say("Il nome contiene caratteri non validi: Fantino non può aprirlo");
     const full = item ? join(this.dir, item.name) : this.dir;
     if (item && isSolution(item)) {
       this.dialog.close();
@@ -168,9 +188,11 @@ export class OpenDialog {
     }
     const file = !!item && !item.dir;
     this.ok.disabled = true;
-    const project = await chooseFolder(file ? this.dir : full).catch((e) => { this.say(String(e)); return undefined; });
+    const dir = file ? this.dir : full;
+    const around = await this.ask(browseAround(dir));
     this.ok.disabled = false;
-    if (!project || !this.dialog.open) return;
+    const project = around && await chooseFolder(dir, file, around);
+    if (!project) return;
     this.dialog.close();
     this.open(project, file ? full : undefined);
   }

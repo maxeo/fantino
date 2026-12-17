@@ -124,7 +124,8 @@ await launchApp({ repo: join(base, "Primo"), out, data: join(base, "dati") }, as
   check("REQ-16 i nascosti non compaiono", !(await js(`!!item(".git")`)));
   await js(`qs("#open-hidden").click()`);
   check("REQ-16 «Mostra nascosti»", await js(`!!item(".git")`));
-  await js(`qs("#open-hidden").click()`);
+  await js(`item(".git").click(); qs("#open-hidden").click()`);
+  check("REQ-16 un nascosto scelto sparisce togliendo la casella", !(await js(`!!item(".git") || !!sel()`)));
 
   // Cartella grande.
   const tanti = join(base, "tanti");
@@ -207,11 +208,44 @@ await launchApp({ repo: join(base, "Primo"), out, data: join(base, "dati") }, as
   await go(lavoro);
   await js(`item("nota 2.txt").click()`);
   await key("Enter");
-  await until(`!!asked()`);
-  await js(`answer("Apri la cartella")`);
   await done("lavoro");
   await until(`qs(".ftab.on .name")?.textContent === "nota 2.txt"`);
   check("REQ-16 un altro file apre la sua cartella e poi il file", true);
+
+  // Risposte lente: vale l'ultima azione, e una finestra chiusa non apre più nulla.
+  await open();
+  await go(lavoro);
+  await js(`
+    window.hold = (match) => {
+      const callbacks = window.__TAURI_INTERNALS__.callbacks;
+      window.release = null;
+      callbacks.set = function (id, fn) {
+        return Map.prototype.set.call(this, id, (result) => {
+          if (window.release || !match(result)) return fn(result);
+          delete callbacks.set;
+          window.release = () => fn(result);
+        });
+      };
+    };
+    hold((r) => r?.name === "leggimi.md");
+    qs("#open-path").value = ${JSON.stringify(join(officina, "leggimi.md"))}; qs("#open-path").focus()`);
+  await key("Enter");
+  await until(`!!window.release`);
+  await until(`(() => { const n = nodes().find((n) => n.textContent === "raccolta"); n?.querySelector(".name").click(); return !!n; })()`);
+  await until(`names() === "gruppo|uno"`);
+  await js(`release()`);
+  await sleep(300);
+  await eq("REQ-16 una risposta in ritardo non sostituisce la cartella scelta dopo", `names() + "|" + qs("#open-path").value.endsWith("raccolta")`, "gruppo|uno|true");
+  await js(`hold((r) => Array.isArray(r?.below)); qs("#open-ok").click()`);
+  await until(`!!window.release`);
+  await eq("REQ-16 attesa segnalata", `(async () => { await new Promise((r) => setTimeout(r, 300)); return qs("#open-error").textContent; })()`, "Caricamento...");
+  await key("Escape");
+  await until(`!opened()`);
+  await open();
+  await js(`release()`);
+  await sleep(300);
+  check("REQ-16 la scelta annullata non apre nulla nella finestra dopo", await js(`opened() && !asked() && project() === "lavoro"`));
+  await key("Escape");
 
   // Scorciatoie e menu.
   await key("o", { ctrl: true, shift: true });

@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** Posto dell'utente o disco; `space`: byte liberi e totali. */
 export interface Place { name: string; path: string; disk: boolean; space: [number, number] | null }
-export interface Item { name: string; dir: boolean; hidden: boolean }
+/** `odd`: nome non Unicode, che non si può aprire. */
+export interface Item { name: string; dir: boolean; hidden: boolean; odd: boolean }
 /** `name`: elemento da scegliere, se il percorso scritto è di un file. */
 export interface Target { dir: string; name: string | null }
 /** `above`: repository che contiene la cartella; `below`: repository nelle sue sottocartelle. */

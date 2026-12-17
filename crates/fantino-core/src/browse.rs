@@ -2,9 +2,12 @@
 use crate::{document::message, files::skipped, repo, solution};
 use serde::Serialize;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
+    hash::Hash,
     io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    sync::{Arc, Mutex, mpsc},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -23,6 +26,8 @@ pub struct Item {
     pub name: String,
     pub dir: bool,
     pub hidden: bool,
+    /// Il nome vero non è Unicode: quello mostrato può essere di un altro file, quindi non si apre.
+    pub odd: bool,
 }
 
 /// Cartella scritta dall'utente; `name` è l'elemento da scegliere, se il percorso è di un file.
@@ -45,12 +50,29 @@ pub struct Around {
 const LEVELS: usize = 3;
 pub const LIMIT: Duration = Duration::from_millis(500);
 
+/// Risposte di `work` arrivate in tempo: un disco di rete che non risponde non ferma gli altri.
+fn timed<K: Clone + Eq + Hash + Send + 'static, T: Send + 'static>(keys: &[K], work: fn(&K) -> T) -> HashMap<K, T> {
+    let (tx, rx) = mpsc::channel();
+    for k in keys.iter().cloned() {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let v = work(&k);
+            let _ = tx.send((k, v));
+        });
+    }
+    drop(tx);
+    let end = Instant::now() + LIMIT;
+    std::iter::from_fn(|| rx.recv_timeout(end.saturating_duration_since(Instant::now())).ok()).collect()
+}
+
 /// Posti dell'utente che esistono, nell'ordine dato e senza ripetizioni: su Linux una cartella che manca vale la personale.
+/// Uno in rete che non risponde compare lo stesso.
 pub fn places(list: impl IntoIterator<Item = (String, Option<PathBuf>)>) -> Vec<Place> {
+    let list: Vec<_> = list.into_iter().filter_map(|(name, path)| Some((name, path?))).collect();
+    let there = timed(&list.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(), |p| p.is_dir());
     let mut out: Vec<Place> = vec![];
     for (name, path) in list {
-        let Some(path) = path.filter(|p| p.is_dir()) else { continue };
-        if !out.iter().any(|p| p.path == path) {
+        if there.get(&path) != Some(&false) && !out.iter().any(|p| p.path == path) {
             out.push(Place { name, path, disk: false, space: None });
         }
     }
@@ -61,11 +83,13 @@ pub fn places(list: impl IntoIterator<Item = (String, Option<PathBuf>)>) -> Vec<
 pub fn list(dir: &Path) -> Result<Vec<Item>, String> {
     let read = std::fs::read_dir(dir).map_err(|e| reason(&e))?;
     Ok(read.flatten().map(|e| {
-        let name = e.file_name().to_string_lossy().into_owned();
+        let file_name = e.file_name();
+        let odd = file_name.to_str().is_none();
+        let name = file_name.to_string_lossy().into_owned();
         let kind = e.file_type().ok();
         // Solo per i collegamenti serve un'altra lettura: su 10.000 elementi conta.
         let dir = kind.is_some_and(|k| k.is_dir() || (!k.is_file() && e.path().is_dir()));
-        Item { hidden: hidden(&e, &name), name, dir }
+        Item { hidden: hidden(&e, &name), name, dir, odd }
     }).collect())
 }
 
@@ -101,13 +125,21 @@ pub fn with_solution(dir: &Path, names: Vec<String>) -> Vec<String> {
 
 /// Percorso scritto o incollato, anche fra virgolette come lo copia Windows.
 pub fn target(text: &str) -> Result<Target, String> {
-    let text = text.trim().trim_matches('"');
+    // Su Linux spazi e virgolette possono far parte del nome: il percorso che esiste vale com'è.
+    let exists = |t: &str| cfg!(unix) && Path::new(t).is_absolute() && Path::new(t).exists();
+    let trimmed = text.trim();
+    let text = if exists(text) { text } else if exists(trimmed) { trimmed } else {
+        trimmed.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(trimmed)
+    };
     // «C:» da solo vale rispetto alla cartella corrente: qui si intende il disco.
     let path = if text.len() == 2 && text.ends_with(':') { PathBuf::from(format!("{text}\\")) } else { PathBuf::from(text) };
     if !path.is_absolute() {
         return Err("Scrivi un percorso completo".into());
     }
-    let path = crate::startup::absolute(Path::new(""), &path);
+    // Su Linux `..` dopo un collegamento risale dalla cartella vera.
+    let up = cfg!(unix) && path.components().any(|c| c == Component::ParentDir);
+    let real = if up { path.canonicalize().ok() } else { None };
+    let path = real.unwrap_or_else(|| crate::startup::absolute(Path::new(""), &path));
     match std::fs::metadata(&path) {
         Ok(m) if m.is_dir() => Ok(Target { dir: path, name: None }),
         Ok(_) => Ok(Target {
@@ -121,54 +153,59 @@ pub fn target(text: &str) -> Result<Target, String> {
 
 /// Repository che contiene la cartella o, se non c'è, quelle nelle sue sottocartelle entro `limit`.
 pub fn around(dir: &Path, limit: Duration) -> Around {
-    if let Some(p) = repo::locate(dir).filter(|p| p.git_dir.join("HEAD").is_file()) {
-        return Around { above: (p.top != dir).then_some(p.top), below: vec![] };
+    let found = Arc::new(Mutex::new(Around::default()));
+    let (tx, rx) = mpsc::channel::<()>();
+    let (shared, dir, end) = (found.clone(), dir.to_path_buf(), Instant::now() + limit);
+    // Anche una sola cartella in rete può non rispondere: scaduto il tempo vale quello che si è trovato.
+    thread::spawn(move || {
+        look_around(&dir, end, &shared);
+        drop(tx);
+    });
+    let _ = rx.recv_timeout(limit);
+    let mut a = std::mem::take(&mut *found.lock().unwrap());
+    a.below.sort_by_cached_key(|p| p.to_string_lossy().to_lowercase());
+    a
+}
+
+fn look_around(dir: &Path, end: Instant, found: &Mutex<Around>) {
+    let valid = |p: &repo::Place| p.git_dir.join("HEAD").is_file();
+    if let Some(p) = repo::locate(dir).filter(valid) {
+        found.lock().unwrap().above = (p.top != dir).then_some(p.top);
+        return;
     }
-    let end = Instant::now() + limit;
-    let mut below = vec![];
     let mut queue = VecDeque::from([(dir.to_path_buf(), 0)]);
     while let Some((at, level)) = queue.pop_front() {
+        if Instant::now() >= end {
+            return;
+        }
         let Ok(read) = std::fs::read_dir(&at) else { continue };
         for e in read.flatten() {
-            if Instant::now() > end {
-                queue.clear();
-                break;
+            if Instant::now() >= end {
+                return;
             }
             // I collegamenti non si seguono: potrebbero girare in tondo.
             if !e.file_type().is_ok_and(|t| t.is_dir()) || skipped(&e.file_name()) {
                 continue;
             }
             let path = e.path();
-            if path.join(".git").exists() {
-                below.push(path);
+            // Una cartella .git qualsiasi non basta.
+            if path.join(".git").exists() && repo::locate(&path).is_some_and(|p| p.top == path && valid(&p)) {
+                found.lock().unwrap().below.push(path);
             } else if level + 1 < LEVELS {
                 queue.push_back((path, level + 1));
             }
         }
     }
-    below.sort_by_cached_key(|p| p.to_string_lossy().to_lowercase());
-    Around { above: None, below }
 }
 
 /// Dischi con nome, lettera e spazio libero. Un disco di rete che non risponde compare lo stesso, senza spazio.
 #[cfg(windows)]
 pub fn disks() -> Vec<Place> {
-    use std::sync::mpsc;
     use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
     // SAFETY: senza argomenti.
     let mask = unsafe { GetLogicalDrives() };
     let letters: Vec<char> = ('A'..='Z').enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, c)| c).collect();
-    let (tx, rx) = mpsc::channel();
-    for &c in &letters {
-        let tx = tx.clone();
-        std::thread::spawn(move || tx.send((c, volume(c))));
-    }
-    drop(tx);
-    let mut found = std::collections::HashMap::new();
-    let end = Instant::now() + LIMIT;
-    while let Ok((c, v)) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        found.insert(c, v);
-    }
+    let mut found = timed(&letters, |c| volume(*c));
     letters.into_iter().map(|c| {
         let (label, space) = found.remove(&c).unwrap_or_else(|| ("Disco".into(), None));
         Place { name: format!("{label} ({c}:)"), path: PathBuf::from(format!("{c}:\\")), disk: true, space }
@@ -207,11 +244,13 @@ fn volume(letter: char) -> (String, Option<(u64, u64)>) {
 #[cfg(unix)]
 pub fn disks() -> Vec<Place> {
     let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    std::iter::once(PathBuf::from("/")).chain(mounted(&mounts)).map(|path| {
+    let paths: Vec<_> = std::iter::once(PathBuf::from("/")).chain(mounted(&mounts)).collect();
+    let spaces = timed(&paths, |p| space(p));
+    paths.into_iter().map(|path| {
         let name = if path == Path::new("/") { "/".into() } else {
             path.file_name().unwrap_or_default().to_string_lossy().into_owned()
         };
-        Place { name, space: space(&path), path, disk: true }
+        Place { name, space: spaces.get(&path).copied().flatten(), path, disk: true }
     }).collect()
 }
 

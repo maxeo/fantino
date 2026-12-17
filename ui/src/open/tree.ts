@@ -29,6 +29,7 @@ export class FolderTree {
   private shown?: Node;
   private at?: Node;
   private request = 0;
+  private loads = 0;
   private hidden = false;
 
   constructor(private host: HTMLElement, private show: (path: string) => void) {
@@ -51,7 +52,9 @@ export class FolderTree {
   }
 
   async load(): Promise<void> {
+    const load = ++this.loads;
     const places = await browsePlaces();
+    if (load !== this.loads) return;
     this.roots = places.map((place) => {
       const n = { name: place.name, path: place.path, depth: 0, hidden: false, place } as Node;
       n.root = n;
@@ -96,7 +99,7 @@ export class FolderTree {
   private async read(n: Node): Promise<boolean> {
     if (n.kids) return true;
     const items = await browseList(n.path).catch(() => undefined);
-    n.kids ??= (items ?? []).filter((i) => i.dir).map((i) => ({ name: i.name, path: join(n.path, i.name), depth: n.depth + 1, root: n.root, hidden: i.hidden }));
+    n.kids ??= (items ?? []).filter((i) => i.dir && !i.odd).map((i) => ({ name: i.name, path: join(n.path, i.name), depth: n.depth + 1, root: n.root, hidden: i.hidden }));
     return !!items;
   }
 

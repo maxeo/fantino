@@ -95,10 +95,13 @@ fn finds_repositories_around() {
     d.repo("lavoro/a/b/dentro");
     d.repo("lavoro/x/y/z/lontana");
     d.repo("lavoro/node_modules/pacchetto");
+    // Una .git vuota non è un repository, ma dentro ce n'è uno.
+    d.folder("lavoro/finta/.git");
+    let within = d.repo("lavoro/finta/vera");
     let all = Duration::from_secs(20);
     assert_eq!(around(&inner, all), Around { above: Some(repo.clone()), below: vec![] });
     assert_eq!(around(&repo, all), Around::default());
-    assert_eq!(around(&d.0.join("lavoro"), all), Around { above: None, below: vec![deep, repo] });
+    assert_eq!(around(&d.0.join("lavoro"), all), Around { above: None, below: vec![deep, within, repo] });
     // Finito il tempo si tiene quello che si è trovato.
     assert!(around(&d.0.join("lavoro"), Duration::ZERO).below.is_empty());
 }
@@ -121,4 +124,22 @@ fn user_places_and_disks() {
     assert_eq!(found, [Place { name: "Documenti".into(), path: docs, disk: false, space: None }]);
     let disks = disks();
     assert!(disks.iter().any(|p| p.disk && p.space.is_some_and(|(free, total)| free <= total && total > 0)), "{disks:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn keeps_unusual_unix_paths() {
+    use std::{ffi::OsStr, os::unix::{ffi::OsStrExt, fs::symlink}};
+    let d = Dir::new("insoliti");
+    for name in ["virgoletta\"", "spazio "] {
+        let p = d.folder(name);
+        assert_eq!(target(p.to_str().unwrap()).unwrap().dir, p);
+    }
+    // `..` dopo un collegamento risale dalla cartella vera.
+    let real = d.folder("B/sub");
+    symlink(&real, d.folder("A").join("link")).unwrap();
+    assert_eq!(target(d.0.join("A/link/..").to_str().unwrap()).unwrap().dir, d.0.join("B").canonicalize().unwrap());
+    let odd = d.folder("strani");
+    fs::write(odd.join(OsStr::from_bytes(b"a\xff")), "").unwrap();
+    assert!(list(&odd).unwrap()[0].odd);
 }
