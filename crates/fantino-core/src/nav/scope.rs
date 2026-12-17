@@ -31,7 +31,9 @@ pub(crate) fn locals(s: &Syntax) -> Vec<Local> {
         if b.owner != NONE {
             let d = &s.decls[b.owner as usize];
             let whole = (d.span.0, to as u32);
-            for p in &d.params {
+            // Nei membri di un blocco `extension(Tipo nome)` vale anche il parametro del blocco (REQ-551).
+            let ext = (d.parent != NONE).then(|| &s.decls[d.parent as usize]).filter(|e| e.kind == Kind::Extension);
+            for p in d.params.iter().chain(ext.into_iter().flat_map(|e| e.params.iter())) {
                 sc.out.push(Local { tok: p.tok, kind: Kind::Parameter, ty: Some(p.ty.clone()), scope: whole, anywhere: true, init: None });
             }
             for c in &s.decls[b.owner as usize + 1..d.end as usize] {

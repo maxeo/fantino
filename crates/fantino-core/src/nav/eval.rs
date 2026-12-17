@@ -270,7 +270,8 @@ impl Ctx<'_, '_> {
                             vec![if r.is_namespace(&full) { Ty::Namespace(full) } else { Ty::External(name.to_string()) }]
                         }
                         Some(Ty::External(_) | Ty::Unknown) if self.is(n + 1, "<") => self.type_arg_hints(n, scope),
-                        Some(Ty::External(_)) => vec![Ty::External(name.to_string())],
+                        // Membro di un tipo esterno: anche il suo tipo è esterno, ma senza nome noto.
+                        Some(Ty::External(_)) => vec![Ty::External(String::new())],
                         _ => vec![Ty::Unknown],
                     },
                 };
@@ -323,7 +324,8 @@ impl Ctx<'_, '_> {
                     let f: Vec<D> = r.types_named(name, Some(0)).into_iter().filter(|&d| r.decl(d).parent == NONE && r.s(r.decl(d).ns) == ns).collect();
                     cands.extend(f);
                 }
-                Ty::External(n) => externals.push(n.clone()),
+                Ty::External(n) if !n.is_empty() => externals.push(n.clone()),
+                Ty::External(_) => {}
                 Ty::Unknown => unknown = true,
             }
         }

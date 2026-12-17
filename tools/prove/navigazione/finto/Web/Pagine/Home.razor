@@ -1,0 +1,24 @@
+@page "/"
+@* vai sotto Carrello: certo Web/Pagine/Carrello.cs:3 *@
+@inject Carrello Carrello
+@* vai sotto BasePagina: certo Web/Pagine/BasePagina.cs:5 *@
+@inherits BasePagina
+<Scheda Titolo="Ciao" @bind-Valore="numero"> @* vai Scheda: certo Web/Componenti/Scheda.razor:1 *@
+    <Piede>fine</Piede> @* vai Piede: certo Web/Componenti/Scheda.razor:9 *@
+</Scheda>
+<Scheda Titolo="Due" class="x"></Scheda> @* vai class: nessuno: Nessun parametro class in Scheda *@
+<Scheda @bind-Valore="numero" /> @* vai Valore: certo Web/Componenti/Scheda.razor:10 *@
+<Scheda Titolo="Tre" /> @* vai Titolo: certo Web/Componenti/Scheda.razor:7 *@
+<Riquadro Testo="ciao" /> @* vai Testo: certo Web/Componenti/Riquadro.cs:7 *@
+<p>@Carrello.Conta() @Comune</p> @* vai Conta: certo Web/Pagine/Carrello.cs:5 *@
+<p>@Comune</p> @* vai Comune: certo Web/Pagine/BasePagina.cs:7 *@
+<button @onclick="@(() => Carrello.Svuota("x"))">Svuota</button> @* vai Svuota: certo Web/Pagine/Carrello.cs:6 *@
+@if (numero > 0)
+{
+    <span>@numero</span> @* vai numero: certo Web/Pagine/Home.razor:21 *@
+}
+@code {
+    int numero;
+    Scheda scheda;
+    void Usa() { scheda.Apri(); } // vai Apri: certo Web/Componenti/Scheda.razor.cs:5
+}

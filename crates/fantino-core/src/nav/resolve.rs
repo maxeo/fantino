@@ -169,7 +169,7 @@ impl Ctx<'_, '_> {
     }
 
     /// Tipo di `new()` senza tipo: quello scritto nella dichiarazione a sinistra (REQ-556).
-    fn target_type(&self, new: usize, scope: &super::lookup::Scope) -> Option<Vec<Ty>> {
+    pub(super) fn target_type(&self, new: usize, scope: &super::lookup::Scope) -> Option<Vec<Ty>> {
         if new >= 2 && self.is(new - 1, "=") && self.ident(new - 2) {
             let name = self.s.toks[new - 2].t;
             if let Some(l) = self.local(new - 2, name).filter(|l| l.tok as usize == new - 2) {

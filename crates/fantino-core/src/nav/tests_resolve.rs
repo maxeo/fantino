@@ -130,7 +130,7 @@ class Rami
 
 const INDIZI: &str = r#"using Sistema.Dati;
 namespace Sistema.Web;
-class Indizi
+class Indizi : Radice
 {
     void M(Banco b)
     {
@@ -142,7 +142,12 @@ class Indizi
     bool Pronto => true;
     object Q() => Pronto ? this.R<int>(1) : null;
     object R<T>(int x) => null;
+    Ordine o2 = new();
+    Ordine Nuovo() { return new(); }
+    public Indizi() : this(1) { }
+    public Indizi(int n) : base() { }
 }
+class Radice { public Radice() { } }
 "#;
 
 pub(crate) fn base() -> Progetto {
@@ -244,6 +249,11 @@ fn regole_di_risoluzione_csharp() {
         // REQ-550: basi scritte nell'intestazione, nel namespace del tipo.
         ("Dati/Ordine.cs", "partial class Ordine : |Documento", "certo Dati/Ordine.cs:2 Class"),
         ("Dati/Ordine.cs", "Documento, |IOrdine", "certo Dati/Altro.cs:6 Interface"),
+        // REQ-556: `new()` senza tipo, `: base(...)` e `: this(...)`.
+        ("Web/Indizi.cs", "Ordine o2 = |new();", "certo Dati/Ordine.cs:17 Constructor"),
+        ("Web/Indizi.cs", "return |new();", "nessuno: Tipo di new() non riconosciuto"),
+        ("Web/Indizi.cs", "public Indizi() : |this(1)", "certo Web/Indizi.cs:18 Constructor"),
+        ("Web/Indizi.cs", "public Indizi(int n) : |base()", "certo Web/Indizi.cs:20 Constructor"),
         // Condizione prima di `?`: non è un tipo nullable.
         ("Web/Indizi.cs", "=> |Pronto ?", "certo Web/Indizi.cs:12 Property"),
     ];

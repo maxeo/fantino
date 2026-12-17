@@ -1,9 +1,11 @@
 //! Misure e correttezza della navigazione.
 //! Uso: `prova-navigazione misura <cartella>` oppure
 //! `prova-navigazione casi <cartella> <casi.json> <rapporto.md> [--solo-percentuali]` oppure
-//! `prova-navigazione altri <cartella> <altri.json> <rapporto.md> [--solo-percentuali]`.
+//! `prova-navigazione altri <cartella> <altri.json> <rapporto.md> [--solo-percentuali]` oppure
+//! `prova-navigazione finto [cartella]` (di solito `tools/prove/navigazione/finto`).
 mod altri;
 mod casi;
+mod finto;
 mod memoria;
 
 use fantino_core::{files, nav};
@@ -19,6 +21,10 @@ fn main() {
         Some("misura") => misura(Path::new(&args[2])),
         Some("token") => token(Path::new(&args[2]), &args[3], args[4].parse().unwrap(), args[5].parse().unwrap()),
         Some("casi") => casi::esegui(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), args.get(5).is_none_or(|a| a != "--solo-percentuali")),
+        Some("finto") => {
+            let dir = args.get(2).map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../finto"), std::path::PathBuf::from);
+            std::process::exit((finto::esegui(&dir) > 0) as i32);
+        }
         Some("altri") => altri::esegui(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), args.get(5).is_none_or(|a| a != "--solo-percentuali")),
         _ => eprintln!("uso: prova-navigazione misura|casi|altri <cartella> ..."),
     }

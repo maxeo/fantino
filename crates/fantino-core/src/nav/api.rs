@@ -3,7 +3,7 @@ use super::ctx::Ctx;
 use super::eval::Hit;
 use super::file::{self, Lang, State};
 use super::index::Index;
-use super::lookup::{D, Resolver};
+use super::lookup::{D, Found, R_MANY, Resolver, Ty};
 use super::resolve::At;
 use super::result::{Lookup, Target, Texts, offset, target};
 use super::syntax::{Kind, m};
@@ -79,9 +79,38 @@ impl Ctx<'_, '_> {
         if let Some(x) = self.at_razor(off) {
             return Some(x);
         }
+        if let Some(x) = self.constructor_keyword(off) {
+            return Some(x);
+        }
         let i = self.token_at(off as usize)?;
         let t = self.s.toks[i];
         Some((self.at(i), t.t.to_string(), t.s))
+    }
+
+    /// `new(...)` senza tipo: il costruttore del tipo scritto a sinistra; `: this(...)` e `: base(...)`: il
+    /// costruttore del tipo o della classe madre (REQ-556).
+    fn constructor_keyword(&self, off: u32) -> Option<(At, String, u32)> {
+        let i = self.s.toks.iter().position(|t| (t.is("new") || t.is("this") || t.is("base")) && t.s <= off && off < t.e)?;
+        let t = self.s.toks[i];
+        if !self.is(i + 1, "(") || !t.is("new") && (i == 0 || !self.is(i - 1, ":")) {
+            return None;
+        }
+        let found = if t.is("new") {
+            match self.target_type(i, &self.scope_at(i)).unwrap_or_default().as_slice() {
+                [Ty::Types(v, c)] => Found { cands: v.clone(), certain: *c, reason: (!*c).then(|| R_MANY.to_string()) },
+                _ => return Some((At::Hit(Hit::None("Tipo di new() non riconosciuto".into())), t.t.to_string(), t.s)),
+            }
+        } else {
+            let owner = *self.scope_at(i).chain.first()?;
+            if t.is("this") {
+                Found::certain(self.r.parts(owner))
+            } else {
+                let (v, c) = self.r.base_types(owner).into_iter().next()?;
+                let sure = c && v.len() == 1;
+                Found { cands: v, certain: sure, reason: (!sure).then(|| R_MANY.to_string()) }
+            }
+        };
+        Some((At::Hit(self.constructor(Hit::Decls(found), Some(i + 1))), t.t.to_string(), t.s))
     }
 
     pub(crate) fn lookup(&self, texts: &Texts, off: u32) -> Lookup {
