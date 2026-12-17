@@ -16,7 +16,7 @@ export type Item = { folder: Folder; depth: number; open: boolean } | { change: 
 interface Dir { subs: Map<string, Dir>; own: Change[]; path: string }
 
 export const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const order = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" }) || (a < b ? -1 : 1);
+const order = (a: string, b: string) => a.localeCompare(b, "it", { sensitivity: "base" }) || (a < b ? -1 : 1);
 
 function tree(changes: Change[]): Dir {
   const root: Dir = { subs: new Map(), own: [], path: "" };

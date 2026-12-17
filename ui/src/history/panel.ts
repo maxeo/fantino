@@ -193,7 +193,8 @@ export class HistoryPanel {
         this.find.value = "";
         this.load(false);
       } else this.on.back();
-    } else if (e.key === "Tab") {
+    } else if (e.code === "Tab") {
+      // Su Linux Maiusc+Tab arriva senza nome: vale il tasto.
       const stops: Element[] = [this.find, host, this.detail.list];
       const i = stops.indexOf(at!);
       (stops[(i + (e.shiftKey ? stops.length - 1 : 1)) % stops.length] as HTMLElement).focus();

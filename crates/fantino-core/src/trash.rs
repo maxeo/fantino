@@ -146,14 +146,15 @@ pub(crate) fn put_in(dir: &Path, full: &Path) -> std::io::Result<()> {
     freedesktop::put(dir, full, full)
 }
 
-/// Cartella leggibile solo dall'utente; un collegamento simbolico al suo posto non vale.
+/// Cartella dell'utente in cui gli altri non scrivono; un collegamento simbolico al suo posto non vale. Il gruppo può
+/// scrivere: su Ubuntu ogni utente ha il suo e molti programmi creano così il Cestino.
 #[cfg(unix)]
 fn private(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let m = std::fs::symlink_metadata(dir)?;
     // SAFETY: geteuid non richiede argomenti.
-    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o022 != 0 {
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o002 != 0 {
         return Err(std::io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
@@ -227,6 +228,10 @@ mod freedesktop {
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
         assert!(put(&dir, &file, &file).is_err());
+        let other = d.join("altro");
+        fs::write(&other, "").unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(put(&dir, &other, &other).is_ok());
         let link = d.join("link");
         symlink(&dir, &link).unwrap();
         assert!(put(&link, &file, &file).is_err());

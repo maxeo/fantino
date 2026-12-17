@@ -29,7 +29,7 @@ await launchApp({ repo, out, data: join(base, "dati") }, async ({ js, until, cdp
     window.qs = (s) => document.querySelector(s);
     window.cm = () => qs("#editor .cm-content").cmTile?.view ?? qs("#editor .cm-content").cmView.view;
     window.options = () => [...document.querySelectorAll(".cm-tooltip-autocomplete li")].map((l) => l.textContent);
-    window.errors = []; addEventListener("error", (e) => { if (!/ResizeObserver/.test(e.message)) errors.push(e.message); }); addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
+    window.errors = []; const logged = console.error; console.error = (...a) => { errors.push(a.map(String).join(" ")); logged(...a); }; addEventListener("error", (e) => { if (!/ResizeObserver/.test(e.message)) errors.push(e.message); }); addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
     // Il cursore è «|», una selezione sta tra «<<» e «>>».
     window.put = (t) => {
       const v = cm(); let a = t.indexOf("<<"), b = -1;

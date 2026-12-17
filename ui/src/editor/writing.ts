@@ -170,6 +170,8 @@ const LINE_AND_BLOCK = { line: "//", block: { open: "/*", close: "*/" } };
 const COMMENTS: Record<string, object> = {
   jsx: LINE_AND_BLOCK, tsx: LINE_AND_BLOCK, javascript: LINE_AND_BLOCK, typescript: LINE_AND_BLOCK, csharp: LINE_AND_BLOCK, php: LINE_AND_BLOCK, protobuf: LINE_AND_BLOCK,
   scss: LINE_AND_BLOCK, less: LINE_AND_BLOCK, cmake: { line: "#" }, ini: { line: "#" }, css: { block: { open: "/*", close: "*/" } },
+  // Senza commenti: CodeMirror qui darebbe un errore e su Linux Ctrl+/ selezionerebbe tutto.
+  json: {},
 };
 const MARKUP: Record<string, object> = { razor: { block: { open: "@*", close: "*@" } }, html: { block: { open: "<!--", close: "-->" } }, markdown: { block: { open: "<!--", close: "-->" } } };
 
