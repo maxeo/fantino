@@ -47,11 +47,11 @@ let gitProblem: string | undefined;
 const others = new OtherProjects(() => {
   if (view === "changes") {
     showChanges();
-    if (expandOthers !== undefined) list.expandAll(expandOthers, false);
+    if (expandOthers) list.expandAll(expandOthers.open, expandOthers.known);
   }
   expandOthers = undefined;
 });
-let expandOthers: boolean | undefined;
+let expandOthers: { open: boolean; known: Set<string> } | undefined;
 let readingStatus = false;
 let projectId = 0;
 let statusId = 0;
@@ -420,7 +420,7 @@ el("btn-locate").onclick = () => {
 };
 function expand(open: boolean): void {
   if (view !== "changes") return void (open ? tree.expandAll() : tree.collapseAll());
-  if (others.reading) expandOthers = open;
+  if (others.reading) expandOthers = { open, known: new Set(others.list.map((o) => o.project.path)) };
   list.expandAll(open);
 }
 el("btn-expand").onclick = () => expand(true);

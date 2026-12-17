@@ -171,6 +171,30 @@ await launchApp(run, async ({ js, until, key, cdp, shot }) => {
   await eq("nessun errore nella pagina", `errors`, []);
 });
 
+// Due soluzioni nella stessa cartella: i file dell'altra hanno gli stessi percorsi di quelli del progetto attivo.
+const twins = join(base, "Gemelli");
+start(twins, ["Prima.slnx", "Seconda.slnx", "src/a.cs"]);
+for (const f of ["Prima.slnx", "Seconda.slnx"]) write(twins, f, "<Solution />\n");
+git(twins, "commit", "-qam", "soluzioni");
+write(twins, "src/a.cs", "uno\n");
+await launchApp({ ...run, repo: join(twins, "Prima.slnx"), recent: [join(twins, "Prima.slnx"), join(twins, "Seconda.slnx")], data: join(base, "dati-gemelli") }, async ({ js, until, key, cdp }) => {
+  await js(HELPERS);
+  await js(`qs('[data-view="changes"]').click()`);
+  await until(`!!row("Seconda")`);
+  await js(`qs("#tree").focus(); row("Seconda").querySelector(".name").click()`);
+  const press = async () => { for (const type of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 }); };
+  for (const [step, name] of [["cartella", "src"], ["file", "a.cs"]]) {
+    await key("ArrowDown");
+    const at = await js(`(() => { const all = lines(); return [all.filter((r) => r.matches(".sel")).length, all.findIndex((r) => r.matches(".sel")) > all.indexOf(row("Seconda")), sel()]; })()`);
+    check(`REQ-304 ${step} dell'altra soluzione nella stessa cartella: una sola riga scelta, la sua`, JSON.stringify(at) === JSON.stringify([1, true, name]), JSON.stringify(at));
+    await press();
+    check(`REQ-206 Spazio sulla ${step} dell'altra soluzione non cambia il commit`, (await js(`count()`)) === "1 di 1 file", await js(`count()`));
+  }
+  await key("z", { ctrl: true, alt: true });
+  await sleep(300);
+  check("REQ-223 Ctrl+Alt+Z sul file dell'altra soluzione non propone lo scarto", !(await js(`!!qs("dialog[open]")`)));
+});
+
 for (let i = 0; i < 5000; i++) write(repo, `generati/g${i % 50}/f${i}.txt`, "x\n");
 await launchApp(run, async ({ js, until }) => {
   await js(HELPERS);

@@ -46,7 +46,9 @@ export function totals(changes: Change[]): HTMLElement[] {
   return changes.length ? [span("badge", String(changes.length)), ...sums(changes)] : [];
 }
 
-const id = (l: Line) => (l.kind === "file" ? `${l.root}|${l.change.path}` : l.kind === "folder" ? `folder:${l.root}|${l.folder.path}` : l.kind === "project" ? `project:${l.other.project.path}` : l.kind === "head" ? "head" : "");
+/** Progetto di una riga: due soluzioni nella stessa cartella hanno la stessa root ma non le stesse righe. */
+const owner = (l: { root: string; other?: Other }) => (l.other ? `other:${l.other.project.path}` : l.root);
+const id = (l: Line) => (l.kind === "file" ? `${owner(l)}|${l.change.path}` : l.kind === "folder" ? `folder:${owner(l)}|${l.folder.path}` : l.kind === "project" ? `project:${l.other.project.path}` : l.kind === "head" ? "head" : "");
 /** File del progetto attivo che si possono scegliere per il commit: non quelli in conflitto (REQ-221). */
 const pickable = (c: Change) => c.kind !== "conflict";
 
@@ -215,18 +217,19 @@ export class ChangesList {
     else set.add(key(f.path));
   }
 
-  /** «Espandi tutto» e «Comprimi tutto»: le cartelle e gli elenchi dei file degli altri progetti. Senza `mine` riguarda solo
-   * gli altri progetti, letti dopo. */
-  expandAll(open: boolean, mine = true): void {
+  /** «Espandi tutto» e «Comprimi tutto»: le cartelle e gli elenchi dei file degli altri progetti. Con `known` riguarda
+   * solo gli altri progetti arrivati dopo il comando, così non annulla ciò che intanto si è aperto o chiuso a mano. */
+  expandAll(open: boolean, known?: Set<string>): void {
+    const others = this.others.filter((o) => !known?.has(o.project.path));
     if (this.group) {
       const folders = (root: string, changes: Change[]) => {
         for (const i of grouped(this.matching(changes), () => true)) if ("folder" in i) this.setFolder(root, i.folder, open);
       };
-      if (mine) folders(this.root, this.changes);
+      if (!known) folders(this.root, this.changes);
       // Comprimendo, un progetto già chiuso resta com'era.
-      for (const o of this.others) if (open || this.otherOpen(o)) folders(o.project.root, o.status.changes);
+      for (const o of others) if (open || this.otherOpen(o)) folders(o.project.root, o.status.changes);
     }
-    for (const o of this.others) {
+    for (const o of others) {
       const path = o.project.path;
       if (this.filter) {
         if (open) this.closedInFilter.delete(path);

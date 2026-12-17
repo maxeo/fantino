@@ -24,7 +24,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 | 4. Scarto e confronto affiancato | pubblicato con revisione (`2f62822`, `ef78dab`) |
 | 5. File dall'albero | pubblicato (`e83f1d9`), revisione pubblicata (`b790968`) |
 | 6. Cronologia | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
-| 7. Modifiche ad albero | pubblicato su `main`, provato su Windows; revisione di Astra e prova su Ubuntu da fare |
+| 7. Modifiche ad albero | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
 | 8. Scrittura nel testo | solo requisiti (REQ-305 - REQ-309, REQ-273, REQ-274) |
 
 **Altre fasi:**
@@ -82,7 +82,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 Si riprende solo quando lo dice l'utente.
 
 1. **Blocco 6 «Cronologia»:** prova su Ubuntu; misura di REQ-299 con commit, pull e push nella stessa sessione; se il genitore scelto dal dettaglio è escluso dai filtri, l'elenco tiene selezionato il commit di prima (REQ-265 non dice cosa fare). La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
-2. Blocco 7 «Modifiche ad albero»: revisione di Astra. Poi blocco 8 della fase 2, poi i requisiti «(da fare)» della fase 1.
+2. Blocco 8 della fase 2, poi i requisiti «(da fare)» della fase 1.
 3. Motore della fase 3: riprendere dal worktree locale.
 4. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
 
