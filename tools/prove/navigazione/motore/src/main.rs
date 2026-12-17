@@ -75,6 +75,56 @@ fn misura(root: &Path) {
     vuoto.apply(ch);
     println!("rilettura di {} file: {:?}", molti.len(), t.elapsed());
     let _ = std::fs::remove_dir_all(&dir);
+    tempi_dei_comandi(root, &idx, &elenco);
+}
+
+/// Tempi di Ctrl+clic e degli utilizzi su nomi presi a intervalli regolari nei file C# (REQ-589 - REQ-591), e di un
+/// file cambiato, simulato con il testo di una scheda non salvata per non scrivere nella cartella.
+fn tempi_dei_comandi(root: &Path, idx: &nav::Index, elenco: &[String]) {
+    let cs: Vec<&String> = elenco.iter().filter(|f| f.ends_with(".cs")).collect();
+    let mut punti = vec![];
+    for (k, rel) in cs.iter().enumerate().step_by((cs.len() / 200).max(1)) {
+        let Ok(testo) = std::fs::read_to_string(root.join(rel.as_str())) else { continue };
+        // Il primo nome che inizia con una maiuscola dopo metà file.
+        let meta = testo.len() / 2;
+        let Some(p) = testo[meta..].char_indices().find(|&(i, c)| c.is_ascii_uppercase() && !testo[..meta + i].ends_with(|x: char| x.is_alphanumeric() || x == '_')).map(|(i, _)| meta + i) else { continue };
+        let riga = testo[..p].matches('\n').count() as u32 + 1;
+        let inizio = testo[..p].rfind('\n').map_or(0, |x| x + 1);
+        let colonna = testo[inizio..p].encode_utf16().count() as u32 + 1;
+        punti.push((rel.to_string(), riga, colonna, k));
+    }
+    let vuoto = std::collections::HashMap::new();
+    let mut tempi = vec![];
+    for (rel, riga, colonna, _) in &punti {
+        let t = Instant::now();
+        let _ = idx.declaration(rel, *riga, *colonna, &vuoto);
+        tempi.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    tempi.sort_by(f64::total_cmp);
+    let p95 = tempi.get(tempi.len() * 95 / 100).copied().unwrap_or(0.0);
+    println!("dichiarazione su {} nomi: 95% entro {p95:.1} ms, massimo {:.1} ms", tempi.len(), tempi.last().copied().unwrap_or(0.0));
+    let mut usi = vec![];
+    for (rel, riga, colonna, _) in punti.iter().step_by((punti.len() / 10).max(1)).take(10) {
+        let t = Instant::now();
+        let prima = std::sync::Mutex::new(None::<f64>);
+        let n = idx.usages(rel, *riga, *colonna, &vuoto, &|| false, &|_| {
+            prima.lock().unwrap().get_or_insert(t.elapsed().as_secs_f64() * 1000.0);
+        });
+        let n = n.map_or(0, |u| u.targets.len());
+        usi.push((t.elapsed().as_secs_f64() * 1000.0, prima.into_inner().unwrap().unwrap_or(0.0), n));
+    }
+    let max = usi.iter().map(|u| u.0).fold(0.0, f64::max);
+    let prime = usi.iter().map(|u| u.1).fold(0.0, f64::max);
+    let righe = usi.iter().map(|u| u.2).max().unwrap_or(0);
+    println!("utilizzi di {} simboli: completi al più in {max:.0} ms, prime righe entro {prime:.0} ms, fino a {righe} righe", usi.len());
+    if let Some((rel, ..)) = punti.first() {
+        let mut testo = std::fs::read_to_string(root.join(rel)).unwrap_or_default();
+        testo.push_str("\n// cambiato\n");
+        let unsaved = std::collections::HashMap::from([(rel.clone(), testo)]);
+        let t = Instant::now();
+        let _ = idx.declaration(rel, 1, 1, &unsaved);
+        println!("file cambiato (testo non salvato, con copia dell'indice): {:?}", t.elapsed());
+    }
 }
 
 /// Token di un file per capire un caso: `prova-navigazione token <cartella> <file> <riga-da> <riga-a>`.
