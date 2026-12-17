@@ -170,7 +170,7 @@ const empty = join(base, "dati-vuoti");
 await launchApp({ argv: [], out: shots, data: empty, recent: [join(base, "cancellato")] }, async ({ js, until, key, shot, text }) => {
   await js(HELPERS);
   await shot("avvio-senza-progetto");
-  check("REQ-36 compaiono Apri soluzione e Apri cartella", (await js(`!qs("#welcome").hidden && [...qs("#welcome").children].map((b) => b.textContent).join()`)) === "Apri soluzione...,Apri cartella...");
+  check("REQ-36 compare «Apri...»", (await js(`!qs("#welcome").hidden && [...qs("#welcome").children].map((b) => b.textContent).join()`)) === "Apri...");
   check("REQ-36 l'albero è vuoto e non c'è nessuna scheda", (await js(`qs("#tree").children.length + tabs().length`)) === 0);
   check("REQ-36 la barra di stato non mostra percorsi", (await text("#file")) === "" && (await text("#status")) === "", await text("#status"));
   check("REQ-36 i comandi del progetto sono disattivati", await js(`["btn-search", "btn-filter", "btn-all", "btn-expand", "btn-collapse", "btn-locate"].every((id) => qs("#" + id).disabled) && [...document.querySelectorAll("[data-view]")].every((b) => b.disabled)`));
@@ -182,7 +182,7 @@ await launchApp({ argv: [], out: shots, data: empty, recent: [join(base, "cancel
   const items = await js(`Object.fromEntries([...document.querySelectorAll("#menu button")].map((b) => [b.firstChild.textContent, b.disabled]))`);
   await js(`[...document.querySelectorAll("#menubar button")].find((b) => b.textContent === "Cerca").click()`);
   const found = await js(`[...document.querySelectorAll("#menu button")].every((b) => b.disabled)`);
-  check("REQ-36 nei menu le ricerche e Chiudi progetto sono disattivati", found && items["Chiudi progetto"] && !items["Apri soluzione..."], JSON.stringify(items));
+  check("REQ-36 nei menu le ricerche e Chiudi progetto sono disattivati", found && items["Chiudi progetto"] && items["Apri..."] === false, JSON.stringify(items));
   await key("Escape");
   for (const id of ["strip-project", "strip-changes", "file"]) await js(`qs("#${id}").click()`);
   await js(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "1", code: "Digit1", altKey: true }))`);
@@ -197,7 +197,7 @@ await launchApp({ argv: [], out: shots, data: empty, recent: [join(base, "cancel
   // Un lancio successivo apre un progetto e la finestra esce dallo stato senza progetto.
   const r = await launch([warehouse], { data: empty });
   await until(`active() === "Magazzino"`);
-  check("REQ-36 REQ-39 aperto un progetto i pulsanti spariscono e i comandi tornano", r.code === 0 && (await js(`qs("#welcome").hidden && !qs("#btn-search").disabled && !qs("#btn-filter").disabled`)));
+  check("REQ-36 REQ-39 aperto un progetto il pulsante sparisce e i comandi tornano", r.code === 0 && (await js(`qs("#welcome").hidden && !qs("#btn-search").disabled && !qs("#btn-filter").disabled`)));
   check("nessun errore nella pagina", (await js(`errors.length`)) === 0, await js(`errors.join(" | ")`));
 });
 

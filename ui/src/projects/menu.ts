@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { type Recent, el, recents, span } from "../api";
 import { hidePanel, openPanel } from "../menu/context";
 
@@ -23,7 +22,8 @@ export class ProjectMenu {
   private at = 0;
   private request = 0;
 
-  constructor(private current: () => string, private open: (path: string) => void) {
+  /** `pick`: finestra «Apri». */
+  constructor(private current: () => string, private open: (path: string) => void, private pick: () => void) {
     const button = el("btn-project");
     button.onclick = () => void this.show(button, button);
     this.find.className = "find";
@@ -39,26 +39,14 @@ export class ProjectMenu {
     };
   }
 
-  /** «Apri soluzione...» e «Apri cartella...»: finestra di scelta del sistema. */
-  async pick(command: "pick_solution" | "pick_folder"): Promise<void> {
-    const path = await invoke<string | null>(command);
-    if (path) this.open(path);
-  }
-
-  /** Apre l'elenco sotto `anchor`, con la casella di ricerca vuota e già attiva; dalla barra di menu senza le due voci «Apri». */
+  /** Apre l'elenco sotto `anchor`, con la casella di ricerca vuota e già attiva; dalla barra di menu senza «Apri...». */
   async show(anchor: HTMLElement, area: HTMLElement, onClose?: () => void): Promise<void> {
-    const pick = (text: string, command: "pick_solution" | "pick_folder") => {
-      const b = document.createElement("button");
-      b.textContent = text;
-      b.onclick = () => {
-        hidePanel();
-        void this.pick(command);
-      };
-      return b;
-    };
+    const pick = document.createElement("button");
+    pick.textContent = "Apri...";
+    pick.title = "Ctrl+O";
+    pick.onclick = () => { hidePanel(); this.pick(); };
     this.find.value = "";
-    const picks = onClose ? [] : [pick("Apri soluzione...", "pick_solution"), pick("Apri cartella...", "pick_folder")];
-    this.menu.replaceChildren(this.find, ...picks, this.body);
+    this.menu.replaceChildren(this.find, ...(onClose ? [] : [pick]), this.body);
     this.draw();
     this.menu.style.left = `${Math.max(8, Math.min(anchor.getBoundingClientRect().left, innerWidth - 460))}px`;
     openPanel(this.menu, area, onClose);

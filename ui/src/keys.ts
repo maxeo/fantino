@@ -2,6 +2,8 @@
 import { hidePanel } from "./menu/context";
 
 export interface KeyEvents {
+  /** Ctrl+O: finestra «Apri»; con Maiusc i progetti recenti (REQ-16, REQ-180). */
+  open: (recents: boolean) => void;
   search: () => void;
   /** Ricerca dei file per nome, se c'è un progetto. */
   names: () => void;
@@ -32,6 +34,13 @@ export function setupKeys(on: KeyEvents): void {
     if (e.key === "F5" || (ctrl && e.code === "KeyR" && e.shiftKey)) {
       e.preventDefault();
       return;
+    }
+    if (ctrl && e.code === "KeyO") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (modal || busy) return;
+      hidePanel();
+      return on.open(e.shiftKey);
     }
     if (busy && ctrl && ["KeyS", "KeyF", "KeyR", "KeyW", "KeyT", "KeyK", "F4"].includes(e.code)) e.preventDefault();
     else if (ctrl && e.shiftKey && e.code === "KeyF") on.search();

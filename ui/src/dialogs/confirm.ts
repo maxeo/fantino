@@ -34,6 +34,8 @@ export interface Confirm {
   cancel?: string;
   /** Seconda scelta, tra il pulsante principale e «Annulla». */
   other?: string;
+  /** Invio vale il pulsante principale e non «Annulla»: solo dove non si perde nulla. */
+  primary?: boolean;
   /** La conferma si chiude da sola, come con il pulsante principale, quando finisce l'attesa (REQ-201). */
   wait?: Promise<unknown>;
 }
@@ -80,7 +82,7 @@ export function choose(c: Confirm): Promise<string> {
       dialog.remove();
     });
     dialog.showModal();
-    cancel.focus();
+    (c.primary ? ok : cancel).focus();
     void c.wait?.then(() => { if (dialog.open) dialog.close("ok"); });
   });
 }

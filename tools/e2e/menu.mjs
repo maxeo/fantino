@@ -54,7 +54,7 @@ await launchApp({ repo: projects[0], out: base, recent: projects, data: join(bas
   await js(`qs("#btn-menu").click()`);
   check("REQ-180 la barra prende il posto delle schede", await js(`bar() && getComputedStyle(qs("#tabs")).display === "none" && getComputedStyle(qs("#btn-project")).display === "none"`));
   check("REQ-180 menu della barra", (await js(`names("#menubar button").join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti");
-  check("REQ-180 si apre File", (await js(`qs("#menubar .on").textContent`)) === "File" && (await js(`qs("#menu button").textContent`)) === "Apri soluzione...");
+  check("REQ-180 si apre File", (await js(`qs("#menubar .on").textContent`)) === "File" && (await js(`qs("#menu button span").textContent`)) === "Apri...");
   await move("Visualizza");
   check("REQ-180 col mouse si passa a un altro menu", (await js(`names("#menu button span:first-child").join()`)).startsWith("Albero dei file,Modifiche,Git,Mostra blame") && await js(`bar()`), await js(`names("#menu button").join()`));
   check("REQ-180 «Modifiche» con Alt+0", (await js(`names("#menu button").join("|")`)).includes("ModificheAlt+0"));

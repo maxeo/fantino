@@ -11,7 +11,8 @@ import { type MenuItem, openMenu } from "./context";
 export interface AppMenuEvents {
   files: Files;
   tabs: Tabs;
-  pick: (command: "pick_solution" | "pick_folder") => void;
+  /** Finestra «Apri». */
+  pick: () => void;
   /** Elenco dei progetti recenti sotto la voce `at` della barra. */
   recents: (at: HTMLElement, bar: HTMLElement, onClose: () => void) => void;
   /** Falso senza progetto aperto (REQ-36) o se il progetto non esiste più (REQ-30). */
@@ -27,12 +28,12 @@ export interface AppMenuEvents {
   exit: () => void;
 }
 
-export function setupAppMenu(on: AppMenuEvents): void {
+/** Restituisce l'azione di Ctrl+Shift+O, che apre la barra su «Progetti recenti». */
+export function setupAppMenu(on: AppMenuEvents): () => void {
   const { files, tabs } = on;
   const menus: [string, (() => MenuItem[])?][] = [
     ["File", () => [
-      { label: "Apri soluzione...", run: () => on.pick("pick_solution") },
-      { label: "Apri cartella...", run: () => on.pick("pick_folder") },
+      { label: "Apri...", keys: "Ctrl+O", run: on.pick },
       { label: "Chiudi scheda", keys: "Ctrl+W", separator: true, disabled: !files.active, run: () => void files.closeActive() },
       { label: "Riapri scheda chiusa", keys: "Ctrl+Shift+T", disabled: !on.usable() || !files.reopenable, run: () => void files.reopen() },
       { label: "Chiudi progetto", separator: true, disabled: !tabs.closable, run: () => void tabs.closeActive() },
@@ -87,6 +88,7 @@ export function setupAppMenu(on: AppMenuEvents): void {
     const b = document.createElement("button");
     b.textContent = name;
     b.tabIndex = -1;
+    if (!menus[i][1]) b.title = "Ctrl+Shift+O";
     // Passando da un menu all'altro basta il mouse.
     b.onpointerenter = () => { if (open >= 0) show(i); };
     b.onclick = () => show(i);
@@ -111,4 +113,5 @@ export function setupAppMenu(on: AppMenuEvents): void {
     if (side >= 0) show((open + (side ? 1 : -1) + menus.length) % menus.length);
     if (menus[open][1]) focusItem(step === 0 ? -1 : 1);
   }, true);
+  return () => show(menus.length - 1);
 }

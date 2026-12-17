@@ -410,7 +410,7 @@ async function steps({ js, until, cdp, type, closes }) {
   await js(`document.getElementById("btn-project").click()`);
   await until(`!!document.querySelector("#projects:popover-open .project")`);
   const items = await js(`[...document.getElementById("projects").children].map((e) => e.tagName === "INPUT" ? "casella" : e.querySelector?.(".name")?.textContent ?? e.textContent)`);
-  check("REQ-15 ordine: apri soluzione, apri cartella, progetto aperto, recenti", items.slice(0, 3).join("|") === "casella|Apri soluzione...|Apri cartella...", items.join("|"));
+  check("REQ-15 ordine: apri, progetto aperto, recenti", items.slice(0, 2).join("|") === "casella|Apri...", items.join("|"));
   check("REQ-181 casella di ricerca già attiva e prima voce scelta", (await js(`document.activeElement.className`)) === "find" && (await js(`document.querySelector("#projects button.sel .name")?.textContent`)) === "Officina");
   await type("magaz COLONNA");
   check("REQ-181 restano i progetti con tutte le parole, nel nome o nel percorso", JSON.stringify(await js(`[...document.querySelectorAll("#projects button.project .name")].map((n) => n.textContent)`)) === JSON.stringify(["Magazzino"]));
@@ -433,8 +433,8 @@ async function steps({ js, until, cdp, type, closes }) {
   check("REQ-180 pulsante menu all'inizio della riga, prima delle schede", mb.r <= (await rect("#tabs")).l && (await js(`document.querySelector("header").firstElementChild.id`)) === "btn-menu" && (await js(`document.getElementById("btn-menu").title`)) === "Menu");
   await js(`document.getElementById("btn-menu").click()`);
   const labels = await js(`[...document.querySelectorAll("#menu button")].map((b) => [b.firstChild.textContent, b.lastChild.textContent, b.disabled])`);
-  check("REQ-180 voci e scorciatoie del menu", labels.map((l) => l[0] + (l[1] ? ` ${l[1]}` : "")).join("|") === "Apri soluzione...|Apri cartella...|Chiudi scheda Ctrl+W|Riapri scheda chiusa Ctrl+Shift+T|Chiudi progetto|Esci", JSON.stringify(labels));
-  check("REQ-180 con due schede «Chiudi progetto» è attiva", labels[4][2] === false);
+  check("REQ-180 voci e scorciatoie del menu", labels.map((l) => l[0] + (l[1] ? ` ${l[1]}` : "")).join("|") === "Apri... Ctrl+O|Chiudi scheda Ctrl+W|Riapri scheda chiusa Ctrl+Shift+T|Chiudi progetto|Esci", JSON.stringify(labels));
+  check("REQ-180 con due schede «Chiudi progetto» è attiva", labels[3][2] === false);
   await press("Escape");
   check("REQ-180 Esc chiude il menu", !(await js(`document.getElementById("menu").matches(":popover-open")`)));
   await js(`document.getElementById("btn-menu").click()`);

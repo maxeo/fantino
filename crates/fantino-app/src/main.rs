@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod askpass;
+mod browseops;
 mod browser;
 mod entryops;
 mod gitops;
@@ -117,16 +118,6 @@ fn leave_project(app: State<App>) {
 #[tauri::command(async)]
 fn recents(app: State<App>) -> Vec<Recent> {
     app.recent.lock().unwrap().iter().filter(|r| startup::check(&r.path).is_ok()).cloned().collect()
-}
-
-#[tauri::command(async)]
-fn pick_folder() -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title("Apri una cartella").pick_folder()
-}
-
-#[tauri::command(async)]
-fn pick_solution() -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title("Apri una soluzione").add_filter("Soluzioni .NET", &["sln", "slnx"]).pick_file()
 }
 
 #[tauri::command(async)]
@@ -310,8 +301,9 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            start, instance::take_requests, current, open_project, leave_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search, cancel_search,
+            start, instance::take_requests, current, open_project, leave_project, recents, list_dir, git_status, committed_text, read_file, search, cancel_search,
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
+            browseops::browse_places, browseops::browse_list, browseops::browse_solutions, browseops::browse_target, browseops::browse_around,
             historyops::history_open, historyops::history_close, historyops::history_rows, historyops::history_find,
             historyops::history_details, historyops::history_stamp, historyops::history_known,
             preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,

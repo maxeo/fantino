@@ -7,7 +7,8 @@ interface Host {
   open: (path: string) => Promise<void>;
   /** Vero se un progetto è aperto. */
   opened: () => boolean;
-  pick: (command: "pick_solution" | "pick_folder") => void;
+  /** Finestra «Apri». */
+  pick: () => void;
   /** Percorso della scheda rimasta aperta per un progetto che non esiste più. */
   kept: (asked: string) => string | undefined;
   status: (text: string) => void;
@@ -17,7 +18,7 @@ export async function launch(on: Host): Promise<void> {
   // REQ-33 - REQ-38: progetto indicato, recente più nuovo o nessun progetto; il messaggio resta nella barra di stato.
   const start = await invoke<Launch>("start");
   if (start.path) await on.open(start.path);
-  if (!on.opened()) showEmpty({ pickSolution: () => on.pick("pick_solution"), pickFolder: () => on.pick("pick_folder") });
+  if (!on.opened()) showEmpty(on.pick);
   if (start.warning) on.status(start.warning);
   // REQ-39: progetti indicati da lanci successivi, nella stessa finestra.
   await setupRequests(async (l) => {

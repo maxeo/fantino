@@ -41,7 +41,7 @@
           </div>
         </aside>
         <div id="splitter"></div>
-        <section id="files"><div id="filetabs"></div><div id="notice" hidden></div><div id="content"><div id="editor"></div><div id="welcome" hidden><button id="welcome-solution">Apri soluzione...</button><button id="welcome-folder">Apri cartella...</button></div></div></section>
+        <section id="files"><div id="filetabs"></div><div id="notice" hidden></div><div id="content"><div id="editor"></div><div id="welcome" hidden><button id="welcome-open" title="Ctrl+O">Apri...</button></div></div></section>
       </div>
       <div id="history" hidden>
         <div class="edge-top"></div>
@@ -62,6 +62,19 @@
   <div id="corner"><div id="prompts"></div><div id="alert" hidden></div></div>
   <div id="projects" popover="manual"></div>
   <div id="names" hidden><input id="names-text" placeholder="Cerca un file per nome" spellcheck="false" autocomplete="off"><div id="names-list" hidden></div></div>
+  <dialog id="open" aria-label="Apri">
+    <div class="top">
+      <button id="open-up" title="Cartella superiore (Alt+freccia su)" aria-label="Cartella superiore"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 13.5v-11M3.5 7 8 2.5 12.5 7"/></svg></button>
+      <input id="open-path" aria-label="Percorso" spellcheck="false" autocomplete="off">
+      <input id="open-filter" placeholder="Filtra" spellcheck="false" autocomplete="off">
+    </div>
+    <div class="panes"><div id="open-tree"></div><div id="open-list" tabindex="0"></div></div>
+    <div class="bottom">
+      <label><input type="checkbox" id="open-hidden">Mostra nascosti</label>
+      <span id="open-error"></span>
+      <button id="open-ok" class="primary">Apri</button><button id="open-cancel">Annulla</button>
+    </div>
+  </dialog>
   <dialog id="search">
     <div class="bar">
       <textarea id="q" rows="1" placeholder="Cerca nei file (Maiusc+Invio per andare a capo)" spellcheck="false"></textarea>

@@ -11,17 +11,23 @@ In questa guida Maiusc e Shift sono lo stesso tasto.
 
 - Al primo avvio i progetti recenti sono quelli aperti di recente in Rider, se Rider è installato.
 - All'avvio Fantino riapre i progetti della volta precedente, ciascuno con le sue schede dei file.
-- Se non c'è nessun progetto da aprire, al centro compaiono i pulsanti «Apri soluzione...» e «Apri cartella...».
+- Se non c'è nessun progetto da aprire, al centro compare il pulsante «Apri...».
 - Per aprire un altro progetto premi «+» accanto alle schede dei progetti, oppure il pulsante a tre linee in alto a
   sinistra («Menu»).
-- «Apri soluzione...» mostra solo i file `.sln` e `.slnx`.
-- «Apri cartella...» apre la soluzione contenuta nella cartella, se c'è. Con più soluzioni apre la prima in ordine
-  alfabetico. Senza soluzione apre la cartella così com'è.
+- «Apri...» (Ctrl+O) mostra cartelle e file. A sinistra ci sono i tuoi posti e i dischi, a destra il contenuto della
+  cartella. In alto puoi scrivere o incollare un percorso, e nella casella «Filtra» parte del nome.
+- Doppio clic o Invio entra in una cartella, Backspace torna a quella superiore. «Apri» apre l'elemento scelto; se non
+  hai scelto nulla, la cartella mostrata. Le cartelle con una soluzione hanno la sua icona accanto al nome.
+- Di una cartella si apre la soluzione, se c'è. Con più soluzioni si apre la prima in ordine alfabetico.
+- Di un file che non è una soluzione si apre la sua cartella, e poi il file in una scheda.
+- Se la cartella fa parte di un repository Git più grande, o ne contiene altri, Fantino chiede quale aprire.
+- Su Windows, dal clic destro su un file `.sln` o `.slnx`, «Apri con» propone Fantino se lo hai installato con il
+  programma di installazione.
 
 ### Da riga di comando
 
-Non c'è ancora un programma di installazione: al posto di `fantino` scrivi il percorso completo dell'eseguibile, oppure
-aggiungi la sua cartella al PATH.
+Il programma di installazione di Windows aggiunge il comando `fantino` al PATH. Con la versione portatile
+scrivi il percorso completo dell'eseguibile, oppure aggiungi la sua cartella al PATH.
 
 - `fantino C:\progetti\Negozio\Negozio.sln` apre quella soluzione.
 - `fantino ~/progetti/Negozio` apre la cartella, o la soluzione che contiene.
@@ -424,6 +430,8 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Tasti | Cosa fanno |
 |---|---|
 | Ctrl+Shift+F | Cerca nei file |
+| Ctrl+O | Apri un progetto, una cartella o un file |
+| Ctrl+Shift+O | Progetti recenti |
 | Ctrl+Shift+N | Cerca un file per nome |
 | Ctrl+F | Cerca nel file |
 | Ctrl+R | Cerca e sostituisci nel file |

@@ -9,7 +9,7 @@ Nasce per chi trova troppo pesante un IDE completo quando deve solo consultare i
 
 ## Cosa funziona
 
-- Apertura di qualsiasi cartella, con l'albero dei file
+- Apertura di qualsiasi cartella con `Ctrl+O`, con l'albero dei file e la proposta di aprire il repository Git a cui appartiene
 - Creazione, rinomina, spostamento ed eliminazione nel Cestino di file e cartelle dall'albero; Git vede un file rinominato
 - Più progetti aperti in schede in una sola finestra, elenco dei recenti con ricerca
 - Barra di menu e scorciatoie come quelle di Rider; `Ctrl+Shift+T` riapre l'ultima scheda chiusa
@@ -32,7 +32,7 @@ Come si usa: [guida](docs/ux/guida.md).
 
 ## Cosa manca
 
-Mancano alcuni [requisiti](docs/spec/srs.md) della prima fase, segnati «(da fare)», come una finestra unica per aprire progetti e cartelle. Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
+Mancano alcuni [requisiti](docs/spec/srs.md) della prima fase, segnati «(da fare)», come le informazioni sui file che non sono testo. Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
 
 ## Piattaforme
 

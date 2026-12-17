@@ -20,6 +20,8 @@ import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
 import "./menu/clipboard";
 import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
+import { steps } from "./open/api";
+import { OpenDialog } from "./open/dialog";
 import { hideEmpty, lockControls } from "./projects/empty";
 import { ProjectMenu } from "./projects/menu";
 import { launch } from "./projects/launch";
@@ -158,7 +160,13 @@ const history = new HistoryPanel({
   openFile, status,
   back: () => files.focus(),
 });
-const projects = new ProjectMenu(() => repo?.project.path ?? "", (path) => void openProject(path));
+/** REQ-16: con un file qualsiasi si apre la sua cartella e poi il file. */
+const opening = new OpenDialog(async (path, file) => {
+  await openProject(path);
+  if (file && repo && !missing && steps(repo.project.root, file)) openFile(steps(repo.project.root, file)!.join("/"));
+});
+const pick = () => void opening.start();
+const projects = new ProjectMenu(() => repo?.project.path ?? "", (path) => void openProject(path), pick);
 const filter = new FilterBox({
   opened: () => {
     beforeFilter = { tree: tree.snapshot(), list: list.snapshot() };
@@ -446,9 +454,8 @@ function find(replace: boolean): void {
   markdownFind();
   files.find(replace);
 }
-setupAppMenu({
-  files, tabs,
-  pick: (command) => void projects.pick(command),
+const recentProjects = setupAppMenu({
+  files, tabs, pick,
   recents: (at, bar, onClose) => void projects.show(at, bar, onClose),
   usable: () => !!repo && !missing,
   search: openSearch, names: () => names.show(), find,
@@ -457,14 +464,12 @@ setupAppMenu({
   exit: () => void getCurrentWindow().close(),
 });
 setupKeys({
+  open: (recents) => (recents ? recentProjects() : pick()),
   search: openSearch,
   names: () => { if (repo && !missing) names.show(); },
   save: () => void files.saveAll().then(status),
-  reopen: () => void files.reopen(),
-  closeTab: () => void files.closeActive(),
-  find,
-  column: (changes) => void altKey(changes),
-  history: () => history.key(),
+  reopen: () => void files.reopen(), closeTab: () => void files.closeActive(), find,
+  column: (changes) => void altKey(changes), history: () => history.key(),
   git: (e) => gitView.key(e),
 });
 // La finestra non più attiva salva il testo delle schede.
@@ -488,8 +493,7 @@ await setupWindow(async () => {
 });
 await listen<boolean>("repo-changed", (e) => void switching.then(() => onChanged(e.payload)));
 await launch({
-  open: openProject, opened: () => !!repo, status,
-  pick: (command) => void projects.pick(command),
+  open: openProject, opened: () => !!repo, status, pick,
   // REQ-30: il percorso non esiste più, ma la sua scheda ha testo non salvato da poter ancora leggere.
   kept: (asked) => tabs.find(asked, (p) => !!files.keeps(p))?.path,
 });

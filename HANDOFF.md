@@ -23,9 +23,9 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 | 3. Branch | pubblicato con revisione (`dc3a5e9`) |
 | 4. Scarto e confronto affiancato | pubblicato con revisione (`2f62822`, `ef78dab`) |
 | 5. File dall'albero | pubblicato (`e83f1d9`), revisione pubblicata (`b790968`) |
-| 6. Cronologia | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
-| 7. Modifiche ad albero | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
-| 8. Scrittura nel testo | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
+| 6. Cronologia | pubblicato su `main`, provato su Windows e Ubuntu, con revisione |
+| 7. Modifiche ad albero | pubblicato su `main`, provato su Windows e Ubuntu, con revisione |
+| 8. Scrittura nel testo | pubblicato su `main`, provato su Windows e Ubuntu, con revisione |
 
 **Altre fasi:**
 - Fase 3: requisiti scritti, comprese impostazioni e aggiornamenti (REQ-419 - REQ-424). Il motore di build e avvio è scritto a metà in un worktree locale e non è committato.
@@ -37,7 +37,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 - l'ultima pubblicata è `v0.0.1-alpha.4`, con la vista Modifiche ad albero, gli aiuti per scrivere e i colori delle proprietà nel C#.
 
 **Requisiti segnati «(da fare)» il 17/12**, su richiesta dell'utente:
-- Apertura e file: «Apri...» unico con una finestra propria e l'albero dei dischi (Ctrl+O; Ctrl+Shift+O per i recenti), proposta di aprire il repository Git che contiene la cartella scelta, file non leggibili aperti in una scheda con informazioni per tipo.
+- File non leggibili aperti in una scheda con informazioni per tipo, anche nel confronto (REQ-103, REQ-189, REQ-165).
 - Albero e schede: icone dei gruppi di file (form, componenti, pagine, finestre), «Chiudi tutte» nel menu della scheda, Inizio e Fine e freccia destra nell'albero.
 - Impostazioni e aggiornamenti nella fase 3.
 
@@ -51,7 +51,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
 - Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (78 casi). I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (195 test). Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Test: `cargo test -p fantino-core` (201 test). Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Flusso per blocco, con autorizzazione permanente a commit e push:
@@ -80,8 +80,8 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 Si riprende solo quando lo dice l'utente.
 
-1. **Blocco 6 «Cronologia»:** prova su Ubuntu; misura di REQ-299 con commit, pull e push nella stessa sessione; se il genitore scelto dal dettaglio è escluso dai filtri, l'elenco tiene selezionato il commit di prima (REQ-265 non dice cosa fare). La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
-2. Prova su Ubuntu dei blocchi 7 e 8, poi i requisiti «(da fare)» della fase 1.
+1. **Blocco 6 «Cronologia»:** misura di REQ-299 con commit, pull e push nella stessa sessione; se il genitore scelto dal dettaglio è escluso dai filtri, l'elenco tiene selezionato il commit di prima (REQ-265 non dice cosa fare). La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
+2. Cronologia per la selezione (REQ-425 - REQ-427), poi i requisiti «(da fare)» della fase 1.
 3. Motore della fase 3: riprendere dal worktree locale.
 4. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
 
