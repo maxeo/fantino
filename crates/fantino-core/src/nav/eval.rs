@@ -42,6 +42,19 @@ impl Ctx<'_, '_> {
     fn local_type(&self, tok: u32) -> Ty {
         let Some(l) = self.locals.iter().find(|l| l.tok == tok) else { return Ty::Unknown };
         match (&l.ty, l.kind) {
+            (None, Kind::Parameter) => self.lambda_hint(tok as usize),
+            (None, Kind::Local) if l.init.is_some() && self.depth.get() < 4 => {
+                let (a, b) = l.init.unwrap();
+                self.depth.set(self.depth.get() + 1);
+                let v = self.eval(a as usize, b as usize, &self.scope_at(a as usize));
+                self.depth.set(self.depth.get() - 1);
+                // Un solo tipo: con più strade il tipo resta da scegliere al passo dopo.
+                match v.as_slice() {
+                    [Ty::External(_)] => Ty::Unknown,
+                    [t] => t.clone(),
+                    _ => v.into_iter().find(|t| matches!(t, Ty::Types(..))).map_or(Ty::Unknown, |t| if let Ty::Types(v, _) = t { Ty::Types(v, false) } else { t }),
+                }
+            }
             (_, Kind::TypeParameter) | (None, _) => Ty::Unknown,
             (_, Kind::LocalFunction) if !RETURN_TYPES => Ty::Unknown,
             (Some(t), _) => self.r.resolve_text(t, &self.scope_at(tok as usize)),
@@ -198,7 +211,7 @@ impl Ctx<'_, '_> {
     /// Tipi possibili del nome semplice in `i` usato come valore prima di un punto (REQ-539, REQ-557).
     fn value(&self, i: usize, name: &str, scope: &Scope) -> Vec<Ty> {
         match self.simple(i, name, None, scope) {
-            Hit::Local(tok) => vec![self.local_type(tok)],
+            Hit::Local(tok) => self.uncertain(vec![self.local_type(tok)], !matches!(self.local_type(tok), Ty::Types(_, false))),
             Hit::Decls(f) => {
                 let mut out: Vec<Ty> = f.cands.iter().map(|&d| self.member_type(d)).collect();
                 if !f.certain {
@@ -359,31 +372,32 @@ impl Ctx<'_, '_> {
                 } else {
                     (None, n + 1)
                 };
+                // Tipi del progetto noti solo come indizio: se il membro non è lì, restano validi
+                // per il passo dopo (`comp.Instance.X` con `comp` da `Render<T>()`).
+                let hints: Vec<Ty> = tys.iter().filter(|t| matches!(t, Ty::Types(v, false) if r.members(v, name).0.is_empty())).cloned().collect();
                 let hit = self.on_types(&tys, name, open, scope);
                 tys = match hit {
-                    Hit::Decls(f) => {
-                        let mut v: Vec<Ty> = f.cands.iter().map(|&d| self.member_type(d)).collect();
-                        if !f.certain {
-                            v = v.into_iter().map(|t| if let Ty::Types(v, _) = t { Ty::Types(v, false) } else { t }).collect();
-                        }
-                        v.dedup();
-                        v
-                    }
+                    Hit::Decls(f) => self.uncertain(f.cands.iter().map(|&d| self.member_type(d)).collect(), f.certain),
                     _ => match tys.first() {
                         Some(Ty::Namespace(ns)) if open.is_none() => {
                             let full = format!("{ns}.{name}");
                             vec![if r.is_namespace(&full) { Ty::Namespace(full) } else { Ty::External(name.to_string()) }]
                         }
+                        Some(Ty::External(_) | Ty::Unknown) if self.is(n + 1, "<") => self.type_arg_hints(n, scope),
                         Some(Ty::External(_)) => vec![Ty::External(name.to_string())],
                         _ => vec![Ty::Unknown],
                     },
                 };
+                if !hints.is_empty() && tys.contains(&Ty::Unknown) {
+                    tys.extend(hints);
+                    tys.dedup();
+                }
                 k = next;
             } else if t.is("[") {
                 let c = matching(&self.s.toks, k);
                 let hit = self.on_types(&tys, "this", None, scope);
                 tys = match hit {
-                    Hit::Decls(f) => f.cands.iter().map(|&d| self.member_type(d)).collect(),
+                    Hit::Decls(f) => self.uncertain(f.cands.iter().map(|&d| self.member_type(d)).collect(), f.certain),
                     _ => vec![Ty::Unknown],
                 };
                 k = c + 1;
@@ -399,17 +413,82 @@ impl Ctx<'_, '_> {
         tys
     }
 
+    /// Parametro di lambda senza tipo: se la lambda sta negli argomenti di un metodo generico
+    /// (`Render<T>(p => p.X)`), i tipi tra `<>` sono un indizio possibile; altrimenti sconosciuto.
+    fn lambda_hint(&self, tok: usize) -> Ty {
+        let toks = &self.s.toks;
+        let mut i = tok;
+        while let Some(p) = self.enclosing(i, "(", ")") {
+            if p >= 2 && toks[p - 1].is(">") {
+                let mut depth = 0;
+                let mut q = p - 1;
+                while q > 0 {
+                    if toks[q].is(">") {
+                        depth += 1;
+                    } else if toks[q].is("<") {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else if !(toks[q].ident() || toks[q].is(",") || toks[q].is(".") || toks[q].is("?") || toks[q].is("[") || toks[q].is("]")) {
+                        break;
+                    }
+                    q -= 1;
+                }
+                if depth == 0 && q > 0 && self.ident(q - 1) && generic_in_expr(toks, q) == Some(p) {
+                    let hints: Vec<Ty> = self.type_arg_hints(q - 1, &self.scope_at(tok)).into_iter().filter(|t| matches!(t, Ty::Types(..))).collect();
+                    if let Some(h) = hints.into_iter().next() {
+                        return h;
+                    }
+                }
+            }
+            i = p;
+        }
+        Ty::Unknown
+    }
+
+    /// Metodo generico esterno (`GetService<T>()`, `Render<T>()`): il risultato è spesso legato
+    /// ai tipi tra `<>`, che diventano un indizio possibile accanto al tipo sconosciuto.
+    fn type_arg_hints(&self, i: usize, scope: &Scope) -> Vec<Ty> {
+        let toks = &self.s.toks;
+        let mut out = vec![];
+        let mut k = i + 2;
+        while let Some(e) = parse_type(toks, k) {
+            if let Ty::Types(v, _) = self.r.resolve_text(&text(toks, k, e), scope) {
+                out.push(Ty::Types(v, false));
+            }
+            if !self.is(e, ",") {
+                break;
+            }
+            k = e + 1;
+        }
+        out.push(Ty::Unknown);
+        out
+    }
+
+    /// Tipi di un membro trovato solo come possibile: il membro vero può essere un altro,
+    /// quindi resta aperta anche la strada del tipo sconosciuto e un tipo esterno non chiude la catena.
+    fn uncertain(&self, v: Vec<Ty>, certain: bool) -> Vec<Ty> {
+        let mut v: Vec<Ty> = if certain {
+            v
+        } else {
+            v.into_iter()
+                .filter_map(|t| match t {
+                    Ty::Types(v, _) => Some(Ty::Types(v, false)),
+                    Ty::External(_) | Ty::Unknown => None,
+                    t => Some(t),
+                })
+                .chain([Ty::Unknown])
+                .collect()
+        };
+        v.dedup();
+        if v.is_empty() { vec![Ty::Unknown] } else { v }
+    }
+
     /// Tipo restituito da una chiamata.
     fn called(&self, hit: Hit) -> Vec<Ty> {
         match hit {
-            Hit::Decls(f) if RETURN_TYPES => {
-                let mut v: Vec<Ty> = f.cands.iter().map(|&d| self.member_type(d)).collect();
-                if !f.certain {
-                    v = v.into_iter().map(|t| if let Ty::Types(v, _) = t { Ty::Types(v, false) } else { t }).collect();
-                }
-                v.dedup();
-                if v.is_empty() { vec![Ty::Unknown] } else { v }
-            }
+            Hit::Decls(f) if RETURN_TYPES => self.uncertain(f.cands.iter().map(|&d| self.member_type(d)).collect(), f.certain),
             Hit::Local(tok) if RETURN_TYPES => vec![self.local_type(tok)],
             _ => vec![Ty::Unknown],
         }
@@ -452,7 +531,7 @@ impl Ctx<'_, '_> {
             }
             return Hit::Decls(f);
         }
-        if unknown && tys.iter().all(|t| matches!(t, Ty::Unknown)) {
+        if unknown {
             // Tipo sconosciuto: tutti i membri con quel nome dei progetti visibili (REQ-539).
             let all: Vec<D> = r
                 .idx

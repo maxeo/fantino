@@ -128,6 +128,20 @@ class Rami
 }
 "#;
 
+const INDIZI: &str = r#"using Sistema.Dati;
+namespace Sistema.Web;
+class Indizi
+{
+    void M(Banco b)
+    {
+        var o = Ordine.Crea();
+        var t = o.Totale;
+        var comp = b.Render<Ordine>(p => p.Numero);
+        var n = comp.Instance.Nota;
+    }
+}
+"#;
+
 fn base() -> Progetto {
     progetto(
         "regole",
@@ -140,6 +154,7 @@ fn base() -> Progetto {
             ("Web/Servizio.cs", SERVIZIO),
             ("Web/UsaIsolato.cs", USA_ISOLATO),
             ("Web/Rami.cs", IF),
+            ("Web/Indizi.cs", INDIZI),
             ("Isolato/Isolato.csproj", ISOLATO_CSPROJ),
             ("Isolato/SoloQui.cs", ISOLATO),
         ],
@@ -218,6 +233,11 @@ fn regole_di_risoluzione_csharp() {
         ("Dati/Ordine.cs", "Numero = |numero;", "certo Dati/Ordine.cs:18 Parameter"),
         // REQ-538 passo 1: tipo annidato.
         ("Dati/Altro.cs", "public |Annidato Crea", "certo Dati/Altro.cs:16 Class"),
+        // REQ-539: `var` con una chiamata del progetto prende il tipo restituito.
+        ("Web/Indizi.cs", "o.|Totale", "certo Dati/Ordine.cs:10 Property"),
+        // Metodo generico esterno: i tipi tra `<>` sono un indizio possibile, anche per le lambda.
+        ("Web/Indizi.cs", "p => p.|Numero", "possibile Dati/Ordine.cs:4 Property"),
+        ("Web/Indizi.cs", "comp.Instance.|Nota", "possibile Dati/Ordine.Parte.cs:4 Property"),
     ];
     let mut errori = vec![];
     for (file, segno, atteso) in casi {

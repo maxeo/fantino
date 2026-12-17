@@ -12,6 +12,8 @@ pub(crate) struct Ctx<'a, 'i> {
     pub s: &'a Syntax<'a>,
     pub razor: Option<&'a RazorInfo>,
     pub locals: Vec<Local>,
+    /// Profondità delle valutazioni annidate degli inizializzatori, contro i cicli.
+    pub depth: std::cell::Cell<u8>,
 }
 
 /// Tipo evidente di un argomento (REQ-540): letterali, `new T(...)`, variabili con il tipo scritto.
@@ -28,7 +30,7 @@ pub(crate) enum Arg {
 
 impl<'a, 'i> Ctx<'a, 'i> {
     pub fn new(r: &'a Resolver<'i>, file: u32, src: &'a str, s: &'a Syntax<'a>, razor: Option<&'a RazorInfo>) -> Self {
-        Ctx { r, file, src, s, razor, locals: locals(s) }
+        Ctx { r, file, src, s, razor, locals: locals(s), depth: Default::default() }
     }
 
     pub fn t(&self, i: usize) -> Option<&Tok<'a>> {

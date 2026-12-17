@@ -36,7 +36,7 @@ impl Ctx<'_, '_> {
     }
 
     /// Parentesi aperta, non chiusa, che contiene `i`.
-    fn enclosing(&self, i: usize, open: &str, close: &str) -> Option<usize> {
+    pub(super) fn enclosing(&self, i: usize, open: &str, close: &str) -> Option<usize> {
         let mut depth = 0i32;
         let mut j = i;
         while j > 0 {

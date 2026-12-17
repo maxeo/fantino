@@ -14,6 +14,8 @@ pub(crate) struct Local {
     pub scope: (u32, u32),
     /// Visibile anche prima della dichiarazione: funzioni locali, parametri e parametri di tipo.
     pub anywhere: bool,
+    /// Inizializzatore di un `var` senza tipo evidente, valutato solo se serve.
+    pub init: Option<(u32, u32)>,
 }
 
 struct Scan<'s, 'a> {
@@ -30,11 +32,11 @@ pub(crate) fn locals(s: &Syntax) -> Vec<Local> {
             let d = &s.decls[b.owner as usize];
             let whole = (d.span.0, to as u32);
             for p in &d.params {
-                sc.out.push(Local { tok: p.tok, kind: Kind::Parameter, ty: Some(p.ty.clone()), scope: whole, anywhere: true });
+                sc.out.push(Local { tok: p.tok, kind: Kind::Parameter, ty: Some(p.ty.clone()), scope: whole, anywhere: true, init: None });
             }
             for c in &s.decls[b.owner as usize + 1..d.end as usize] {
                 if c.parent == b.owner && c.kind == Kind::TypeParameter {
-                    sc.out.push(Local { tok: c.tok, kind: Kind::TypeParameter, ty: None, scope: whole, anywhere: true });
+                    sc.out.push(Local { tok: c.tok, kind: Kind::TypeParameter, ty: None, scope: whole, anywhere: true, init: None });
                 }
             }
         }
@@ -55,7 +57,7 @@ impl<'a> Scan<'_, 'a> {
         if self.toks[tok].t == "_" {
             return;
         }
-        self.out.push(Local { tok: tok as u32, kind, ty, scope: (scope.0 as u32, scope.1 as u32), anywhere });
+        self.out.push(Local { tok: tok as u32, kind, ty, scope: (scope.0 as u32, scope.1 as u32), anywhere, init: None });
     }
 
     /// Fine di un'istruzione che inizia in `k`, per la visibilità delle variabili dichiarate nell'intestazione.
@@ -294,8 +296,12 @@ impl<'a> Scan<'_, 'a> {
         loop {
             let ty = if written == "var" && self.is(k + 1, "=") { self.inferred(k + 1, end) } else { Some(written.clone()) };
             let ty = ty.filter(|t| t != "var");
+            let open = ty.is_none() && written == "var";
             self.add(k, Kind::Local, ty, (k, end), false);
             let e = if self.is(k + 1, "=") { self.expr_end(k + 2, end, true) } else { k + 1 };
+            if open && e > k + 2 && let Some(l) = self.out.last_mut().filter(|l| l.tok as usize == k) {
+                l.init = Some(((k + 2) as u32, e as u32));
+            }
             if self.is(e, ",") && self.ident(e + 1) {
                 k = e + 1;
             } else {
