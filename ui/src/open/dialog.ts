@@ -48,6 +48,11 @@ export class OpenDialog {
       this.draw(now?.hidden && !this.hidden.checked ? undefined : now?.name);
     };
     this.filter.oninput = () => this.draw();
+    // Scrivendo un altro percorso, quello chiesto prima non conta più.
+    this.path.oninput = () => {
+      this.turn++;
+      this.say("");
+    };
     this.up.onclick = () => this.goUp();
     this.ok.onclick = () => void this.accept(this.shown[this.at]);
     el("open-cancel").onclick = () => this.dialog.close();

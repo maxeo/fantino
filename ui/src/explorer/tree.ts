@@ -100,11 +100,14 @@ export class Tree {
 
   /** Una riga chiusa o fuori indice può esistere ancora; una eliminata non determina più l'ambito. */
   private checkSelection(): void {
-    const { selected, nodes } = this;
-    const path = /^(?:file|dir):(.+)$/.exec(selected)?.[1];
-    if (!path || nodes.repo.files.some((p) => p === path || p.startsWith(path + "/"))) return;
-    void filesExist(nodes.repo.project.root, [path]).then(([exists]) => {
-      if (!exists && this.nodes === nodes && this.selected === selected) this.selected = "";
+    const { nodes } = this;
+    const known = new Set([...nodes.repo.files, ...nodes.folders]);
+    const doubt = this.picks.all.filter(([, path]) => !known.has(path));
+    if (!doubt.length) return;
+    void filesExist(nodes.repo.project.root, doubt.map(([, path]) => path)).then((exist) => {
+      if (this.nodes !== nodes) return;
+      this.picks.drop(doubt.filter((_, i) => !exist[i]).map(([key]) => key));
+      this.paintSelection();
     }).catch(() => {});
   }
 
@@ -358,7 +361,9 @@ export class Tree {
 
   /** Maiusc+clic e Maiusc+frecce: le righe da quella di partenza a `to`. */
   private extend(to: number): void {
-    const from = Math.max(0, this.index(this.picks.anchor));
+    const from = this.index(this.picks.anchor);
+    // La riga di partenza può essere nascosta dal filtro o dalla cartella chiusa.
+    if (from < 0) return this.select(to);
     const keys = [];
     for (let i = Math.min(from, to); i <= Math.max(from, to); i++) keys.push(this.rows.item(i)!.node.key);
     this.picks.range(keys, this.rows.item(to)!.node.key);

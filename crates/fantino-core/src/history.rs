@@ -203,16 +203,8 @@ fn read(s: &Shared, env: &Env, root: &Path, q: &Query, on: &impl Fn(Progress)) -
     let start = if q.lines.is_some() { "%x00" } else { "" };
     c.arg(format!("--format={start}{FORMAT}{}", if words.is_empty() { "" } else { "%x00%ae" }));
     if let (Some(l), Some(path)) = (&q.lines, q.paths.first()) {
-        let (rev, l) = match output(env, root, &["rev-parse", "HEAD"]).map(|h| h.trim().to_string()) {
-            // I numeri valgono per il commit in cui si sono scelte: dopo un altro commit si ritrovano in quello.
-            Some(now) if now != l.rev => {
-                let moved = diff(env, root, &format!("{now}:./{path}"), &format!("{}:./{path}", l.rev)).and_then(|d| old_lines(&d, l.from, l.to));
-                moved.map_or((l.rev.clone(), (l.from, l.to)), |m| (now, m))
-            }
-            _ => (l.rev.clone(), (l.from, l.to)),
-        };
-        let rev = crate::blame::checked(&rev)?;
-        c.args(["--relative", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", &format!("-L{},{}:{path}", l.0, l.1), rev, "--"]);
+        let (path, from, to) = moved(env, root, path, l).ok_or("Le righe scelte non ci sono più nell'ultimo commit")?;
+        c.args(["--relative", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", &format!("-L{from},{to}:{path}"), "HEAD", "--"]);
         return run(s, c, words, true, on);
     }
     if q.paths.len() == 1 && !q.folder {
@@ -344,7 +336,8 @@ fn changed(patch: &[u8]) -> (Vec<u8>, Option<usize>) {
     let mut lines = patch.split(|b| *b == b'\n');
     // Un percorso con spazi è seguito da una tabulazione.
     let path = lines.find_map(|l| l.strip_prefix(b"+++ b/")).map(|p| p.strip_suffix(b"\t").unwrap_or(p));
-    let line = lines.find_map(|l| hunk(&String::from_utf8_lossy(l))).map(|h| h.2.max(1));
+    // Con `-L` le differenze cominciano dalla prima riga scelta, anche se quella non è cambiata.
+    let line = lines.find_map(|l| hunk(&String::from_utf8_lossy(l))).map(|h| (h.2 + lines.take_while(|l| l.first() == Some(&b' ')).count()).max(1));
     path.map_or_else(Default::default, |p| (p.to_vec(), line))
 }
 
@@ -385,10 +378,25 @@ fn old_lines(diff: &str, from: usize, to: usize) -> Option<(usize, usize)> {
     (first <= last && last > 0).then_some((first, last))
 }
 
+/// Percorso e righe nell'ultimo commit di quelle scelte in `l.rev`, anche se intanto il file ha cambiato nome.
+fn moved(env: &Env, root: &Path, path: &str, l: &Lines) -> Option<(String, usize, usize)> {
+    let rev = crate::blame::checked(&l.rev).ok()?;
+    if output(env, root, &["rev-parse", "HEAD"])?.trim() == rev {
+        return Some((path.into(), l.from, l.to));
+    }
+    let now = if committed(env, root, path) { path.to_string() } else {
+        let renamed = output(env, root, &["diff", "--no-ext-diff", "-M", "--diff-filter=R", "--name-status", "--relative", "-z", rev, "HEAD", "--"])?;
+        let names: Vec<&str> = renamed.split('\0').collect();
+        names.chunks_exact(3).find(|c| c[1] == path)?[2].to_string()
+    };
+    let (from, to) = old_lines(&diff(env, root, &format!("HEAD:./{now}"), &format!("{rev}:./{path}"))?, l.from, l.to)?;
+    Some((now, from, to))
+}
+
 /// Righe dell'ultimo commit che corrispondono a quelle scelte nel file su disco (REQ-425); `old` è il nome nel commit.
 pub fn lines(env: &Env, root: &Path, old: &str, path: &str, from: usize, to: usize) -> Result<Option<Lines>, String> {
     let rev = output(env, root, &["rev-parse", "-q", "--verify", "HEAD"]).ok_or("Nessun commit")?.trim().to_string();
-    let d = diff(env, root, &format!("{rev}:./{old}"), path).ok_or("Impossibile confrontare il file con l'ultimo commit")?;
+    let d = diff(env, root, &format!("{rev}:./{old}"), &format!("./{path}")).ok_or("Impossibile confrontare il file con l'ultimo commit")?;
     Ok(old_lines(&d, from, to).map(|(from, to)| Lines { rev, from, to }))
 }
 

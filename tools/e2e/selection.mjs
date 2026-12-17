@@ -155,6 +155,17 @@ await launchApp({ repo, out, data: join(base, "dati") }, async ({ js, until, key
   await eq("REQ-426 una freccia torna a una riga", `picked()`, "nuovo.txt");
   await js(`press("Officina", { ctrlKey: true })`);
   await eq("REQ-426 la radice non si aggiunge", `picked()`, "nuovo.txt");
+  await js(`press("Officina", { shiftKey: true })`);
+  await eq("REQ-426 un intervallo fino alla radice sceglie solo lei", `picked()`, "Officina");
+  write("di troppo.txt", "x\n");
+  await until(`!!row("di troppo.txt")`);
+  await js(`press("di troppo.txt"); press("altro.txt", { ctrlKey: true })`);
+  rmSync(join(repo, "di troppo.txt"));
+  await until(`!row("di troppo.txt")`);
+  await sleep(300);
+  await js(`context(row("altro.txt"))`);
+  check("REQ-426 un elemento eliminato esce dalla scelta", (await js(`menu()`)).includes("Rinomina..."), await js(`menu().join()`));
+  await key("Escape");
   await js(`context(row("altro.txt"))`);
   check("REQ-426 su un elemento non scelto il menu è il suo", (await js(`menu()`)).includes("Rinomina..."));
   await key("Escape");

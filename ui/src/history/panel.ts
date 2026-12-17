@@ -39,6 +39,8 @@ export class HistoryPanel {
   private stamp = "";
   private stampRequest = 0;
   private timer = 0;
+  /** Ultima cronologia chiesta: una selezione che arriva dopo un'altra richiesta non conta più. */
+  private asked = 0;
 
   constructor(private on: HistoryEvents) {
     this.commits = new Commits(el("history-list"), (c) => void this.chosen(c));
@@ -74,6 +76,7 @@ export class HistoryPanel {
 
   /** Nuovo progetto attivo: ogni progetto comincia dalla cronologia completa del branch corrente. */
   enter(): void {
+    this.asked++;
     this.all = false;
     this.of = undefined;
     this.find.value = "";
@@ -122,6 +125,7 @@ export class HistoryPanel {
     el("strip-history").classList.toggle("on", open);
     localStorage.setItem(OPEN, open ? "1" : "0");
     if (open) return this.load(false);
+    this.asked++;
     clearTimeout(this.timer);
     this.commits.close();
     this.commits.selected = "";
@@ -130,6 +134,7 @@ export class HistoryPanel {
 
   /** Apre il pannello sulla cronologia di file, cartelle o righe, o su quella completa. */
   private restrict(of?: Of): void {
+    this.asked++;
     this.of = of;
     // Git segue le righe da un solo commit.
     if (of?.lines) this.all = false;
@@ -226,15 +231,16 @@ export class HistoryPanel {
   private async selection(path: string, [from, to]: [number, number]): Promise<void> {
     const root = this.on.root();
     if (!root) return;
+    const asked = ++this.asked;
     const old = this.committedName(path);
     try {
       const problem = await this.on.save(path);
       const lines = problem ? null : await historyLines(root, old, path, from, to);
-      if (root !== this.on.root()) return;
+      if (asked !== this.asked) return;
       if (!lines) return this.on.status(problem ?? "Le righe scelte non sono ancora in nessun commit");
       this.restrict({ paths: [old], folder: false, lines, label: from === to ? `Riga ${from}` : `Righe ${from}-${to}` });
     } catch (e) {
-      this.on.status(String(e));
+      if (asked === this.asked) this.on.status(String(e));
     }
   }
 

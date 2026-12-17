@@ -247,6 +247,17 @@ await launchApp({ repo: join(base, "Primo"), out, data: join(base, "dati") }, as
   check("REQ-16 la scelta annullata non apre nulla nella finestra dopo", await js(`opened() && !asked() && project() === "lavoro"`));
   await key("Escape");
 
+  await open();
+  await js(`hold((r) => r?.name === "leggimi.md"); qs("#open-path").value = ${JSON.stringify(join(officina, "leggimi.md"))}; qs("#open-path").focus()`);
+  await key("Enter");
+  await until(`!!window.release`);
+  await js(`qs("#open-path").value = ""`);
+  await cdp("Input.insertText", { text: "altro" });
+  await js(`release()`);
+  await sleep(300);
+  await eq("REQ-16 scrivendo un altro percorso, la risposta al primo non lo cancella", `qs("#open-path").value + "|" + document.activeElement.id`, "altro|open-path");
+  await key("Escape");
+
   // Scorciatoie e menu.
   await key("o", { ctrl: true, shift: true });
   await until(`qs("#projects").matches(":popover-open") && document.activeElement.className === "find"`);

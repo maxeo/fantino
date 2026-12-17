@@ -42,9 +42,23 @@ export class Picks {
     if (keys.size) this.set(keys, keys.has(key) ? key : [...keys].pop()!, key);
   }
 
-  /** Righe di un intervallo che finisce in `active`. */
+  /** Righe di un intervallo che finisce in `active`; una riga che non si sceglie insieme ad altre resta da sola. */
   range(keys: string[], active: string): void {
-    this.set(new Set(keys.filter(several)), active, this.anchor);
+    if (!several(active)) this.active = active;
+    else this.set(new Set(keys.filter(several)), active, this.anchor);
+  }
+
+  /** Percorsi di file e cartelle scelti, con le loro chiavi. */
+  get all(): [string, string][] {
+    return (this.many ? [...this.keys] : [this.now]).filter((k) => several(k)).map((k) => [k, k.slice(k.indexOf(":") + 1)]);
+  }
+
+  /** Toglie gli elementi eliminati. */
+  drop(gone: string[]): void {
+    const keys = new Set([...this.keys].filter((k) => !gone.includes(k)));
+    const active = gone.includes(this.now) ? [...keys].pop() ?? "" : this.now;
+    if (this.many) this.set(keys, active, gone.includes(this.anchor) ? active : this.anchor);
+    else this.active = active;
   }
 
   private set(keys: Set<string>, active: string, anchor: string): void {

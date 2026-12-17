@@ -195,3 +195,34 @@ fn lists_commits_of_several_elements() {
     let rows = list(&r, &r.dir, Query { paths: vec!["uno.txt".into(), "src".into()], folder: true, ..Query::default() }).1;
     assert_eq!(subjects(&rows), ["tre", "uno"]);
 }
+
+/// Righe ritrovate dopo un cambio di nome, confronto sulla riga cambiata, nomi che sembrano argomenti di Git.
+#[test]
+fn selected_lines_survive_renames_and_odd_names() {
+    let r = repo("storia-righe-nomi");
+    // Git riconosce il cambio di nome se il resto del file è uguale.
+    let rest = (1..30).map(|i| format!("riga {i}\n")).collect::<String>();
+    for name in ["HEAD", "-u", "a.txt"] {
+        r.write(name, &format!("a\nb\nc\nd\n{rest}"));
+    }
+    commit(&r, "nascono");
+    for name in ["HEAD", "-u", "a.txt"] {
+        r.write(name, &format!("a\nb\nC\nd\n{rest}"));
+    }
+    commit(&r, "cambia c");
+    let query = |path: &str, l| Query { paths: vec![path.into()], lines: l, ..Query::default() };
+    for name in ["HEAD", "-u"] {
+        let l = lines(&r.env, &r.dir, name, name, 2, 4).unwrap();
+        let rows = list(&r, &r.dir, query(name, l)).1;
+        assert_eq!(rows.iter().map(|x| x.line).collect::<Vec<_>>(), [Some(3), Some(2)], "{name}");
+    }
+    let chosen = lines(&r.env, &r.dir, "a.txt", "a.txt", 3, 3).unwrap();
+    r.git(&["mv", "a.txt", "b.txt"]);
+    commit(&r, "nome");
+    r.write("b.txt", &format!("sopra\na\nb\nCC\nd\n{rest}"));
+    commit(&r, "ancora c");
+    assert_eq!(subjects(&list(&r, &r.dir, query("a.txt", chosen.clone())).1), ["ancora c", "cambia c", "nascono"]);
+    r.git(&["rm", "-q", "b.txt"]);
+    commit(&r, "tolto");
+    assert!(list(&r, &r.dir, query("a.txt", chosen)).2.error.is_some_and(|e| e.contains("non ci sono più")));
+}
