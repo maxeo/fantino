@@ -50,7 +50,8 @@ aggiungi la sua cartella al PATH.
 
 - Ogni progetto aperto ha una scheda nella riga in alto. Fai clic su una scheda per cambiare progetto.
 - La scheda attiva mostra il branch Git accanto al nome e, se ci sono, i commit da inviare («↑2») e da ricevere
-  («↓3»). Un clic sul branch apre il menu del branch con «Pull», «Push...», «Fetch» e «Commit...».
+  («↓3»). Un clic sul branch apre il menu del branch con le azioni Git e
+  l'elenco dei branch.
 - Mentre in un progetto è in corso un'operazione Git, la sua scheda mostra un segno di attività.
 - Tornando su un progetto ritrovi vista, cartelle aperte, schede dei file e posizione nel testo.
 - Cambiando progetto il testo delle schede si salva.
@@ -255,7 +256,7 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
   quel progetto.
 - Se il progetto non ha modifiche, la vista dice «Nessuna modifica nel progetto corrente».
 
-## Commit, pull e push
+## Commit, pull, push e branch
 
 ### Scegliere i file e fare il commit
 
@@ -303,6 +304,20 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 - Durante il push la barra di stato mostra «Push in corso...» e «Annulla». Intanto puoi lavorare e cambiare progetto.
 - Se passi a un altro progetto, la barra di stato indica a quale progetto si riferisce l'esito dell'operazione,
   per esempio «Officina - Commit 3f2a1bc: 4 file».
+
+### Branch
+
+- Fai clic sul nome del branch nella scheda del progetto. Sotto le azioni ci sono i branch locali, con quello corrente
+  segnato da una spunta, e quelli remoti. Scrivi in «Cerca branch» per filtrarli, anche con più parole.
+- Un clic, o Invio, su un branch locale passa a quel branch. Prima Fantino salva i file aperti.
+- Le modifiche non committate restano nei file. Se il cambio ne sovrascriverebbe una, il branch non cambia e il riquadro
+  elenca i file.
+- Un clic su un branch remoto crea il branch locale collegato e ci passa; se c'è già, passa a quello.
+- «Nuovo branch...» crea un branch dal commit in cui ti trovi. Togli la spunta da «Passa al nuovo branch» per restare
+  dove sei.
+- Se al posto del nome c'è un codice, per esempio `3f2a1bc`, non sei su un branch. Se lì hai fatto dei commit, prima di
+  cambiare branch Fantino li elenca: «Crea un branch...» li conserva, «Cambia comunque» li lascia senza nome.
+- Fantino non rinomina e non elimina i branch.
 
 ### Password e domande di Git
 
@@ -369,7 +384,7 @@ Ctrl+D e Ctrl+G non fanno nulla: in Rider hanno funzioni che Fantino non ha anco
 ## Cosa Fantino non fa ancora
 
 - Creare, rinominare, spostare o eliminare file e cartelle.
-- Cambio e creazione dei branch, cronologia di Git.
+- Cronologia di Git, rinomina ed eliminazione dei branch.
 - Risolvere i conflitti di un merge.
 - Scartare le modifiche di un file.
 - Confronto affiancato.
@@ -459,6 +474,12 @@ cima al file.
 - «I commit ricevuti sono in conflitto con i tuoi»: le stesse righe sono cambiate da tutte e due le parti. Fai il merge
   con un altro programma, per esempio Rider o il terminale.
 - «Per unire i commit ricevuti con i tuoi serve Git 2.38 o successivo»: aggiorna Git.
+
+### «Cambio di branch non fatto»
+
+- «Ha versioni diverse di file che hai modificato»: fai il commit di quei file, poi riprova.
+- «Esiste già un branch locale non collegato»: c'è un tuo branch con lo stesso nome di quello remoto, ma è un altro.
+- «È già aperto in un'altra cartella»: il branch è in uso in un'altra cartella di lavoro creata con `git worktree`.
 
 ### «Il branch remoto non esiste più»
 

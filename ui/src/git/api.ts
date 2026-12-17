@@ -45,6 +45,23 @@ export type PullError =
 /** Avanzamento del pull: percentuale del download, poi l'aggiornamento dei file. */
 export type PullStep = { percent: number } | "merging";
 
+export interface Branches {
+  /** Vuoto con HEAD staccato. */
+  current: string;
+  locals: { name: string; upstream: string | null; ahead: number; behind: number }[];
+  remotes: string[];
+}
+export type Target = { kind: "local" | "remote"; name: string };
+export interface Switched { name: string; created: boolean; behind: number; kept: boolean }
+export type BranchError =
+  | { kind: "operation"; name: string } | { kind: "locked" } | { kind: "moved" } | { kind: "invalid" }
+  | { kind: "touched"; files: string[] }
+  | { kind: "notLinked"; name: string; remote: string }
+  | { kind: "orphans"; commits: PushLine[]; total: number }
+  | { kind: "elsewhere"; name: string; path: string }
+  | { kind: "exists"; name: string }
+  | { kind: "failed"; message: string; details: string };
+
 /** Domanda di Git per la finestra «Git chiede una risposta» (REQ-202). */
 export interface Prompt { id: number; root: string; project: string; text: string; hidden: boolean }
 
@@ -72,6 +89,13 @@ export function gitPull(root: string, project: string, step: (s: PullStep) => vo
   channel.onmessage = step;
   return invoke<Pulled>("git_pull", { root, project, progress: channel });
 }
+
+/** `sync`: anche branch remoti collegati e numeri, più lenti da leggere. */
+export const gitBranches = (root: string, sync: boolean) => invoke<Branches>("git_branches", { root, sync });
+export const gitSwitch = (root: string, project: string, target: Target, leave: boolean) =>
+  invoke<Switched>("git_switch", { root, project, target, leave });
+export const gitNewBranch = (root: string, project: string, name: string, go: boolean) =>
+  invoke<void>("git_new_branch", { root, project, name, switch: go });
 
 /** Testo della barra e dei suggerimenti di REQ-198. */
 export const operationText = (name: string) =>

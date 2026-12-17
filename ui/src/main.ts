@@ -26,7 +26,7 @@ import { NameSearch } from "./search/names";
 import { scopesOf } from "./search/scope";
 import { setupWindow } from "./window";
 
-const NO_STATUS: Status = { branch: "", detached: false, upstream: null, gone: false, ahead: 0, behind: 0, remotes: [], operation: null, changes: [] };
+const NO_STATUS: Status = { branch: "", detached: false, commit: "", upstream: null, gone: false, ahead: 0, behind: 0, remotes: [], operation: null, changes: [] };
 
 /** Come si era lasciato un progetto aperto in un'altra scheda; le schede dei file le ricorda `Files`. */
 interface Left { view: string; projectView: string; all: boolean; tree: TreeState; list: ChangesState }

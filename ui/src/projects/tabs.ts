@@ -15,10 +15,10 @@ export interface TabsEvents {
 }
 
 /** Branch e commit da inviare e da ricevere (REQ-233). */
-export interface Sync { branch: string; upstream: string | null; ahead: number; behind: number }
+export interface Sync { branch: string; detached?: boolean; commit?: string; upstream: string | null; ahead: number; behind: number }
 
 /** Suggerimento dei numeri, per esempio «2 commit da inviare a origin/main, 3 da ricevere». */
-export function syncTitle(s: Sync): string {
+export function syncTitle(s: Pick<Sync, "upstream" | "ahead" | "behind">): string {
   const out = s.ahead ? `${s.ahead} commit da inviare a ${s.upstream}` : "";
   const ins = s.behind ? (out ? `${s.behind} da ricevere` : `${s.behind} commit da ricevere da ${s.upstream}`) : "";
   return [out, ins].filter(Boolean).join(", ");
@@ -118,8 +118,11 @@ export class Tabs {
       tab.className = on ? "tab on" : "tab";
       tab.title = t.path;
       tab.append(avatar(t.name), span("name", t.name));
-      if (on && this.sync.branch) {
-        const b = span("branch", this.sync.branch);
+      // REQ-250: con HEAD staccato c'è il codice breve del commit.
+      const commit = this.sync.detached && this.sync.commit;
+      if (on && (this.sync.branch || commit)) {
+        const b = span(commit ? "branch detached" : "branch", commit || this.sync.branch);
+        if (commit) b.title = `Non sei su un branch: commit ${commit}`;
         b.onclick = (e) => { e.stopPropagation(); this.on.branch(b); };
         tab.append(b);
         // Un valore zero non compare; senza branch remoto collegato non ci sono numeri.

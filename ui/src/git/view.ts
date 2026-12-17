@@ -3,10 +3,12 @@
 import { type Change, type Status, el } from "../api";
 import { CommitBox } from "../changes/commitbox";
 import type { ChangesList } from "../changes/list";
-import { type MenuItem, hidePanel, openMenu } from "../menu/context";
+import type { MenuItem } from "../menu/context";
 import type { Tabs } from "../projects/tabs";
 import { paintAlert } from "./alert";
-import { BUSY, operationText } from "./api";
+import { BUSY, type Target, operationText } from "./api";
+import { newBranch, startSwitch } from "./branch";
+import { BranchMenu } from "./branches";
 import { runCommit } from "./commit";
 import { busy, busyRoots, paintOp, setupOps } from "./ops";
 import { setupPrompts } from "./prompt";
@@ -36,12 +38,15 @@ export class GitView {
   private committing = new Set<string>();
   private planning = new Set<string>();
   private branch?: { root: string; name: string };
-  private menuAt?: HTMLElement;
+  private menu: BranchMenu;
 
   constructor(private on: GitViewEvents) {
     this.box = new CommitBox(() => void this.commit());
     setupOps({ root: () => on.repo()?.root, changed: () => this.paint() });
     void setupPrompts();
+    this.menu = new BranchMenu({
+      root: () => on.repo()?.root, actions: () => this.items(), blocked: () => this.commitBlock(), go: (to) => void this.switchTo(to),
+    });
   }
 
   /** Nuovo progetto attivo. */
@@ -93,14 +98,13 @@ export class GitView {
       { label: "Push...", keys: "Ctrl+Shift+K", disabled: !!push, title: push, run: () => void this.push() },
       { label: "Fetch", disabled: !!fetch, title: fetch, run: () => void this.fetch() },
       { label: "Commit...", keys: "Ctrl+K", disabled: !!commit, title: commit, run: () => void this.focusMessage() },
+      { label: "Nuovo branch...", disabled: !!commit, title: commit, run: () => void this.create() },
     ];
   }
 
   /** Clic sul branch della scheda attiva: il menu si apre sotto, un altro clic lo chiude. */
   branchMenu(at: HTMLElement): void {
-    if (this.menuAt === at && document.querySelector("#menu:popover-open")) return hidePanel();
-    this.menuAt = at;
-    openMenu(at, at, this.items(), () => (this.menuAt = undefined));
+    void this.menu.toggle(at);
   }
 
   /** Ctrl+K, Ctrl+Shift+K e Ctrl+T; vero se il tasto è stato usato. Senza Git non hanno effetto (REQ-200). */
@@ -161,18 +165,36 @@ export class GitView {
       : !this.on.status().remotes.length ? "Il repository non ha remoti" : undefined);
   }
 
-  private async pull(): Promise<void> {
-    const r = this.on.repo();
-    if (!r || this.pullBlock()) return;
-    // Anche mentre si salvano i file, prima dell'operazione, gli altri comandi Git restano disattivati.
-    this.planning.add(r.root);
+  /** Anche mentre si salvano i file, prima dell'operazione, gli altri comandi Git restano disattivati. */
+  private async plan<T>(root: string, work: () => Promise<T>): Promise<T> {
+    this.planning.add(root);
     this.paint();
     try {
-      await startPull(r.root, r.name, { ...this.events(r), save: () => this.on.save() });
+      return await work();
     } finally {
-      this.planning.delete(r.root);
+      this.planning.delete(root);
       this.paint();
     }
+  }
+
+  private async pull(): Promise<void> {
+    const r = this.on.repo();
+    if (r && !this.pullBlock()) await this.plan(r.root, () => startPull(r.root, r.name, { ...this.events(r), save: () => this.on.save() }));
+  }
+
+  private async switchTo(to: Target): Promise<void> {
+    const r = this.on.repo();
+    if (!r || this.commitBlock()) return;
+    const next = await this.plan(r.root, () => startSwitch(r.root, r.name, to, { ...this.events(r), save: () => this.on.save() }));
+    if (next) await this.create();
+  }
+
+  /** «Nuovo branch...» (REQ-256). */
+  private async create(): Promise<void> {
+    const r = this.on.repo();
+    if (!r || this.commitBlock()) return;
+    const status = this.on.status();
+    await this.plan(r.root, () => newBranch(r.root, r.name, status, { ...this.events(r), save: async () => ({ failed: [] }) }));
   }
 
   private async fetch(): Promise<void> {
@@ -184,16 +206,7 @@ export class GitView {
   private async push(): Promise<void> {
     const r = this.on.repo();
     if (!r || this.pushBlock()) return;
-    this.planning.add(r.root);
-    this.paint();
-    let pull = false;
-    try {
-      pull = (await startPush(r.root, r.name, this.events(r))) === "pull";
-    } finally {
-      this.planning.delete(r.root);
-      this.paint();
-    }
-    if (pull) await this.pull();
+    if ((await this.plan(r.root, () => startPush(r.root, r.name, this.events(r)))) === "pull") await this.pull();
   }
 
   private events(r: { root: string; path: string; name: string }) {

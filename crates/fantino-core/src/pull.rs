@@ -77,29 +77,29 @@ fn failed(message: impl Into<String>, out: Option<&Output>) -> PullError {
     PullError::Failed { message: if message.is_empty() { first_line(&details) } else { message }, details }
 }
 
-struct Git<'a> {
-    top: &'a Path,
-    env: &'a Env,
+pub(crate) struct Git<'a> {
+    pub top: &'a Path,
+    pub env: &'a Env,
 }
 
 impl Git<'_> {
     /// Messaggi in lingua C; i sottomoduli non si aggiornano, come con `git pull` senza `--recurse-submodules`.
-    fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output, PullError> {
+    pub fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output, PullError> {
         let mut c = process::command(self.top, self.env);
         c.env("LC_ALL", "C").args(["-c", "submodule.recurse=false"]).args(args);
         process::run(c, input, None, |_| {}).map_err(|e| failed(format!("git non disponibile: {}", crate::document::message(&e)), None))
     }
 
-    fn text(&self, args: &[&str]) -> Option<String> {
+    pub fn text(&self, args: &[&str]) -> Option<String> {
         let o = self.run(args, None).ok().filter(|o| o.ok)?;
         Some(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
     }
 
-    fn ok(&self, args: &[&str]) -> bool {
+    pub fn ok(&self, args: &[&str]) -> bool {
         self.run(args, None).is_ok_and(|o| o.ok)
     }
 
-    fn remotes(&self) -> Vec<String> {
+    pub fn remotes(&self) -> Vec<String> {
         self.text(&["remote"]).unwrap_or_default().lines().map(str::to_string).collect()
     }
 
@@ -134,7 +134,7 @@ impl Git<'_> {
     }
 }
 
-fn open(root: &Path) -> Result<repo::Place, PullError> {
+pub(crate) fn open(root: &Path) -> Result<repo::Place, PullError> {
     repo::locate(root).ok_or_else(|| failed("Il progetto non è sotto Git", None))
 }
 
@@ -272,7 +272,7 @@ fn merged(g: &Git, head: &str, theirs: &str, upstream: &str) -> Result<String, P
 }
 
 /// File che il pull cambia: percorso dalla radice, versione prima e dopo (zeri se il file non c'è).
-struct Incoming {
+pub(crate) struct Incoming {
     path: String,
     old: String,
     new: String,
@@ -282,7 +282,7 @@ struct Incoming {
 
 const ABSENT: &str = "0000000000000000000000000000000000000000";
 
-fn incoming(g: &Git, head: &str, new: &str) -> Result<Vec<Incoming>, PullError> {
+pub(crate) fn incoming(g: &Git, head: &str, new: &str) -> Result<Vec<Incoming>, PullError> {
     let out = g.run(&["diff-tree", "-r", "-z", "--raw", "--no-renames", head, new], None)?;
     if !out.ok {
         return Err(failed("", Some(&out)));
@@ -305,7 +305,7 @@ fn incoming(g: &Git, head: &str, new: &str) -> Result<Vec<Incoming>, PullError> 
 
 /// REQ-239: file cambiati dal pull che in locale sono modificati, nuovi, eliminati o preparati per il commit, compresi
 /// i file fuori da Git che il pull creerebbe e le cartelle al posto di file e viceversa.
-fn touched(g: &Git, incoming: &[Incoming]) -> Result<Vec<String>, PullError> {
+pub(crate) fn touched(g: &Git, incoming: &[Incoming]) -> Result<Vec<String>, PullError> {
     let out = g.run(&["status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"], None)?;
     if !out.ok {
         return Err(failed("", Some(&out)));
@@ -333,7 +333,7 @@ fn touched(g: &Git, incoming: &[Incoming]) -> Result<Vec<String>, PullError> {
 
 /// Porta indice e file da `head` a `new`. Se Git si ferma a metà, per esempio per un file usato da un altro programma,
 /// i file già scritti tornano com'erano; quelli cambiati nel frattempo da altri non si toccano.
-fn update(g: &Git, place: &repo::Place, incoming: &[Incoming], head: &str, new: &str) -> Result<(), PullError> {
+pub(crate) fn update(g: &Git, place: &repo::Place, incoming: &[Incoming], head: &str, new: &str) -> Result<(), PullError> {
     let out = g.run(&["read-tree", "-m", "-u", head, new], None)?;
     if out.ok {
         return Ok(());

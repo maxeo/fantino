@@ -32,11 +32,16 @@ export interface Confirm {
   /** Vuoto: c'è solo «Annulla» e la conferma arriva da `wait`. */
   ok: string;
   cancel?: string;
+  /** Seconda scelta, tra il pulsante principale e «Annulla». */
+  other?: string;
   /** La conferma si chiude da sola, come con il pulsante principale, quando finisce l'attesa (REQ-201). */
   wait?: Promise<unknown>;
 }
 
-export function confirm(c: Confirm): Promise<boolean> {
+export const confirm = async (c: Confirm): Promise<boolean> => (await choose(c)) === "ok";
+
+/** «ok», «other» o vuoto con «Annulla». */
+export function choose(c: Confirm): Promise<string> {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm";
   const title = span("title", c.title);
@@ -65,12 +70,13 @@ export function confirm(c: Confirm): Promise<boolean> {
   const cancel = button(c.cancel ?? "Annulla", "");
   ok.className = "primary";
   if (c.ok) buttons.append(ok);
+  if (c.other) buttons.append(button(c.other, "other"));
   buttons.append(cancel);
   dialog.append(buttons);
   document.body.append(dialog);
   return new Promise((resolve) => {
     dialog.addEventListener("close", () => {
-      resolve(dialog.returnValue === "ok");
+      resolve(dialog.returnValue);
       dialog.remove();
     });
     dialog.showModal();

@@ -140,6 +140,8 @@ pub struct Status {
     /// Vuoto se HEAD non è su un branch.
     pub branch: String,
     pub detached: bool,
+    /// Codice breve del commit corrente (REQ-250).
+    pub commit: String,
     /// Branch remoto collegato, per esempio `origin/main` (REQ-233).
     pub upstream: Option<String>,
     /// Il branch remoto collegato non esiste più (REQ-237).
@@ -196,6 +198,7 @@ pub fn status(root: &Path) -> Result<Status, GitError> {
         Ok(Status {
             branch: head.branch,
             detached: head.detached,
+            commit: head.commit,
             upstream: head.upstream,
             gone: head.gone,
             ahead: head.ahead,

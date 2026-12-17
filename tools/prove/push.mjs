@@ -104,14 +104,14 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
 
   // REQ-234, REQ-302: menu del branch e menu «Git» con le sole azioni di questo blocco.
   await js(`tab("Officina").querySelector(".branch").click()`);
-  await until(`!!qs("#menu:popover-open button")`);
-  check("REQ-234 menu del branch sotto il nome", (await js(`items().join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K", await js(`items().join("|")`));
+  await until(`!!qs("#branches:popover-open .branch")`);
+  check("REQ-234 menu del branch sotto il nome", (await js(`[...document.querySelectorAll("#branches button:not(.branch)")].map((b) => b.textContent).join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K|Nuovo branch...", await js(`[...document.querySelectorAll("#branches button:not(.branch)")].map((b) => b.textContent).join("|")`));
   await shot("push-menu-branch");
   await key("Escape");
   await until(`!qs("#menu:popover-open")`);
   await js(`gitMenu()`);
   await until(`!!qs("#menu:popover-open button")`);
-  check("REQ-302 menu «Git» dopo «Visualizza»", (await js(`[...document.querySelectorAll("#menubar button")].map((b) => b.textContent).join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti" && (await js(`items().join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K");
+  check("REQ-302 menu «Git» dopo «Visualizza»", (await js(`[...document.querySelectorAll("#menubar button")].map((b) => b.textContent).join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti" && (await js(`items().join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K|Nuovo branch...");
   await key("Escape");
   await key("Escape");
 
@@ -264,7 +264,7 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   await until(`!!say()`);
   check("REQ-242 Ctrl+Shift+K lo dice nella barra di stato", (await js(`say()`)) === "Il repository non ha remoti");
   git(alone, "checkout", "-q", "--detach");
-  await until(`!qs(".tab.on .branch")`);
+  await until(`!!qs(".tab.on .branch.detached")`);
   await js(`gitMenu()`);
   await until(`!!qs("#menu:popover-open button")`);
   check("REQ-246 HEAD staccato", (await js(`items()[1]`)) === "Push...Ctrl+Shift+K [Non sei su un branch]", await js(`items()[1]`));

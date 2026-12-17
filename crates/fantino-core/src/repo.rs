@@ -65,6 +65,8 @@ pub struct Head {
     /// Vuoto con HEAD staccato.
     pub branch: String,
     pub detached: bool,
+    /// Codice breve del commit corrente (REQ-250); vuoto se non c'è ancora un commit.
+    pub commit: String,
     /// Branch remoto collegato, per esempio `origin/main`; assente anche se non esiste più.
     pub upstream: Option<String>,
     /// Il branch remoto collegato è configurato ma non esiste più, per esempio eliminato sul remoto.
@@ -85,6 +87,8 @@ pub fn parse_status(bytes: &[u8]) -> Head {
         if let Some(b) = f.strip_prefix("# branch.head ") {
             h.detached = b == "(detached)";
             h.branch = if h.detached { String::new() } else { b.to_string() };
+        } else if let Some(c) = f.strip_prefix("# branch.oid ").filter(|c| *c != "(initial)") {
+            h.commit = c.chars().take(7).collect();
         } else if let Some(u) = f.strip_prefix("# branch.upstream ") {
             upstream = Some(u.to_string());
         } else if let Some(ab) = f.strip_prefix("# branch.ab ") {

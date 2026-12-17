@@ -130,11 +130,11 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
 
   // REQ-234, REQ-302: «Pull» e «Fetch» nei menu.
   await js(`qs(".tab.on .branch").click()`);
-  await until(`!!qs("#menu:popover-open button")`);
-  check("REQ-234 «Pull» (Ctrl+T) e «Fetch» nel menu del branch", (await js(`items().join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K", await js(`items().join("|")`));
+  await until(`!!qs("#branches:popover-open .branch")`);
+  check("REQ-234 «Pull» (Ctrl+T) e «Fetch» nel menu del branch", (await js(`[...document.querySelectorAll("#branches button:not(.branch)")].map((b) => b.textContent).join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K|Nuovo branch...", await js(`[...document.querySelectorAll("#branches button:not(.branch)")].map((b) => b.textContent).join("|")`));
   await shot("pull-menu-branch");
   await key("Escape");
-  check("REQ-302 le stesse voci nel menu «Git»", (await menuItems()).join("|") === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K");
+  check("REQ-302 le stesse voci nel menu «Git»", (await menuItems()).join("|") === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K|Nuovo branch...");
 
   // REQ-235: fetch, numeri aggiornati subito, «nessuna novità».
   theirs("lungo.txt", ["riga 1 cambiata dal collega", ...lines.slice(1)].join("\n") + "\n");
@@ -289,7 +289,7 @@ await pilota({ repo, out, recent: [repo, alone], data: join(base, "dati") }, asy
   await until(`alertText().includes("Pull non riuscito")`);
   check("branch remoto collegato eliminato sul remoto", (await js(`alertText()`)).includes("Il branch remoto origin/nuova non esiste più"), await js(`alertText()`));
   git(repo, "checkout", "-q", "--detach");
-  await until(`!qs(".tab.on .branch") || qs(".tab.on .branch").textContent === ""`);
+  await until(`!!qs(".tab.on .branch.detached")`);
   check("REQ-237 HEAD staccato", (await menuItems())[0] === "PullCtrl+T [Non sei su un branch]");
   git(repo, "checkout", "-q", "main");
 

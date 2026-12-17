@@ -4,14 +4,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const PORT = 9377;
+const PORT = Number(process.env.FANTINO_PORTA ?? 9377);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const exe = () => resolve(process.env.FANTINO_EXE ?? "target/release/fantino.exe");
 
 /** Esegue `steps` sulla finestra e poi la chiude. `recent`: progetti recenti finti; `data`: cartella dei dati di prova.
  * `argv` e `cwd`: riga di comando e cartella da cui si lancia, se non bastano `repo` e la cartella corrente.
- * FANTINO_EXE indica l'eseguibile da provare, se non è quello di target/release. */
+ * FANTINO_EXE indica l'eseguibile da provare, se non è quello di target/release; FANTINO_PORTA la porta, per due prove insieme. */
 export async function pilota({ repo, out, recent = [], args = "", data = join(tmpdir(), "fantino-prove"), argv = repo ? [repo] : [], cwd }, steps) {
   mkdirSync(data, { recursive: true });
   writeFileSync(join(data, "progetti.json"), JSON.stringify(recent));
@@ -68,7 +68,7 @@ export async function pilota({ repo, out, recent = [], args = "", data = join(tm
     const key = async (k, { ctrl = false, shift = false, alt = false } = {}) => {
       const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0);
       const code = k.length === 1 ? `Key${k.toUpperCase()}` : k;
-      const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { F4: 115, Enter: 13, Escape: 27, Backspace: 8, Home: 36, End: 35, ArrowLeft: 37 }[k] ?? 0;
+      const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { F4: 115, Enter: 13, Escape: 27, Backspace: 8, Home: 36, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowDown: 40 }[k] ?? 0;
       const ev = { modifiers, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
       await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...ev });
       await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...ev });

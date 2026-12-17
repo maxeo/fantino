@@ -2,6 +2,7 @@
 //! con le richieste di password inoltrate alla finestra (REQ-202) e l'annullamento (REQ-247).
 use crate::{App, askpass};
 use fantino_core::{
+    branch::{self, BranchError, Branches, Switched, Target},
     commit::{self, CommitError, Committed, Pick},
     process::{Cancel, Env},
     pull::{self, Fetched, PullError, Pulled, Step},
@@ -166,6 +167,31 @@ pub fn git_pull(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathB
     pull::pull(&env, &root, &running.op.cancel, |s| {
         let _ = progress.send(s);
     })
+}
+
+/// Branch per il menu (REQ-251, REQ-259).
+#[tauri::command(async)]
+pub fn git_branches(app: State<App>, root: PathBuf, sync: bool) -> Result<Branches, BranchError> {
+    let root = app.known(&root).map_err(|message| BranchError::Failed { message, details: String::new() })?;
+    branch::list(&Env::new(), &root, sync)
+}
+
+/// REQ-253 - REQ-255, REQ-258. `leave`: si possono lasciare i commit che non sono su nessun branch.
+#[tauri::command(async)]
+pub fn git_switch(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, target: Target, leave: bool) -> Result<Switched, BranchError> {
+    let fail = |message: String| BranchError::Failed { message, details: String::new() };
+    let root = app.known(&root).map_err(fail)?;
+    let (_running, env) = ops.begin(&handle, root.clone(), project).map_err(fail)?;
+    branch::switch(&env, &root, &target, leave)
+}
+
+/// REQ-256.
+#[tauri::command(async)]
+pub fn git_new_branch(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, name: String, switch: bool) -> Result<(), BranchError> {
+    let fail = |message: String| BranchError::Failed { message, details: String::new() };
+    let root = app.known(&root).map_err(fail)?;
+    let (_running, env) = ops.begin(&handle, root.clone(), project).map_err(fail)?;
+    branch::create(&env, &root, &name, switch)
 }
 
 /// «Annulla» nella barra di stato, «Interrompi e chiudi», «Annulla» nella richiesta di password.

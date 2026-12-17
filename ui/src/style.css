@@ -335,3 +335,17 @@ dialog.push { width: min(720px, 92vw); }
 .push .commit-row .author, .push .commit-row .when { flex: none; color: var(--muted); font-size: 12px; }
 .push .list .more { display: block; padding: 4px 0 0; color: var(--muted); }
 select { font: inherit; color: inherit; background: var(--field); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+
+/* Menu del branch e finestra «Nuovo branch» (REQ-250 - REQ-257) */
+.tab .branch.detached { color: var(--faint); font-family: var(--mono); }
+#branches { inset: 40px auto auto 8px; width: 360px; max-height: calc(100vh - 60px); margin: 0; padding: 6px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; }
+#branches .find { position: sticky; top: 0; z-index: 1; width: 100%; margin-bottom: 4px; }
+#branches button { display: flex; gap: 8px; align-items: center; width: 100%; padding: 4px 8px; text-align: left; }
+#branches button:hover:enabled { background: var(--line); } #branches button.sel { background: var(--sel); }
+#branches .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#branches .keys, #branches .sync { flex: none; color: var(--muted); font-size: 12px; }
+#branches .tick { flex: none; width: 12px; }
+#branches .branch { content-visibility: auto; contain-intrinsic-height: 26px; } #branches .branch.current .name { font-weight: 600; }
+#branches mark { background: #6b5a24; color: inherit; }
+#branches .empty { padding: 6px 8px; }
+.new-branch .error { min-height: 45px; } .new-branch label.go { flex-direction: row; align-items: center; gap: 8px; }

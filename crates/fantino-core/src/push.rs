@@ -11,7 +11,7 @@ use std::path::Path;
 /// Quanti commit mostra la finestra «Push» (REQ-241).
 pub const SHOWN: usize = 200;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Line {
     pub hash: String,
@@ -19,6 +19,14 @@ pub struct Line {
     /// Secondi, data dell'autore.
     pub time: i64,
     pub subject: String,
+}
+
+impl Line {
+    /// Da `git log -z --format=%h%x00%an%x00%at%x00%s`.
+    pub fn parse(text: &str) -> Vec<Line> {
+        let f: Vec<&str> = text.split('\0').collect();
+        f.chunks_exact(4).map(|c| Line { hash: c[0].into(), author: c[1].into(), time: c[2].parse().unwrap_or(0), subject: c[3].into() }).collect()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -128,8 +136,7 @@ pub fn plan(env: &Env, root: &Path, remote: Option<&str>) -> Result<Plan, PushEr
     log.extend(range.iter().map(String::as_str));
     log.push("--");
     let text = git(env, root, &log).ok_or_else(|| failed("Impossibile leggere i commit da inviare"))?;
-    let f: Vec<&str> = text.split('\0').collect();
-    let commits = f.chunks_exact(4).map(|c| Line { hash: c[0].into(), author: c[1].into(), time: c[2].parse().unwrap_or(0), subject: c[3].into() }).collect();
+    let commits = Line::parse(&text);
     let mut count = vec!["rev-list", "--count"];
     count.extend(range.iter().map(String::as_str));
     count.push("--");
