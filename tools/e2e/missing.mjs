@@ -202,8 +202,6 @@ await launchApp({ repo: warehouse, out: base, data, recent: [warehouse, stock] }
   // Senza testo non salvato il comportamento non cambia: la scheda sparisce e resta il progetto di prima.
   check("REQ-39 il secondo lancio apre Scorte", (await launch([stock])) === 0);
   await until(`active() === "Scorte" && !!row("s.txt")`);
-  await js(`openRow("s.txt")`);
-  await until(`qs(".ftab.on .name")?.textContent === "s.txt"`);
   const solution = join(stock, "Prodotti.slnx");
   writeFileSync(solution, "<Solution/>");
   await launch([solution]);

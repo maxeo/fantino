@@ -384,13 +384,24 @@ fn moved(env: &Env, root: &Path, path: &str, l: &Lines) -> Option<(String, usize
     if output(env, root, &["rev-parse", "HEAD"])?.trim() == rev {
         return Some((path.into(), l.from, l.to));
     }
-    let now = if committed(env, root, path) { path.to_string() } else {
+    // Un nome tolto e poi ripreso può essere di un altro file: allora si seguono le rinomine, un commit alla volta.
+    let range = format!("{rev}..HEAD");
+    let left = output(env, root, &["log", "-1", "--no-renames", "--diff-filter=D", "--format=%H", &range, "--", path])?;
+    let now = if left.trim().is_empty() && committed(env, root, path) { path.to_string() } else if let Some(now) = renamed(env, root, path, &range) { now } else {
         let renamed = output(env, root, &["diff", "--no-ext-diff", "-M", "--diff-filter=R", "--name-status", "--relative", "-z", rev, "HEAD", "--"])?;
         let names: Vec<&str> = renamed.split('\0').collect();
         names.chunks_exact(3).find(|c| c[1] == path)?[2].to_string()
     };
     let (from, to) = old_lines(&diff(env, root, &format!("HEAD:./{now}"), &format!("{rev}:./{path}"))?, l.from, l.to)?;
     Some((now, from, to))
+}
+
+/// Ultimo nome di `path` seguendo le rinomine dei commit di `range`.
+fn renamed(env: &Env, root: &Path, path: &str, range: &str) -> Option<String> {
+    let all = output(env, root, &["log", "--reverse", "--topo-order", "--no-ext-diff", "-M", "--diff-filter=R", "--name-status", "--relative", "-z", "--format=", range, "--"])?;
+    let names: Vec<&str> = all.split('\0').map(|n| n.trim_start_matches('\n')).filter(|n| !n.is_empty()).collect();
+    let now = names.chunks_exact(3).fold(path, |now, c| if c[1] == now { c[2] } else { now });
+    (now != path && committed(env, root, now)).then(|| now.into())
 }
 
 /// Righe dell'ultimo commit che corrispondono a quelle scelte nel file su disco (REQ-425); `old` è il nome nel commit.

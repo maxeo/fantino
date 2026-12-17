@@ -49,7 +49,7 @@ export class Files {
     this.diff = new DiffPane(this.editor, this.saver, {
       mounted: () => this.mounted, wanted: (t) => this.wanted === t && this.s?.active === t,
       capture: () => this.capture(), mount: (t) => (this.mounted = t),
-      opened: (root, path) => this.everyTab.map(textOf).find((t) => t?.root === root && t.path === path),
+      opened: (root, path) => this.opened(root, path),
       loading: (t) => this.loading.get(t), status: on.status,
     });
     this.bar = new TabBar(el("filetabs"), { activate: (t) => void this.activate(t).then(() => { if (this.mounted === t) this.editor.focus(); }), close: (t) => void closing(() => this.close(t)) });
@@ -59,7 +59,10 @@ export class Files {
   get active(): Tab | undefined { return this.s?.active; }
 
   private get everyTab(): Tab[] { return [...this.sessions.values()].flatMap((s) => s.tabs); }
-  /** Vero se il testo resta in un'altra scheda, quella del file o del confronto. */
+  /** Di un file c'è un solo testo, anche se è aperto da più progetti. */
+  private opened(root: string, path: string): FileTab | undefined { return this.everyTab.map(textOf).find((t) => t?.root === root && t.path === path); }
+  /** Testi dei file di un progetto, anche quelli aperti nel confronto di un altro. */
+  private textsOf({ project: { root } }: Session): FileTab[] { return [...new Set(this.everyTab.map(textOf).filter((t) => !!t))].filter((t) => t.root === root); }
   private elsewhere(f: FileTab, t?: Tab): boolean { return this.everyTab.some((x) => x !== t && textOf(x) === f); }
 
   /** Passa alle schede di un altro progetto; quelle del progetto lasciato restano in memoria.
@@ -73,7 +76,7 @@ export class Files {
     let s = this.sessions.get(project.path);
     if (!s) {
       const st = storedTabs(project.path);
-      const tabs = (st?.files ?? []).map((p) => newFile(project.root, p));
+      const tabs = (st?.files ?? []).map((p) => this.opened(project.root, p) ?? newFile(project.root, p));
       s = { project, tabs, active: tabs.find((t) => t.path === st?.active) ?? tabs[0], closed: [] };
       this.sessions.set(project.path, s);
     }
@@ -108,7 +111,7 @@ export class Files {
     let t = find();
     if (!t) {
       // Il confronto può avere già il testo di questo file, anche non salvato.
-      const n = texts(s).find((x) => x.path === path && x.root === s.project.root) ?? newFile(s.project.root, path);
+      const n = this.opened(s.project.root, path) ?? newFile(s.project.root, path);
       if (!n.loaded && !(await loadTab(n, this.on.status)) || visit !== this.visit) return;
       t = find() ?? n;
       if (t === n) {
@@ -137,10 +140,11 @@ export class Files {
     let t = s.tabs.find((x): x is DiffTab => x.kind === "diff");
     // Scegliendo di nuovo il confronto mostrato il testo resta dov'è e si aggiorna solo se è cambiato.
     const same = !!t && this.mounted === t && t.root === root && t.path === change.path && t.commit?.hash === commit?.hash && t.commit?.parent === commit?.parent && t.commit?.disk === commit?.disk;
-    if (t && !same) await this.diff.release(t, (f) => { if (!this.elsewhere(f, t)) s.tabs.push(f); });
-    if (this.s !== s || (t && !s.tabs.includes(t))) return;
-    if (t) Object.assign(t, { root, path: change.path, change, project, commit, scroll: undefined });
-    else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, commit, scroll: undefined }));
+    const next = { root, path: change.path, change, project, commit, scroll: undefined };
+    if (!t) s.tabs.push((t = { kind: "diff", ...next }));
+    else if (same) Object.assign(t, next);
+    else await this.diff.change(t, next, (f) => { if (s.tabs.includes(t!) && !this.elsewhere(f, t)) s.tabs.push(f); });
+    if (this.s !== s || t.change !== change) return;
     await this.activate(t);
     if (same) await this.diff.show(t, true);
     if (line && this.mounted === t && t.change === change) this.editor.goTo(line);
@@ -238,7 +242,7 @@ export class Files {
    * scritti e quelli rimasti, con il motivo. */
   async saveFiles(paths?: string[]): Promise<{ written: Map<string, string>; failed: string[] }> {
     const want = paths && new Set(paths);
-    const tabs = this.s && !this.missing ? texts(this.s).filter((t) => t.root === this.s!.project.root && (!want || want.has(t.path)) && this.saver.dirty(t)) : [];
+    const tabs = this.s && !this.missing ? this.textsOf(this.s).filter((t) => (!want || want.has(t.path)) && this.saver.dirty(t)) : [];
     const ok = await Promise.all(tabs.map((t) => this.saver.save(t)));
     return { written: new Map(tabs.filter((_, i) => ok[i]).map((t) => [t.path, t.version!])), failed: tabs.filter((_, i) => !ok[i]).map(line) };
   }
@@ -310,27 +314,28 @@ export class Files {
   }
 
   /** REQ-225: le modifiche sono state scartate; la scheda prende il testo ripristinato o, se il file non c'è più, si chiude. */
-  prepareDiscard(c: Change) { return prepareDiscard(this.s!, this.saver, c, (s, t) => void this.remove(s, t)); }
+  prepareDiscard(c: Change) { return prepareDiscard(this.s!, this.everyTab, this.saver, c, (s, t) => void this.remove(s, t)); }
 
   /** Salva ciò che si può e restituisce i file del progetto attivo con testo rimasto non salvato. */
   async locked(): Promise<string[]> {
     await this.saveFiles();
-    return this.s ? texts(this.s).filter((t) => t.root === this.s!.project.root && this.saver.dirty(t)).map((t) => t.path) : [];
+    return this.s ? this.textsOf(this.s).filter((t) => this.saver.dirty(t)).map((t) => t.path) : [];
   }
 
-  deletionConsent() { return deletionConsent(this.s!, this.saver); }
+  deletionConsent() { return deletionConsent(this.textsOf(this.s!), this.saver); }
   private async hold(work: (s: Session, locked: string[]) => Promise<Done>): Promise<Done> {
     const s = this.s!;
     const locked = await this.locked();
-    await Promise.all(texts(s).map((t) => this.loading.get(t)));
-    return this.saver.still(texts(s), () => work(s, locked));
+    const held = this.textsOf(s);
+    await Promise.all(held.map((t) => this.loading.get(t)));
+    return this.saver.still(held, () => work(s, locked));
   }
   /** Rinomina o sposta file e cartelle; le loro schede li seguono con testo, posizione e cronologia (REQ-288). */
   relocate(moves: Move[]): Promise<Done> {
     return this.hold(async (s, locked) => {
       const { root } = s.project;
       checkOpen(s, moves);
-      const done = await relocateEntries(root, moves, texts(s).filter((t) => t.root === root).map((t) => t.path), locked);
+      const done = await relocateEntries(root, moves, this.textsOf(s).map((t) => t.path), locked);
       const shown = this.mounted;
       const again = shown?.root === root && moves.some((m) => inside(shown.path, m.from));
       if (again) {
@@ -338,7 +343,7 @@ export class Files {
         this.capture();
         this.editor.clear();
       }
-      for (const t of new Set([...s.tabs, ...texts(s)])) if (t.root === root) follow(t, moves, done.followed);
+      for (const t of new Set([...this.everyTab, ...this.textsOf(s)])) if (t.root === root) follow(t, moves, done.followed);
       for (const c of s.closed) c.path = movedPath(c.path, moves) ?? c.path;
       this.draw();
       this.persist(s);
@@ -350,13 +355,12 @@ export class Files {
   erase(paths: string[], permanent: boolean, accepts: (t: Tab) => boolean, folderCount?: number): Promise<Done> {
     return this.hold(async (s, locked) => {
       const lost = (path: string) => paths.some((p) => inside(path, p));
-      if (s.tabs.some((t) => lost(t.path) && !accepts(t))) throw new Error("il testo è cambiato dopo la conferma");
+      if (this.everyTab.some((t) => t.root === s.project.root && lost(t.path) && !accepts(t))) throw new Error("il testo è cambiato dopo la conferma");
       const done = await removeEntries(s.project.root, paths, permanent, locked, folderCount);
       const gone = s.tabs.filter((t) => t.root === s.project.root && lost(t.path) && accepts(t) && (t.kind === "file" || (t.commit ? t.commit.disk : t.change.kind === "added")));
       // Quella mostrata per ultima: la scheda che prende il suo posto non deve essere da chiudere.
       for (const t of gone.sort((a, b) => Number(a === s.active) - Number(b === s.active))) await this.remove(s, t);
-      // Il confronto di un file eliminato resta, senza più testo da scrivere.
-      for (const t of s.tabs) if (t.root === s.project.root && lost(t.path)) this.detach(t);
+      for (const t of this.everyTab) if (t.root === s.project.root && lost(t.path)) this.detach(t);
       s.closed = s.closed.filter((c) => !lost(c.path));
       return done;
     });

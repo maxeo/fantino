@@ -62,6 +62,8 @@ export class DiffPane {
       this.editor.showDiff(sides, this.mode.split, t.scroll, file && { stash: file.stash!, readonly: file.readonly || !!file.missing });
       if (file) Object.assign(file, { live: true, stash: undefined });
       this.on.mount(t);
+      // Il file può essere cambiato mentre il confronto non era mostrato.
+      if (file && !refresh) void this.saver.check(file);
       return true;
     } catch (e) {
       if (request === this.request && this.on.wanted(t)) this.on.status(`${t.path}: ${e}`);
@@ -69,20 +71,27 @@ export class DiffPane {
     }
   }
 
-  /** Prima che la scheda passi a un altro file: il testo si salva o, se non si può, `keep` lo tiene nella sua scheda. */
-  async release(t: DiffTab, keep: (f: FileTab) => void): Promise<void> {
-    if (this.on.mounted() === t) {
-      this.on.capture();
-      this.editor.clear();
+  /** La scheda passa a un altro confronto: il testo si salva o, se non si può, `keep` lo tiene nella sua scheda. */
+  async change(t: DiffTab, next: Partial<DiffTab>, keep: (f: FileTab) => void): Promise<void> {
+    for (;;) {
+      ++this.request;
+      if (this.on.mounted() === t) {
+        this.on.capture();
+        this.editor.clear();
+      }
+      const f = t.file;
+      if (!f) break;
+      await this.saver.save(f);
+      // Durante il salvataggio la scheda può essere stata mostrata di nuovo, e il testo cambiato.
+      if (this.on.mounted() === t || t.file !== f) continue;
+      if (this.saver.dirty(f)) {
+        keep(f);
+        this.on.status(`${fileName(f.path)} non è stato salvato: il testo resta nella sua scheda`);
+      }
+      break;
     }
-    const f = t.file;
-    if (f) await this.saver.save(f);
-    if (!f || t.file !== f) return;
-    if (this.saver.dirty(f)) {
-      keep(f);
-      this.on.status(`${fileName(f.path)} non è stato salvato: il testo resta nella sua scheda`);
-    }
-    t.file = undefined;
+    ++this.request;
+    Object.assign(t, next, { file: undefined });
   }
 
   /** Testo da modificare; assente se quel lato non è su disco o non è ciò che l'editor scriverebbe (collegamenti, file enormi). */

@@ -14,7 +14,8 @@ Object.assign(process.env, { GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: "1"
 const repo = join(base, "Officina");
 const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
 const write = (name, text) => writeFileSync(join(repo, name), text);
-const read = (name) => readFileSync(join(repo, name), "utf8");
+/** Mentre Fantino sostituisce il file, per un istante può non esserci. */
+const read = (name) => { try { return readFileSync(join(repo, name), "utf8"); } catch { return ""; } };
 
 execFileSync("git", ["init", "-q", repo]);
 write("uno.txt", "prima\r\ncentro\r\nfine\r\n");
@@ -25,6 +26,13 @@ git("commit", "-qm", "base");
 write("uno.txt", "prima\r\nCENTRO\r\nfine\r\n");
 write("due.txt", "a\nB\n");
 write("nuovo.txt", "nuovo\n");
+// Secondo progetto, con un file modificato.
+const other = join(base, "Magazzino");
+execFileSync("git", ["init", "-q", other]);
+writeFileSync(join(other, "scorte.txt"), "scorte\n");
+execFileSync("git", ["-C", other, "add", "."]);
+execFileSync("git", ["-C", other, "commit", "-qm", "base"]);
+writeFileSync(join(other, "scorte.txt"), "scorte cambiate\n");
 unlinkSync(join(repo, "via.txt"));
 
 let failed = 0;
@@ -41,14 +49,15 @@ const HELPERS = `
   window.right = () => side("b") ? lines(side("b")) : "";
   window.tabs = () => [...document.querySelectorAll("#filetabs .ftab")].map((t) => t.textContent.replace("×", "").trim()).join("|");
   window.tab = (n) => [...document.querySelectorAll("#filetabs .ftab")].find((t) => t.querySelector(".name").textContent === n);
+  window.say = () => qs("#status").textContent;
   window.notice = () => qs("#notice").hidden ? "" : qs("#notice").textContent;
   window.errors = []; addEventListener("error", (e) => errors.push(e.message)); addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
 `;
 const eventually = async (f) => { for (let i = 0; i < 200; i++) { if (f()) return true; await sleep(25); } return false; };
 
-await launchApp({ repo, out, recent: [repo], data: join(base, "dati") }, async ({ js, until, key, type: insert, cdp, shot }) => {
-  // Il completamento di CodeMirror guarda il testo 50 ms dopo: cambiando scheda prima, nella pagina resta un suo errore senza effetti.
-  const type = async (text) => { await insert(text); await sleep(100); };
+await launchApp({ repo, out, recent: [repo, other], data: join(base, "dati") }, async ({ js, until, key, type: insert, cdp, shot }) => {
+  // Il completamento di CodeMirror guarda il testo poco dopo: cambiando scheda prima, nella pagina resta un suo errore senza effetti.
+  const type = async (text) => { await insert(text); await sleep(250); };
   await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
   await js(HELPERS);
   await js(`localStorage.removeItem("confronto"); qs('[data-view="changes"]').click()`);
@@ -152,12 +161,56 @@ await launchApp({ repo, out, recent: [repo], data: join(base, "dati") }, async (
   await js(`qs("#editor .cm-content").focus()`);
   await key("Home", { ctrl: true });
   await type("Z");
+  check("REQ-90 si scrive nel confronto di un file nuovo", (await js(`lines(qs("#editor"))`)).startsWith("Znuovo"), await js(`lines(qs("#editor")) + " | " + document.activeElement.outerHTML.slice(0, 80) + notice()`));
   await js(`row("via.txt").click()`);
   await until(`!!tab("via.txt (modifiche)") && !!qs("#editor .cm-deletedChunk")`);
-  check("REQ-90 il file nuovo si modifica e si salva passando a un altro confronto", await eventually(() => read("nuovo.txt") === "Znuovo\n"), JSON.stringify(read("nuovo.txt")));
+  check("REQ-90 il file nuovo si modifica e si salva passando a un altro confronto", await eventually(() => read("nuovo.txt") === "Znuovo\n"), JSON.stringify(read("nuovo.txt")) + await js(`tabs() + (tab("nuovo.txt")?.title ?? "") + say()`));
   await js(`qs("#editor .cm-content").focus()`);
   await type("NO");
   check("REQ-90 il confronto di un file eliminato resta in sola lettura", !(await js(`lines(qs("#editor"))`)).includes("NO"));
+
+  // Tornando al confronto si vede il file com'è adesso su disco.
+  await js(`row("due.txt").click()`);
+  await until(`!!tab("due.txt (modifiche)") && lines(qs("#editor")).startsWith("a|B|mio")`);
+  await js(`tab("uno.txt").click()`);
+  await until(`lines(qs("#editor")).startsWith("altro")`);
+  write("due.txt", "a\ncambiato mentre era nascosto\n");
+  await sleep(600);
+  await js(`tab("due.txt (modifiche)").click()`);
+  await until(`tab("due.txt (modifiche)").classList.contains("on") && lines(qs("#editor")).includes("mentre era nascosto")`);
+  check("REQ-98 tornando al confronto il testo è quello su disco", true);
+
+  // Durante il salvataggio si torna al confronto di prima, poi vince l'ultimo scelto e il testo scritto si salva.
+  await js(`qs("#editor .cm-content").focus()`);
+  await key("Home", { ctrl: true });
+  await type("K");
+  await js(`row("nuovo.txt").click(); tab("due.txt (modifiche)").click()`);
+  await until(`!!tab("nuovo.txt (modifiche)") && lines(qs("#editor")).startsWith("Znuovo")`);
+  await js(`qs("#editor .cm-content").focus()`);
+  await key("Home", { ctrl: true });
+  await type("V");
+  await key("s", { ctrl: true });
+  check("REQ-90 clic rapidi: ogni testo va nel suo file", await eventually(() => read("due.txt").startsWith("Ka\n") && read("nuovo.txt") === "VZnuovo\n"), JSON.stringify([read("due.txt"), read("nuovo.txt")]));
+
+  // Lo stesso file da due progetti: un testo solo.
+  await until(`!!qs(".change.other")`);
+  await js(`qs(".change.other").click()`);
+  await until(`!!row("scorte.txt")`);
+  await js(`row("scorte.txt").click()`);
+  await until(`!!tab("scorte.txt (modifiche)") && lines(qs("#editor")).startsWith("scorte cambiate")`);
+  await js(`qs("#editor .cm-content").focus()`);
+  await key("Home", { ctrl: true });
+  await type("mie ");
+  writeFileSync(join(other, "scorte.txt"), "da fuori\n");
+  await key("s", { ctrl: true });
+  await until(`notice().includes("cambiato su disco")`);
+  await js(`qs(".change.other button").click()`);
+  await until(`qs("#tabs .on")?.textContent.includes("Magazzino")`);
+  await js(`qs('[data-view="folders"]').click()`);
+  await until(`!!qs('#tree .row[data-path="scorte.txt"]')`);
+  await js(`qs('#tree .row[data-path="scorte.txt"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+  await until(`!!tab("scorte.txt")?.classList.contains("on") && lines(qs("#editor")).length > 1`);
+  check("REQ-90 aperto dal suo progetto, il file ha il testo scritto nel confronto", (await js(`lines(qs("#editor"))`)).startsWith("mie scorte") && (await js(`notice()`)).includes("cambiato su disco"), await js(`lines(qs("#editor"))`));
   check("nessun errore nella pagina", (await js(`errors.length`)) === 0, await js(`errors.join(" | ")`));
 });
 await sleep(300);

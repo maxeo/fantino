@@ -222,7 +222,11 @@ fn selected_lines_survive_renames_and_odd_names() {
     r.write("b.txt", &format!("sopra\na\nb\nCC\nd\n{rest}"));
     commit(&r, "ancora c");
     assert_eq!(subjects(&list(&r, &r.dir, query("a.txt", chosen.clone())).1), ["ancora c", "cambia c", "nascono"]);
-    r.git(&["rm", "-q", "b.txt"]);
+    // Un file nuovo prende il nome di prima: le righe restano quelle del file rinominato.
+    r.write("a.txt", "altro\naltro\naltro\n");
+    commit(&r, "nome ripreso");
+    assert_eq!(subjects(&list(&r, &r.dir, query("a.txt", chosen.clone())).1), ["ancora c", "cambia c", "nascono"]);
+    r.git(&["rm", "-q", "a.txt", "b.txt"]);
     commit(&r, "tolto");
     assert!(list(&r, &r.dir, query("a.txt", chosen)).2.error.is_some_and(|e| e.contains("non ci sono più")));
 }

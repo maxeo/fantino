@@ -2,11 +2,11 @@
 import type { Change } from "../api";
 import { type Followed, type Move, inside, movedPath } from "../explorer/entryapi";
 import type { Saver } from "./saver";
-import { fileTabs, type Session, type Tab, textOf, texts } from "./tab";
+import { type FileTab, fileTabs, type Session, type Tab, textOf } from "./tab";
 
 /** Solo il testo indicato nella conferma si può perdere. Chi digita nel frattempo conserva la scheda. */
-export function deletionConsent(s: Session, saver: Saver) {
-  const warned = new Map(texts(s).filter((t) => saver.dirty(t)).map((t) => [t, saver.doc(t)]));
+export function deletionConsent(all: FileTab[], saver: Saver) {
+  const warned = new Map(all.filter((t) => saver.dirty(t)).map((t) => [t, saver.doc(t)]));
   return {
     paths: [...warned.keys()].map((t) => t.path),
     accepts: (t: Tab) => {
@@ -17,10 +17,10 @@ export function deletionConsent(s: Session, saver: Saver) {
 }
 
 /** REQ-225: `dirty` dice se il file ha testo non salvato; `done`, a modifiche scartate, aggiorna o chiude le schede. */
-export function prepareDiscard(s: Session, saver: Saver, c: Change, remove: (s: Session, t: Tab) => void) {
+export function prepareDiscard(s: Session, every: Tab[], saver: Saver, c: Change, remove: (s: Session, t: Tab) => void) {
   // Solo il confronto fra due commit è indipendente dal file su disco.
   const matches = (x: Tab) => x.root === s.project.root && x.path === c.path && !(x.kind === "diff" && x.commit && !x.commit.disk);
-  const file = texts(s).find(matches);
+  const file = every.filter(matches).map(textOf).find((t) => !!t);
   const doc = file?.loaded && saver.dirty(file) ? saver.doc(file) : undefined;
   return { dirty: !!doc, done: async () => {
     for (const t of s.tabs.filter(matches)) {
@@ -31,6 +31,8 @@ export function prepareDiscard(s: Session, saver: Saver, c: Change, remove: (s: 
       else if (c.kind === "added" || c.kind === "renamed") remove(s, t);
       else if (f?.loaded) await saver.discarded(f);
     }
+    // Il testo può stare solo nel confronto aperto da un altro progetto.
+    if (file && doc && saver.dirty(file) && saver.doc(file) === doc) await saver.discarded(file);
   } };
 }
 
