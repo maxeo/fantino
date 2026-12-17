@@ -14,7 +14,8 @@
 #define AppId          "{{F810C3F3-8362-4938-B65D-814DA55A5EBC}"
 #define MyAppRegKey    "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Copy(AppId, 2, Len(AppId) - 1) + "_is1"
 
-; Git per Windows da installare se manca: per cambiare versione si aggiornano tutti e tre i valori (SHA-256 dalla release).
+; Git per Windows, se manca: si installa l'ultima versione pubblicata (FindLatestGit). Questa è la riserva se GitHub non
+; risponde: per cambiarla si aggiornano tutti e tre i valori (SHA-256 dalla release).
 #define GitVersion "2.56.1"
 #define GitUrl     "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe"
 #define GitSha256  "4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f"
@@ -79,7 +80,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Programmi che mancano: compaiono qui e nel riepilogo solo se servono. WebView2 è obbligatorio e non si può togliere.
 #define MissingGroup "Programmi che mancano su questo computer: saranno scaricati e installati solo per il tuo utente"
 Name: "webview2"; Description: "Microsoft Edge WebView2 (obbligatorio: disegna l'interfaccia di Fantino)"; GroupDescription: "{#MissingGroup}"; Check: not HasWebView2
-Name: "git"; Description: "Git {#GitVersion} (circa 72 MB: serve per modifiche, commit, branch e cronologia)"; GroupDescription: "{#MissingGroup}"; Check: not HasGit
+Name: "git"; Description: "Git, ultima versione (circa 70 MB: serve per modifiche, commit, branch e cronologia)"; GroupDescription: "{#MissingGroup}"; Check: not HasGit
 
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -299,21 +300,69 @@ begin
           + 'Controlla la connessione e riprova, oppure installalo da https://developer.microsoft.com/microsoft-edge/webview2.';
 end;
 
+// Testo tra Prefix e la virgoletta successiva, cercato in Text da Start in poi; vuoto se manca.
+function TextAfter(Text, Prefix: string; Start: Integer): string;
+var
+  P: Integer;
+begin
+  Result := '';
+  Delete(Text, 1, Start - 1);
+  P := Pos(Prefix, Text);
+  if P = 0 then
+    Exit;
+  Delete(Text, 1, P + Length(Prefix) - 1);
+  Result := Copy(Text, 1, Pos('"', Text) - 1);
+end;
+
+// Cerca l'ultima versione stabile di Git per Windows su GitHub; se non la trova lascia quella di riserva.
+procedure FindLatestGit(var Version, Url, Sha256: string);
+var
+  Raw: AnsiString;
+  Json, NewVersion, NewUrl, NewSha256: string;
+  P: Integer;
+begin
+  Version := '{#GitVersion}';
+  Url := '{#GitUrl}';
+  Sha256 := '{#GitSha256}';
+  try
+    DownloadTemporaryFile('https://api.github.com/repos/git-for-windows/git/releases/latest', 'git-latest.json', '', nil);
+    if not LoadStringFromFile(ExpandConstant('{tmp}\git-latest.json'), Raw) then
+      Exit;
+    Json := String(Raw);
+    // Il nome del file è il primo campo del pacchetto; impronta e indirizzo vengono dopo. PortableGit finisce in .7z.exe.
+    P := Pos('-64-bit.exe"', Json);
+    if P = 0 then
+      Exit;
+    NewSha256 := TextAfter(Json, '"sha256:', P);
+    NewUrl := TextAfter(Json, '"https://github.com/git-for-windows/git/releases/download/', P);
+    NewVersion := Copy(NewUrl, Pos('/Git-', NewUrl) + 5, Length(NewUrl));
+    if (Length(NewSha256) <> 64) or (Pos('/Git-', NewUrl) = 0) or (Pos('-64-bit.exe', NewVersion) = 0) then
+      Exit;
+    Version := Copy(NewVersion, 1, Pos('-64-bit.exe', NewVersion) - 1);
+    Url := 'https://github.com/git-for-windows/git/releases/download/' + NewUrl;
+    Sha256 := NewSha256;
+  except
+    Log('Ultima versione di Git non trovata: ' + GetExceptionMessage);
+  end;
+end;
+
 // Senza Git Fantino funziona, ma senza le funzioni Git (REQ-167): se non si installa, si avvisa e si continua.
 procedure InstallGit();
 var
-  Dir, Reason: string;
+  Dir, Reason, Version, Url, Sha256: string;
 begin
+  FindLatestGit(Version, Url, Sha256);
+  Log('Git da installare: ' + Version + ' ' + Url);
   Dir := ExpandConstant('{userpf}\Git');
   // L'installer di Git chiederebbe l'amministratore a chi può averlo: così resta nell'utente corrente.
   SetEnvironmentVariable('__COMPAT_LAYER', 'RunAsInvoker');
-  Reason := DownloadAndRun('Git', '{#GitUrl}', 'GitSetup.exe', '{#GitSha256}', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /DIR="' + Dir + '"');
+  Reason := DownloadAndRun('Git ' + Version, Url, 'GitSetup.exe', Sha256, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /DIR="' + Dir + '"');
   SetEnvironmentVariable('__COMPAT_LAYER', '');
   if FileExists(Dir + '\cmd\git.exe') then
   begin
     // Fantino avviato dalla pagina finale eredita questo PATH, letto prima dell'installazione di Git.
     SetEnvironmentVariable('PATH', GetEnv('PATH') + ';' + Dir + '\cmd');
-    AddInstalled('Git {#GitVersion}');
+    AddInstalled('Git ' + Version);
     Exit;
   end;
   if Reason = '' then
