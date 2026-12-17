@@ -58,6 +58,7 @@ export const colors = HighlightStyle.define([
   { tag: t.number, color: "#6897bb" },
   { tag: [t.function(t.variableName), t.macroName], color: "#ffc66d" },
   { tag: [t.propertyName, t.special(t.variableName)], color: "#a782bb" },
+  { tag: t.special(t.separator), color: "#cc7832" },
   { tag: [t.tagName, t.angleBracket], color: "#e8bf6a" },
   { tag: t.attributeName, color: "#bababa" },
   { tag: t.meta, color: "#bbb529" },

@@ -10,6 +10,7 @@ const base = mkdtempSync(join(tmpdir(), "fantino-testi-"));
 const repo = join(base, "Banco");
 const files = {
   "Righe.cs": "class Righe\n{\n    int uno;\n    int uno2;\n}\n",
+  "Cassa.cs": "using Banco.Testi;\nclass Cassa\n{\n    public int Totale { get; set; }\n    void Somma(Banco.Voce voce, int altro)\n    {\n        voce.Prezzo = altro;\n    }\n}\n",
   "modulo.mjs": "export const valore = 1;\n",
   "vecchio.cjs": "const fs = require(\"fs\");\n",
   "controllo.txt": "prima\x01dopo\n",
@@ -75,6 +76,16 @@ await launchApp({ repo, out: base, data: join(base, "dati") }, async ({ js, unti
     await until(`qs(".ftab.on .name")?.textContent === ${JSON.stringify(f)} && !!qs("#editor .cm-line span")`).catch(() => {});
     const kw = await js(`[...document.querySelectorAll("#editor .cm-line span")].filter((s) => s.textContent === "const" && !s.firstElementChild).map((s) => getComputedStyle(s).color).join()`);
     check(`REQ-113 ${f} colorato come JavaScript`, kw === "rgb(204, 120, 50)", kw);
+  }
+
+  // REQ-116: proprietà, virgole e punti e virgola del C# come in Rider.
+  await js(`open("Cassa.cs")`);
+  await until(`qs(".ftab.on .name")?.textContent === "Cassa.cs" && !!qs("#editor .cm-line span")`);
+  const colorOf = (word) => js(`(() => { const s = [...document.querySelectorAll("#editor .cm-line span")].find((s) => s.textContent === ${JSON.stringify(word)} && !s.firstElementChild); return s ? getComputedStyle(s).color : ""; })()`);
+  for (const [word, want] of [["Totale", "rgb(167, 130, 187)"], ["Prezzo", "rgb(167, 130, 187)"], ["Somma", "rgb(255, 198, 109)"], [";", "rgb(204, 120, 50)"], [",", "rgb(204, 120, 50)"], ["Testi", ""], ["Voce", ""]]) {
+    const got = await colorOf(word);
+    // I nomi di namespace e tipi restano del colore del testo.
+    check(`REQ-116 C#: «${word}»`, want ? got === want : !got || got === "rgb(207, 210, 213)", got);
   }
 
   // REQ-6: errori della ricerca nei file in italiano.
