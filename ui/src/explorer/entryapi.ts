@@ -19,7 +19,7 @@ export const asEntryError = (e: unknown): EntryError =>
 export const createEntry = (root: string, path: string, folder: boolean, locked: string[]) => invoke<Done>("entry_create", { root, path, folder, locked });
 export const relocateEntries = (root: string, moves: Move[], open: string[], locked: string[]) => invoke<Done>("entry_relocate", { root, moves, open, locked });
 export const countEntries = (root: string, path: string) => invoke<number>("entry_count", { root, path });
-export const removeEntries = (root: string, paths: string[], permanent: boolean, locked: string[]) => invoke<Done>("entry_remove", { root, paths, permanent, locked });
+export const removeEntries = (root: string, paths: string[], permanent: boolean, locked: string[], folderCount?: number) => invoke<Done>("entry_remove", { root, paths, permanent, locked, folderCount });
 
 export const inside = (path: string, of: string) => path === of || path.startsWith(`${of}/`);
 

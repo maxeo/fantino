@@ -40,11 +40,11 @@ export class Saver {
   /** Esegue `work`, che sposta o elimina i file delle schede, a operazioni ferme: quelle chieste intanto aspettano. */
   async still<T>(tabs: FileTab[], work: () => Promise<T>): Promise<T> {
     let free = () => {};
-    this.held = new Promise((ok) => (free = ok));
+    const held = this.held = new Promise<void>((ok) => (free = ok));
     try {
       await Promise.all(tabs.map((t) => new Promise<void>((ready) => void this.run(t, () => {
         ready();
-        return this.held;
+        return held;
       }))));
       return await work();
     } finally {

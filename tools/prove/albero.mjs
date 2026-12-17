@@ -3,7 +3,7 @@
 // vero.
 // Uso: node tools/prove/albero.mjs   (FANTINO_EXE indica l'eseguibile; SCHERMATE la cartella delle schermate)
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pilota, sleep } from "../pilota.mjs";
@@ -120,13 +120,21 @@ await pilota({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(bas
   await until(`!!dialog()`);
   check("REQ-275 finestra «Nuovo file»", (await js(`part(".title") + "|" + part(":scope > .text") + "|" + (document.activeElement === field())`)) === "Nuovo file|in Officina/App|true", await js(`part(".title") + "|" + part(":scope > .text")`));
   const wrong = [["", "Scrivi un nome"], ["..", "Scrivi un nome"], ["a:b", 'Il nome non può contenere < > : " | ? * \\'], ["a.", "Il nome non può finire con uno spazio o un punto"],
-    ["nul.txt", "nul.txt è un nome riservato di Windows"], ["NOTE.txt", "Esiste già note.txt in questa cartella"], ["servizi/cassa.cs", "Esiste già Cassa.cs in questa cartella"], ["note.txt/a.cs", "Esiste già note.txt in questa cartella"]];
+    ["COM¹.txt", "COM¹.txt è un nome riservato di Windows"], [".git/config", "La cartella .git è riservata a Git"], ["nul.txt", "nul.txt è un nome riservato di Windows"], ["NOTE.txt", "Esiste già note.txt in questa cartella"], ["servizi/cassa.cs", "Esiste già Cassa.cs in questa cartella"], ["note.txt/a.cs", "Esiste già note.txt in questa cartella"]];
   for (const [text, want] of wrong) {
     const s = await error(text);
     check(`REQ-278 nome «${text}»`, s.error === want && s.off, JSON.stringify(s));
   }
   await shot("albero-nuovo-file");
   // REQ-289: un altro programma crea il file un istante prima.
+  await fill("Varco/esterno.cs");
+  const outside = join(base, "esterna");
+  mkdirSync(outside);
+  symlinkSync(outside, join(repo, "App/Varco"), "junction");
+  await key("Enter");
+  await until('part(".error") !== ""');
+  check("REQ-289 una giunzione comparsa intanto non porta fuori dal progetto", !existsSync(join(outside, "esterno.cs")));
+  unlinkSync(join(repo, "App/Varco"));
   await fill("Agente.cs");
   check("REQ-275 nome valido", !(await state()).off);
   write("App/Agente.cs", "agente\n");
@@ -170,6 +178,14 @@ await pilota({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(bas
   check("REQ-287 avviso sul contenuto", (await js(`part(".notes .text")`)) === "Il contenuto dei file non cambia: nomi di classi e riferimenti restano come sono.");
   const slash = await error("x/Cassa.cs");
   check("REQ-279 niente cartelle", slash.error === "Per cambiare cartella usa Sposta" && slash.off);
+  write("App/Servizi/Preparato.cs", "solo in Git");
+  git("add", "App/Servizi/Preparato.cs");
+  unlinkSync(join(repo, "App/Servizi/Preparato.cs"));
+  await fill("Preparato.cs");
+  await key("Enter");
+  await until('part(".error").includes("indice di Git")');
+  check("REQ-281 destinazione presente solo nell’indice", git("show", ":App/Servizi/Preparato.cs") === "solo in Git" && has("App/Servizi/Cassa.cs"));
+  git("reset", "-q", "--", "App/Servizi/Preparato.cs");
   await fill("cassa.cs");
   await confirm();
   await until(`sel() === "cassa.cs" && file().endsWith("/cassa.cs")`);
@@ -269,6 +285,16 @@ await pilota({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(bas
   await until(`!!row("Vecchio.csproj")`);
   check("REQ-281 file rinominati nel progetto", ["cs", "Designer.cs", "resx"].every((x) => changes().includes(`Vecchio/Scheda.${x} -> Vecchio/Modulo.${x}`)), changes());
 
+  write("Vecchio/Escluso.cs", "");
+  write("Vecchio/Vecchio.csproj", old.replace("</ItemGroup>", '<Compile Include="*.cs" Exclude="Escluso.cs" /></ItemGroup>'));
+  await until('!!row("Escluso.cs")');
+  await choose("Escluso.cs", "Rinomina...");
+  await fill("Escluso2.cs");
+  await confirm();
+  await until('sel() === "Escluso2.cs"');
+  check("REQ-292 esclusione aggiornata senza perdere il gruppo", read("Vecchio/Vecchio.csproj").includes('<Compile Include="*.cs" Exclude="Escluso2.cs" />'));
+  write("Vecchio/Vecchio.csproj", old);
+
   // REQ-293: il file di progetto ha testo che non si può salvare.
   await js(`row("Vecchio.csproj").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
   await until(`file() === "Officina/Vecchio/Vecchio.csproj" && !!document.activeElement.closest(".cm-editor")`);
@@ -312,17 +338,38 @@ await pilota({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(bas
   check("REQ-291 scelto quello prima", (await js(`sel()`)) === "due.txt", await js(`sel()`));
   await choose("fantino-prova", "Elimina");
   check("REQ-283 conferma per una cartella", (await js(`part(".title")`)) === "Spostare la cartella fantino-prova e il suo file nel Cestino?", await js(`part(".title")`));
-  await js(`ok().click()`);
-  await until(`say() === "fantino-prova spostato nel Cestino"`);
+  write("App/fantino-prova/arrivato.txt", "non confermato");
+  await js("ok().click()");
+  await until('alertText().includes("cambiato dopo la conferma")');
+  check("REQ-283 una cartella cambiata richiede una nuova conferma", read("App/fantino-prova/arrivato.txt") === "non confermato");
+  await js('qs("#alert .x").click()');
+  unlinkSync(join(repo, "App/fantino-prova/arrivato.txt"));
+  await choose("fantino-prova", "Elimina");
+  await js("ok().click()");
+  await until('say() === "fantino-prova spostato nel Cestino"');
   check("REQ-291 scelto l'elemento che seguiva", !has("App/fantino-prova") && (await js(`sel()`)) === "Vendite", await js(`sel()`));
 
   // REQ-285: Cestino non disponibile, simulato nella risposta del motore; l'eliminazione definitiva è vera.
   await js(`(() => { const real = window.fetch; window.fetch = (url, o) => {
     if (!String(url).endsWith("/entry_remove")) return real(url, o);
     const asked = JSON.parse(o.body);
+    if (asked.permanent && asked.paths.includes("App/note.txt")) {
+      return new Promise((resolve) => { window.finishDelete = () => resolve(real(url, o)); });
+    }
     if (asked.permanent) return real(url, o);
     return Promise.resolve(new Response(JSON.stringify({ kind: "noTrash", left: asked.paths }), { headers: { "Tauri-Response": "error", "Content-Type": "application/json" } }));
   }; })()`);
+  write("App/cambio.txt", "prima");
+  await until('!!row("cambio.txt")');
+  await choose("cambio.txt", "Elimina");
+  await js("ok().click()");
+  await until('!!button("Elimina definitivamente")');
+  unlinkSync(join(repo, "App/cambio.txt"));
+  write("App/cambio.txt/nuovo.txt", "da conservare");
+  await js('button("Elimina definitivamente").click()');
+  await until('alertText().includes("cambiato dopo la conferma")');
+  check("REQ-285 una cartella al posto del file non viene eliminata", read("App/cambio.txt/nuovo.txt") === "da conservare");
+  await js('qs("#alert .x").click()');
   await choose("Clienti.razor", "Elimina");
   check("REQ-286 file collegati nell'eliminazione", (await js(`part(".list .item")`)) === "Clienti.razor.cs|Clienti.razor.css", await js(`part(".list .item")`));
   await shot("albero-elimina");
@@ -333,6 +380,25 @@ await pilota({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(bas
   await until(`say() === "Clienti.razor eliminato"`);
   check("REQ-285 eliminati anche i collegati", !readdirSync(join(repo, "App")).some((f) => f.startsWith("Clienti")));
   check("REQ-284 i file in Git risultano eliminati", changes().split("|").filter((l) => /Clienti|Ordini\.razor/.test(l)).every((l) => l.includes("D")), changes());
+  // Una digitazione dopo la conferma non appartiene al testo che si è accettato di perdere.
+  await js('row("note.txt").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))');
+  await until('file().endsWith("/note.txt") && !!document.activeElement.closest(".cm-editor")');
+  await choose("note.txt", "Elimina");
+  await js("ok().click()");
+  await until('!!button("Elimina definitivamente")');
+  await js('button("Elimina definitivamente").click()');
+  await until('!!window.finishDelete');
+  await js('qs(".cm-content").focus()');
+  await type("testo nuovo");
+  await js("finishDelete()");
+  await until('!row("note.txt")');
+  check("REQ-284 resta il testo scritto durante l’eliminazione", await js('tabs().includes("note.txt") && qs("#editor").textContent.includes("testo nuovo")'));
+  await choose("listino.json", "Rinomina...");
+  await fill("note.txt");
+  await key("Enter");
+  await until('part(".error").includes("aperto in una scheda")');
+  check("REQ-288 destinazione con scheda sospesa", has("App/listino.json") && !has("App/note.txt"));
+  await cancel();
   check("nessun errore nella pagina", !(await js(`errors.length`)), await js(`errors.join(" | ")`));
 });
 rmSync(base, { recursive: true, force: true, maxRetries: 5 });

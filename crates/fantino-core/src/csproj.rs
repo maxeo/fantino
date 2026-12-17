@@ -103,12 +103,18 @@ fn files_of(root: &Path, rel: &str) -> Vec<String> {
 }
 
 fn update(root: &Path, project: &str, gone: &[Gone], new: &[String], locked: &[String], out: &mut Report) {
+    if crate::entries::checked(root, project).is_err() {
+        return warn(out, project, "percorso non sicuro", gone, new);
+    }
     let Ok(doc) = document::read(root, project, false) else { return warn(out, project, "il contenuto non si può leggere", gone, new) };
     let text = doc.text.replace("\r\n", "\n");
     let Ok(xml) = Document::parse(&text) else { return warn(out, project, "il contenuto non si può leggere", gone, new) };
     if sdk(&xml) {
         out.1.extend(cites(&xml, project, gone));
         return;
+    }
+    if xml.root_element().tag_name().name() != "Project" {
+        return warn(out, project, "formato non riconosciuto", gone, new);
     }
     let edits = edits(root, &xml, &text, project, gone, new);
     if edits.is_empty() {
@@ -120,7 +126,11 @@ fn update(root: &Path, project: &str, gone: &[Gone], new: &[String], locked: &[S
     if doc.readonly {
         return warn(out, project, "è in sola lettura", gone, new);
     }
-    let reason = match document::save(root, project, &apply(&text, edits), Some(&doc.version), &doc.format) {
+    let updated = apply(&text, edits);
+    if Document::parse(&updated).is_err() {
+        return warn(out, project, "XML non valido dopo la modifica", gone, new);
+    }
+    let reason = match document::save(root, project, &updated, Some(&doc.version), &doc.format) {
         Ok(Saved::Saved { .. }) => return,
         Ok(Saved::Changed { .. }) => "è cambiato su disco".into(),
         Ok(Saved::Deleted) => "non esiste più".into(),
@@ -154,6 +164,7 @@ fn plain(dir: &str, value: &str) -> String {
     for p in v.split('/') {
         match p {
             "" | "." => {}
+            ".." if parts.is_empty() || parts.last() == Some(&"..") => parts.push(".."),
             ".." => _ = parts.pop(),
             p => parts.push(p),
         }
@@ -280,7 +291,7 @@ fn edits(root: &Path, xml: &Document, text: &str, project: &str, gone: &[Gone], 
             let mut changed = false;
             let values: Vec<String> = a.value().split(';').filter_map(|v| {
                 let was = plain(dir, v);
-                let Some(to) = fate(&was, gone) else { return Some(v.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")) };
+                let Some(to) = fate(&was, gone) else { return Some(v.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;").replace('\'', "&apos;")) };
                 changed = true;
                 let to = to?;
                 // Un file che cambia tipo, per esempio da testo a codice, cambia anche elemento.
@@ -293,6 +304,10 @@ fn edits(root: &Path, xml: &Document, text: &str, project: &str, gone: &[Gone], 
                 }
                 Some(written(dir, &to) + if v.ends_with(['\\', '/']) { "\\" } else { "" })
             }).collect();
+            if changed && values.is_empty() && a.name() == "Exclude" {
+                here.push((a.range(), String::new()));
+                continue;
+            }
             drop |= changed && values.is_empty();
             if changed {
                 here.push((a.range_value(), values.join(";")));

@@ -37,7 +37,7 @@ fn controlla_i_nomi() {
     for ok in ["a.cs", ".gitignore", "è b.txt", "console.cs", "COM0", "com10.txt", "nul-2"] {
         assert_eq!(check_name(ok), Ok(()), "{ok}");
     }
-    for (bad, why) in [("", "Scrivi"), ("..", "Scrivi"), ("a:b", "contenere"), ("a\\b", "contenere"), ("a\tb", "contenere"), ("a.", "finire"), ("a ", "finire"), ("con", "riservato"), ("NUL.txt", "riservato"), ("lpt1.x.y", "riservato")] {
+    for (bad, why) in [("", "Scrivi"), ("..", "Scrivi"), ("a:b", "contenere"), ("a\\b", "contenere"), ("a\tb", "contenere"), ("a.", "finire"), ("a ", "finire"), ("con", "riservato"), ("NUL.txt", "riservato"), ("lpt1.x.y", "riservato"), ("COM¹.txt", "riservato")] {
         assert!(check_name(bad).is_err_and(|e| e.contains(why)), "{bad}");
     }
 }
@@ -105,7 +105,7 @@ fn o_tutti_o_nessuno() {
         let held = fs::OpenOptions::new().read(true).share_mode(1).open(r.dir.join("src/ordini.css")).unwrap();
         let e = go(&r, &[("src/ordini.cs", "nuova/ordini.cs"), ("src/ordini.css", "nuova/ordini.css")]);
         assert_eq!(e, Err(failed("il file è usato da un altro programma")));
-        assert_eq!(remove(&r.dir, &["src/ordini.css".into()], true, &[]), Err(failed("file bloccato da un altro programma")));
+        assert_eq!(remove(&r.dir, &["src/ordini.css".into()], true, &[], None), Err(failed("file bloccato da un altro programma")));
         drop(held);
         assert!(r.dir.join("src/ordini.cs").exists() && !r.dir.join("nuova").exists());
         assert_eq!(changes(&r), before);
@@ -131,8 +131,48 @@ fn elimina_file_e_cartelle() {
     fs::create_dir_all(r.dir.join("src/Viste/.nascosta")).unwrap();
     r.write("src/Viste/.nascosta/c.txt", "c\n");
     assert_eq!(inside(&r.dir, "src/Viste").unwrap(), ["src/Viste/.nascosta/c.txt", "src/Viste/a.txt", "src/Viste/b.txt"]);
-    remove(&r.dir, &["src/Viste".into(), "src/ordini.cs".into()], true, &[]).unwrap();
+    for expected in [None, Some(2)] {
+        assert!(remove(&r.dir, &["src/Viste".into()], true, &[], expected).is_err());
+    }
+    remove(&r.dir, &["src/Viste".into()], true, &[], Some(3)).unwrap();
+    remove(&r.dir, &["src/ordini.cs".into()], true, &[], None).unwrap();
     assert_eq!(changes(&r).iter().map(|c| c.2).collect::<Vec<_>>(), [Kind::Deleted; 3]);
-    assert!(remove(&r.dir, &["".into()], true, &[]).is_err());
+    assert!(remove(&r.dir, &["".into()], true, &[], None).is_err());
     assert!(r.dir.exists());
+}
+
+#[test]
+fn protegge_radice_e_indice() {
+    let r = repo("voci-protette");
+    for path in [".", "src/.", ".git/index", "src/../src", "src//Viste"] {
+        assert!(remove(&r.dir, &[path.into()], true, &[], None).is_err());
+    }
+    r.write("solo.cs", "testo preparato");
+    r.git(&["add", "solo.cs"]);
+    fs::remove_file(r.dir.join("solo.cs")).unwrap();
+    for to in ["solo.cs", "solo.cs/altro.cs"] {
+        assert!(go(&r, &[("src/ordini.cs", to)]).is_err());
+        assert_eq!(r.git(&["show", ":solo.cs"]).trim(), "testo preparato");
+        assert!(r.dir.join("src/ordini.cs").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_attraversa_collegamenti() {
+    use std::os::unix::fs::symlink;
+    let r = repo("voci-link");
+    let other = temp("voci-esterne");
+    fs::write(other.join("testo"), "mio").unwrap();
+    symlink(&other, r.dir.join("link")).unwrap();
+    assert!(create(&r.dir, "link/nuovo", false, &[]).is_err());
+    assert!(go(&r, &[("src/ordini.cs", "link/x")]).is_err());
+    assert!(remove(&r.dir, &["link/testo".into()], true, &[], None).is_err());
+    assert!(inside(&r.dir, "link").is_err());
+    let xml = "<Project><ItemGroup/></Project>";
+    fs::write(other.join("esterno.csproj"), xml).unwrap();
+    symlink(other.join("esterno.csproj"), r.dir.join("App.csproj")).unwrap();
+    assert_eq!(create(&r.dir, "nuovo.cs", false, &[]).unwrap().warnings.len(), 1);
+    assert_eq!(fs::read_to_string(other.join("esterno.csproj")).unwrap(), xml);
+    assert_eq!(fs::read_to_string(other.join("testo")).unwrap(), "mio");
 }

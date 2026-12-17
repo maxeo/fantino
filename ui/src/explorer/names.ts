@@ -10,10 +10,11 @@ export const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexO
 export const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 export function nameError(name: string): string | undefined {
+  if (name.toLowerCase() === ".git") return "La cartella .git è riservata a Git";
   if (!name || name === "." || name === "..") return "Scrivi un nome";
   if (/[<>:"|?*\\/\x00-\x1f\x7f-\x9f]/.test(name)) return 'Il nome non può contenere < > : " | ? * \\';
   if (/[ .]$/.test(name)) return "Il nome non può finire con uno spazio o un punto";
-  if (/^(con|prn|aux|nul|(com|lpt)[1-9])\s*(\.|$)/i.test(name)) return `${name} è un nome riservato di Windows`;
+  if (/^(con|prn|aux|nul|(com|lpt)[1-9¹²³])\s*(\.|$)/i.test(name)) return `${name} è un nome riservato di Windows`;
 }
 
 const existing = (name: string) => `Esiste già ${name} in questa cartella`;
@@ -47,7 +48,7 @@ export class Names {
     for (const part of parts) {
       const found: Item | undefined = missing ? undefined : await this.find(dir, part);
       if (found && !found.dir) return { dir, missing, error: existing(found.name) };
-      const error = found ? undefined : nameError(part);
+      const error = found && part.toLowerCase() !== ".git" ? undefined : nameError(part);
       if (error) return { dir, missing, error };
       missing ||= !found;
       dir = join(dir, found?.name ?? part);

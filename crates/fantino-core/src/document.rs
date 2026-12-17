@@ -107,8 +107,8 @@ pub(crate) fn writes(top: &Path) -> std::sync::Arc<std::sync::RwLock<()>> {
 /// Con `base` assente il file deve non esistere: serve a ricrearlo. `format` vale solo in quel caso,
 /// altrimenti codifica e fine riga si prendono dal file su disco.
 pub fn save(root: &Path, rel: &str, text: &str, base: Option<&str>, format: &Format) -> Result<Saved, String> {
-    let lock = crate::repo::locate(root).map(|p| writes(&p.top));
-    let _saving = lock.as_ref().map(|l| l.read().unwrap());
+    let lock = crate::repo::locate(root).map_or_else(|| writes(root), |p| writes(&p.top));
+    let _saving = lock.read().unwrap();
     let path = resolve(root, rel).map_err(|e| message(&e))?;
     let Some(base) = base else { return create(&path, text, format) };
     let path = match fs::canonicalize(&path) {
@@ -241,16 +241,11 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
         if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
             return Ok(());
         }
-        let e = io::Error::last_os_error();
-        // Alcuni file system non conoscono questa richiesta: resta il controllo subito prima.
-        if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)) {
-            return Err(e);
-        }
+        // Senza RENAME_NOREPLACE una verifica separata lascerebbe una finestra di sovrascrittura.
+        Err(io::Error::last_os_error())
     }
-    if fs::symlink_metadata(to).is_ok() {
-        return Err(io::ErrorKind::AlreadyExists.into());
-    }
-    fs::rename(from, to)
+    #[cfg(not(target_os = "linux"))]
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(not(windows))]

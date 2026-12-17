@@ -180,3 +180,12 @@ fn legge_e_scrive_i_percorsi_di_msbuild() {
         assert_eq!(glob(p, f), ok, "{p} {f}");
     }
 }
+
+#[test]
+fn conserva_inclusioni_ed_elementi_esterni() {
+    let d = Dir::new("progetto-esclusioni");
+    let xml = "\u{feff}<Project>\r\n  <ItemGroup>\r\n    <Compile Include=\"*.cs\" Exclude=\"Cassa.cs\" />\r\n    <None Include=\"..\\..\\App\\Cassa.cs\" />\r\n  </ItemGroup>\r\n</Project>";
+    d.write("App/App.csproj", xml);
+    removed(&d.0, &["App/Cassa.cs".into()], &[]);
+    assert_eq!(fs::read_to_string(d.0.join("App/App.csproj")).unwrap(), xml.replace("Exclude=\"Cassa.cs\"", ""));
+}

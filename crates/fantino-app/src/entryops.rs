@@ -31,6 +31,6 @@ pub fn entry_count(app: State<App>, root: PathBuf, path: &str) -> Result<usize, 
 }
 
 #[tauri::command(async)]
-pub fn entry_remove(app: State<App>, root: PathBuf, paths: Vec<String>, permanent: bool, locked: Vec<String>) -> Result<Done, EntryError> {
-    entries::remove(&known(&app, &root)?, &paths, permanent, &locked)
+pub fn entry_remove(app: State<App>, root: PathBuf, paths: Vec<String>, permanent: bool, locked: Vec<String>, folder_count: Option<usize>) -> Result<Done, EntryError> {
+    entries::remove(&known(&app, &root)?, &paths, permanent, &locked, folder_count)
 }

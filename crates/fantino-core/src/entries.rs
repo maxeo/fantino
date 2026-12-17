@@ -77,7 +77,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
     }
     let base = name.split('.').next().unwrap_or("").trim_end().to_uppercase();
     let port = base.strip_prefix("COM").or_else(|| base.strip_prefix("LPT"));
-    if ["CON", "PRN", "AUX", "NUL"].contains(&base.as_str()) || port.is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9'])) {
+    if ["CON", "PRN", "AUX", "NUL"].contains(&base.as_str()) || port.is_some_and(|n| matches!(n, "¹" | "²" | "³") || matches!(n.as_bytes(), [b'1'..=b'9'])) {
         return Err(format!("{name} è un nome riservato di Windows"));
     }
     Ok(())
@@ -89,9 +89,39 @@ fn taken(path: &Path) -> Option<String> {
     fs::read_dir(path.parent()?).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| n.to_lowercase() == name)
 }
 
+/// Le operazioni dell'albero usano percorsi relativi senza alias della radice.
+/// Non attraversare collegamenti, neppure giunzioni Windows o collegamenti interrotti.
+pub(crate) fn checked(root: &Path, rel: &str) -> io::Result<PathBuf> {
+    let path = resolve(root, rel)?;
+    let mut at = root.to_path_buf();
+    for part in rel.split('/') {
+        if matches!(part, "" | "." | "..") || part.eq_ignore_ascii_case(".git")
+            || cfg!(windows) && (part.contains(['\\', ':']) || part.ends_with([' ', '.'])) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(m) if link(&m) => return Err(io::ErrorKind::PermissionDenied.into()),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(path)
+}
+
+fn link(m: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        m.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    m.is_symlink()
+}
+
 /// Percorso nuovo: devono rispettare le regole solo i nomi che ancora non esistono.
 fn target(root: &Path, rel: &str) -> Result<PathBuf, EntryError> {
-    let path = resolve(root, rel).map_err(io_failed)?;
+    let path = checked(root, rel).map_err(io_failed)?;
     let mut at = root.to_path_buf();
     for part in rel.split('/') {
         at.push(part);
@@ -156,6 +186,9 @@ pub fn relocate(env: &Env, root: &Path, moves: &[Move], open: &[String], locked:
         let _writing = lock.write().unwrap();
         let pairs = check_moves(root, moves)?;
         let canonical: Vec<_> = open.iter().map(|p| resolve(root, p).and_then(fs::canonicalize).ok()).collect();
+        if let Some(p) = &place {
+            check_index(env, p, root, moves)?;
+        }
         move_all(root, &pairs)?;
         for (path, old) in open.iter().zip(&canonical) {
             let Some(to) = moves.iter().find_map(|m| moved_path(path, m)) else { continue };
@@ -179,7 +212,7 @@ type Pair = (PathBuf, PathBuf);
 fn check_moves(root: &Path, moves: &[Move]) -> Result<Vec<Pair>, EntryError> {
     let mut targets = HashSet::new();
     moves.iter().map(|m| {
-        let from = resolve(root, &m.from).map_err(io_failed)?;
+        let from = checked(root, &m.from).map_err(io_failed)?;
         fs::symlink_metadata(&from).map_err(io_failed)?;
         if m.from.is_empty() || m.to == m.from || m.to.starts_with(&format!("{}/", m.from)) {
             return Err(failed("percorso non valido"));
@@ -205,6 +238,7 @@ fn move_all(root: &Path, pairs: &[Pair]) -> Result<(), EntryError> {
             let stuck: Vec<String> = pairs[..i].iter().rev().filter(|(a, b)| rename(b, a).is_err()).map(|(_, b)| relative(root, b)).collect();
             undo(&made);
             return Err(match e {
+                EntryError::Exists { name } if !stuck.is_empty() => EntryError::Failed { message: format!("Esiste già {name}"), left: stuck },
                 EntryError::Failed { message, .. } => EntryError::Failed { message, left: stuck },
                 e => e,
             });
@@ -243,6 +277,34 @@ fn rename(from: &Path, to: &Path) -> Result<(), EntryError> {
     }
 }
 
+/// Una destinazione assente su disco può ancora contenere l'unica copia preparata nell'indice.
+/// Anche la sostituzione di un file con una cartella (o viceversa) la cancellerebbe.
+fn check_index(env: &Env, place: &repo::Place, root: &Path, moves: &[Move]) -> Result<(), EntryError> {
+    let g = Git { top: &place.top, env };
+    let prefix = place.prefix(root);
+    let list = g.run(&["ls-files", "-z", "--stage"], None).ok().filter(|o| o.ok)
+        .ok_or_else(|| failed("impossibile verificare l'indice di Git"))?;
+    let paths = std::str::from_utf8(&list.stdout).map_err(|_| failed("nome non leggibile nell'indice di Git"))?;
+    for m in moves {
+        let from = format!("{prefix}{}", m.from);
+        let to = format!("{prefix}{}", m.to).to_lowercase();
+        let under = |path: &str, dir: &str| path.strip_prefix(dir).is_some_and(|s| s.is_empty() || s.starts_with('/'));
+        for (meta, path) in paths.split('\0').filter_map(|s| s.split_once('\t')) {
+            if under(path, &from) {
+                if !meta.ends_with(" 0") {
+                    return Err(failed("il file è in conflitto nell'indice di Git"));
+                }
+                continue;
+            }
+            let key = path.to_lowercase();
+            if under(&key, &to) || under(&to, &key) {
+                return Err(failed(format!("esiste già {path} nell'indice di Git")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// REQ-281: le voci dell'indice cambiano percorso con il loro contenuto, così Git mostra un file rinominato. Se Git è
 /// occupato si riprova per poco; l'operazione sui file è comunque già riuscita.
 fn move_in_index(env: &Env, place: &repo::Place, root: &Path, moves: &[Move]) {
@@ -279,11 +341,12 @@ fn move_in_index(env: &Env, place: &repo::Place, root: &Path, moves: &[Move]) {
 /// File che una cartella contiene, a qualsiasi livello, per la conferma dell'eliminazione (REQ-283).
 pub fn inside(root: &Path, rel: &str) -> io::Result<Vec<String>> {
     let mut out = vec![];
-    let mut dirs = vec![resolve(root, rel)?];
+    let mut dirs = vec![checked(root, rel)?];
     while let Some(d) = dirs.pop() {
-        for e in fs::read_dir(&d)?.flatten() {
+        for e in fs::read_dir(&d)? {
+            let e = e?;
             // I collegamenti non si seguono: nel Cestino va il collegamento.
-            if e.file_type().is_ok_and(|t| t.is_dir()) { dirs.push(e.path()) } else { out.push(relative(root, &e.path())) }
+            if e.file_type()?.is_dir() && !link(&fs::symlink_metadata(e.path())?) { dirs.push(e.path()) } else { out.push(relative(root, &e.path())) }
         }
     }
     out.sort_unstable();
@@ -291,11 +354,13 @@ pub fn inside(root: &Path, rel: &str) -> io::Result<Vec<String>> {
 }
 
 /// Sposta nel Cestino o, con `permanent`, elimina per sempre.
-pub fn remove(root: &Path, paths: &[String], permanent: bool, locked: &[String]) -> Result<Done, EntryError> {
+pub fn remove(root: &Path, paths: &[String], permanent: bool, locked: &[String], folder_count: Option<usize>) -> Result<Done, EntryError> {
+    let lock = repo::locate(root).map_or_else(|| writes(root), |p| writes(&p.top));
+    let writing = lock.write().unwrap();
     let mut gone = vec![];
     let mut error = None;
     for (i, rel) in paths.iter().enumerate() {
-        match remove_one(root, rel, permanent) {
+        match remove_one(root, rel, permanent, folder_count) {
             Ok(()) => gone.push(rel.clone()),
             Err(e) => {
                 error = Some(match e {
@@ -307,18 +372,21 @@ pub fn remove(root: &Path, paths: &[String], permanent: bool, locked: &[String])
             }
         }
     }
+    drop(writing);
     let (warnings, cites) = csproj::removed(root, &gone, locked);
     error.map_or(Ok(Done { warnings, cites, ..Done::default() }), Err)
 }
 
-fn remove_one(root: &Path, rel: &str, permanent: bool) -> Result<(), EntryError> {
-    let path = resolve(root, rel).map_err(io_failed)?;
+fn remove_one(root: &Path, rel: &str, permanent: bool, folder_count: Option<usize>) -> Result<(), EntryError> {
+    let path = checked(root, rel).map_err(io_failed)?;
     if rel.is_empty() {
         return Err(failed("percorso non valido"));
     }
     let dir = fs::symlink_metadata(&path).map_err(io_failed)?.is_dir();
-    let files = || if dir { inside(root, rel).unwrap_or_default() } else { vec![] };
-    let before = files();
+    let before = if dir { inside(root, rel).map_err(io_failed)? } else { vec![] };
+    if dir.then_some(before.len()) != folder_count {
+        return Err(failed("il tipo o il contenuto è cambiato dopo la conferma"));
+    }
     let done = if permanent {
         if dir { fs::remove_dir_all(&path) } else { fs::remove_file(&path) }.map_err(|e| TrashError::Failed(message(&e)))
     } else {
@@ -327,7 +395,7 @@ fn remove_one(root: &Path, rel: &str, permanent: bool) -> Result<(), EntryError>
     done.map_err(|e| match e {
         TrashError::Unavailable => EntryError::NoTrash { left: vec![] },
         TrashError::Failed(message) => {
-            let now = files();
+            let now = if dir { inside(root, rel).unwrap_or_default() } else { vec![] };
             EntryError::Failed { message, left: if now.len() < before.len() { now } else { vec![] } }
         }
     })

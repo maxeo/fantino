@@ -159,9 +159,11 @@ export class Entries {
     const { root } = this.on.repo().project;
     const name = nameOf(e.path);
     // REQ-284: nel Cestino deve finire l'ultima versione; resta fuori solo il testo che non si può salvare.
-    const unsaved = await files.locked();
-    const count = e.dir ? await countEntries(root, e.path).catch(() => 0) : 0;
+    await files.locked();
+    const count = e.dir ? await countEntries(root, e.path).catch(() => undefined) : 0;
+    if (count === undefined) return showAlert(root, { title: 'Impossibile spostare ' + name + ' nel Cestino: contenuto non leggibile' });
     if (!this.active(root) || document.querySelector("dialog[open]")) return;
+    const { paths: unsaved, accepts } = files.deletionConsent();
     const what = !e.dir ? name : `la cartella ${name}${count ? ` e ${count === 1 ? "il suo file" : `i suoi ${count} file`}` : ""}`;
     const all = (linked: boolean) => [e.path, ...(linked ? e.group : [])];
     let paths = await askEntry<string[]>({
@@ -176,7 +178,8 @@ export class Entries {
     const next = tree.neighbour(e.key);
     for (let permanent = false; paths; ) {
       try {
-        const done = await files.erase(paths, permanent);
+        if (!this.active(root)) return;
+        const done = await files.erase(paths, permanent, accepts, e.dir ? count : undefined);
         tree.choose(next);
         if (!(await this.refreshed(root))) return;
         tree.choose(next);
@@ -185,7 +188,8 @@ export class Entries {
       } catch (error) {
         const err = asEntryError(error);
         if (err.kind === "noTrash") {
-          if (!(await confirm({ title: `Il Cestino non è disponibile per ${name}: eliminarlo definitivamente?`, text: "Non si potrà recuperare.", ok: "Elimina definitivamente" }))) {
+          const groups = e.group.length ? [{ items: err.left }] : undefined;
+          if (!(await confirm({ groups, title: `Il Cestino non è disponibile per ${name}: eliminarlo definitivamente?`, text: "Non si potrà recuperare.", ok: "Elimina definitivamente" }))) {
             if (err.left.length < paths.length) await this.refreshed(root);
             return;
           }

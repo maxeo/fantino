@@ -7,7 +7,7 @@ import { DiffMode } from "../editor/diffmode";
 import { Editor } from "../editor/editor";
 import { type Done, type Move, inside, movedPath, relocateEntries, removeEntries } from "../explorer/entryapi";
 import { type MenuItem, addMenu } from "../menu/context";
-import { follow } from "./follow";
+import { checkOpen, deletionConsent, follow } from "./follow";
 import { leaveProjects, leaveWindow, savedText } from "./leaving";
 import { loadTab } from "./load";
 import { drawNotice } from "./notice";
@@ -306,25 +306,24 @@ export class Files {
       }
     } };
   }
-
   /** Salva ciò che si può e restituisce i file del progetto attivo con testo rimasto non salvato. */
   async locked(): Promise<string[]> {
     await this.saveFiles();
     return this.s ? fileTabs(this.s).filter((t) => this.saver.dirty(t)).map((t) => t.path) : [];
   }
 
-  /** Letture, controlli e salvataggi delle schede aspettano la fine di `work`, che trova i file fermi. */
+  deletionConsent() { return deletionConsent(this.s!, this.saver); }
   private async hold(work: (s: Session, locked: string[]) => Promise<Done>): Promise<Done> {
     const s = this.s!;
     const locked = await this.locked();
     await Promise.all(fileTabs(s).map((t) => this.loading.get(t)));
     return this.saver.still(fileTabs(s), () => work(s, locked));
   }
-
   /** Rinomina o sposta file e cartelle; le loro schede li seguono con testo, posizione e cronologia (REQ-288). */
   relocate(moves: Move[]): Promise<Done> {
     return this.hold(async (s, locked) => {
       const { root } = s.project;
+      checkOpen(s, moves);
       const done = await relocateEntries(root, moves, fileTabs(s).map((t) => t.path), locked);
       const shown = this.mounted;
       const again = shown?.root === root && moves.some((m) => inside(shown.path, m.from));
@@ -341,13 +340,13 @@ export class Files {
       return done;
     });
   }
-
   /** Elimina file e cartelle e chiude le loro schede (REQ-284). */
-  erase(paths: string[], permanent: boolean): Promise<Done> {
+  erase(paths: string[], permanent: boolean, accepts: (t: Tab) => boolean, folderCount?: number): Promise<Done> {
     return this.hold(async (s, locked) => {
-      const done = await removeEntries(s.project.root, paths, permanent, locked);
       const lost = (path: string) => paths.some((p) => inside(path, p));
-      const gone = s.tabs.filter((t) => t.root === s.project.root && lost(t.path) && (t.kind === "file" || t.change.kind === "added"));
+      if (s.tabs.some((t) => lost(t.path) && !accepts(t))) throw new Error("il testo è cambiato dopo la conferma");
+      const done = await removeEntries(s.project.root, paths, permanent, locked, folderCount);
+      const gone = s.tabs.filter((t) => t.root === s.project.root && lost(t.path) && accepts(t) && (t.kind === "file" || t.change.kind === "added"));
       // Quella mostrata per ultima: la scheda che prende il suo posto non deve essere da chiudere.
       for (const t of gone.sort((a, b) => Number(a === s.active) - Number(b === s.active))) await this.remove(s, t);
       s.closed = s.closed.filter((c) => !lost(c.path));

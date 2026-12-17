@@ -169,7 +169,9 @@ mod freedesktop {
         let (files, info) = (dir.join("files"), dir.join("info"));
         super::private(&files)?;
         super::private(&info)?;
-        let name = full.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut name = full.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // Lascia spazio al suffisso numerico e a .trashinfo anche con nomi di 255 byte.
+        while name.len() > 234 { name.pop(); }
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         for n in 1.. {
             let free = if n == 1 { name.clone() } else { format!("{name}.{n}") };
@@ -230,6 +232,21 @@ mod freedesktop {
         assert!(put(&link, &file, &file).is_err());
         assert_eq!(fs::read_to_string(file).unwrap(), "mio");
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn nome_lungo_e_duplicato() {
+        let d = crate::testgit::temp("cestino-lungo");
+        let file = d.join("a".repeat(255));
+        for text in ["uno", "due"] {
+            fs::write(&file, text).unwrap();
+            put(&d.join("Trash"), &file, &file).unwrap();
+        }
+        let mut contents: Vec<_> = fs::read_dir(d.join("Trash/files")).unwrap()
+            .map(|e| fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+        contents.sort();
+        assert_eq!(contents, ["due", "uno"]);
     }
 
     #[cfg(test)]

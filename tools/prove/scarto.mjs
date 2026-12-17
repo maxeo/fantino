@@ -18,7 +18,8 @@ const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: 
 const write = (name, text) => writeFileSync(join(repo, name), text);
 const read = (name) => readFileSync(join(repo, name), "utf8");
 const lines = (n, f = (i) => `riga ${i}`) => Array.from({ length: n }, (_, i) => f(i + 1)).join("\n") + "\n";
-const CODE = lines(200, (i) => `        public int Valore${i} { get; set; }`);
+// Una riga visibile su entrambi i lati deve superare la larghezza anche su uno schermo grande.
+const CODE = lines(200, (i) => `        public int Valore${i} { get; set; }` + (i === 48 ? " // " + "x".repeat(500) : ""));
 
 execFileSync("git", ["init", "-q", repo]);
 write("Cassa.cs", CODE);
