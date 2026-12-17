@@ -94,6 +94,15 @@ export const theme = EditorView.theme({
   ".cm-target": { backgroundColor: "#3a3826" },
   ".cm-searchMatch": { backgroundColor: "#32593d", outline: "1px solid #3d7a4d" },
   ".cm-searchMatch-selected": { backgroundColor: "#155221" },
+  ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": { backgroundColor: "#3b514d", outline: "1px solid #5c7f79" },
+  ".cm-nonmatchingBracket, &.cm-focused .cm-nonmatchingBracket": { backgroundColor: "#7a2f31" },
+  ".cm-selectionMatch": { backgroundColor: "#3a4048" },
+  ".cm-selectionMatch-main": { backgroundColor: "transparent" },
+  ".cm-tooltip": { backgroundColor: "#2b2b2d", color: "#cfd2d5", border: "1px solid #4a4b4e", borderRadius: "5px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--mono)", maxHeight: "13em" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "2px 10px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "#176081", color: "#fff" },
+  ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "bold" },
   ".cm-panels": { backgroundColor: "#252526", color: "#cfd2d5" },
   ".cm-panels-top": { borderBottom: "1px solid #3d3e40" },
   "&.cm-focused": { outline: "none" },
@@ -124,6 +133,7 @@ const phrases = EditorState.phrases.of({
   "on line": "alla riga",
   "replaced match on line $": "sostituita la corrispondenza alla riga $",
   "replaced $ matches": "sostituite $ corrispondenze",
+  Completions: "Parole chiave",
 });
 
 /** Aspetto comune: numeri di riga, ripiegamento, riga del cursore, colori. */

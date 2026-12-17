@@ -86,7 +86,7 @@ aggiungi la sua cartella al PATH.
 ### Creare, rinominare, spostare ed eliminare
 
 - Fai clic destro su un file o una cartella, oppure usa Alt+Ins, Maiusc+F6, F6 e Canc sulla riga attiva.
-- «Nuovo file...» e «Nuova cartella...» creano nella cartella scelta. Con `Servizi/Ordini.cs` nasce anche la cartella
+- «Nuovo file...» e «Nuova cartella...» sono nel menu di cartelle e progetti e creano lì dentro. Con `Servizi/Ordini.cs` nasce anche la cartella
   `Servizi`.
 - «Rinomina...» e «Sposta...» non cambiano il testo dei file: nomi delle classi e riferimenti restano come sono. Le
   schede aperte seguono il file e Git lo mostra come rinominato.
@@ -164,6 +164,19 @@ aggiungi la sua cartella al PATH.
 - Se incolli tante righe quanti sono i cursori, ogni cursore riceve la sua riga.
 - Esc o un clic normale lasciano un solo cursore. Ctrl+Z annulla la modifica su tutti i cursori insieme.
 - La selezione a rettangolo funziona anche nel confronto, per copiare.
+
+### Aiuti mentre scrivi
+
+- Tab indenta, Maiusc+Tab toglie un livello, anche su più righe selezionate. Fantino usa i tab o gli spazi che il file
+  ha già. Invio mantiene l'indentazione e ne aggiunge una dopo una parentesi rimasta aperta.
+- Le parentesi si chiudono da sole e, nel codice, anche le virgolette. Con del testo selezionato lo racchiudono.
+- Con il cursore accanto a una parentesi, questa e la sua corrispondente sono evidenziate. Se è rossa, la
+  corrispondente manca.
+- Dopo due lettere compare l'elenco delle parole chiave del linguaggio: frecce per scegliere, Invio o Tab per inserire,
+  Esc per chiudere. Ctrl+Spazio lo apre prima. L'elenco non propone nomi di classi o metodi del progetto.
+- Ctrl+/ commenta le righe o toglie il commento. Ctrl+Shift+/ fa lo stesso con il commento a blocco; sulla tastiera
+  italiana usa il tasto «/» del tastierino numerico.
+- Con il cursore su una parola, le altre uguali nel file sono evidenziate.
 
 ### Cerca e sostituisci nel file
 
@@ -417,12 +430,18 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+S | Salva subito tutti i file |
 | Ctrl+Z | Annulla |
 | Ctrl+Shift+Z | Ripeti |
+| Tab, Maiusc+Tab | Aggiungi o togli un livello di indentazione |
+| Ctrl+D | Duplica la riga o la selezione |
+| Ctrl+Y | Elimina la riga |
+| Ctrl+Shift+freccia su e giù | Sposta la riga |
+| Ctrl+/, Ctrl+Shift+/ | Commento di riga e a blocco |
+| Ctrl+Spazio | Elenco delle parole chiave |
 | Ctrl+W, Ctrl+F4 | Chiudi la scheda del file |
 | Ctrl+Shift+T | Riapri l'ultima scheda del file chiusa |
 | Alt+1 | Apri l'albero o torna al file |
 | Alt+0 | Apri la vista Modifiche o torna al file |
 | Alt+9 | Apri la cronologia o torna al file |
-| Alt+Ins | Nell'albero, nuovo file o nuova cartella |
+| Alt+Ins | Su una cartella dell'albero, nuovo file o nuova cartella |
 | Maiusc+F6, F6, Canc | Nell'albero, rinomina, sposta ed elimina |
 | Spazio | Nella vista Modifiche, scegli o togli il file o la cartella per il commit |
 | Ctrl+K | Scrivi il messaggio del commit |
@@ -439,7 +458,7 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Alt+frecce | Risultati della ricerca nei file con testo su più righe |
 | Clic con il tasto centrale | Chiudi la scheda del file o del progetto |
 
-Ctrl+D e Ctrl+G non fanno nulla: in Rider hanno funzioni che Fantino non ha ancora.
+Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 
 ## Cosa Fantino non fa ancora
 
@@ -450,7 +469,7 @@ Ctrl+D e Ctrl+G non fanno nulla: in Rider hanno funzioni che Fantino non ha anco
 - Sostituire testo in più file insieme.
 - Compilare, avviare e fare debug.
 - Gestire i pacchetti NuGet.
-- Andare alla definizione o agli utilizzi, completamento del codice, errori mentre scrivi, formattazione automatica.
+- Andare alla definizione o agli utilizzi, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
 - Trascinare o affiancare le schede.
 - Cambiare scorciatoie o tema.
 - Aprire da riga di comando un file a una riga precisa.

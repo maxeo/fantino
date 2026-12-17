@@ -14,6 +14,7 @@ Nasce per chi trova troppo pesante un IDE completo quando deve solo consultare i
 - Più progetti aperti in schede in una sola finestra, elenco dei recenti con ricerca
 - Barra di menu e scorciatoie come quelle di Rider; `Ctrl+Shift+T` riapre l'ultima scheda chiusa
 - Modifica dei file in schede, con salvataggio automatico, più cursori, cerca e sostituisci; codifica e fine riga restano quelli originali
+- Aiuti mentre si scrive: indentazione, chiusura delle parentesi, commenti con `Ctrl+/`, parole chiave del linguaggio suggerite, parole uguali evidenziate
 - Se un file cambia su disco mentre lo si modifica, Fantino chiede quale versione tenere
 - Ricerca in tutti i file con `Ctrl+Shift+F`, anche di blocchi su più righe, con anteprima; ricerca dei file per nome con `Ctrl+Shift+N`
 - Colorazione di JavaScript, TypeScript, HTML, CSS, JSON, XML, Python, Rust, Go, C, C++, C#, Java, PHP, SQL, shell e molti altri linguaggi, ognuno caricato solo quando serve; tema scuro
@@ -31,7 +32,7 @@ Come si usa: [guida](docs/ux/guida.md).
 
 ## Cosa manca
 
-Il resto della fase 2 porta altri aiuti per scrivere nel testo, secondo questi [requisiti](docs/spec/srs-fase2.md). Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
+Mancano alcuni [requisiti](docs/spec/srs.md) della prima fase, segnati «(da fare)», come una finestra unica per aprire progetti e cartelle. Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
 
 ## Piattaforme
 

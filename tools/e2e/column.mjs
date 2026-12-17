@@ -238,13 +238,13 @@ async function steps({ js, until, cdp, type, closes }) {
   const menuOf = (name) => js(`c.menu(c.row(${JSON.stringify(name)}))`);
   /** «Copia percorso» dal menu dell'elemento; restituisce il testo copiato. */
   const copied = async (name) => { await menuOf(name); await act(`c.pick("Copia percorso")`, 100); return js(`c.copied`); };
-  check("REQ-176 menu su un file", JSON.stringify(await menuOf("Ordini.cs")) === JSON.stringify(["Nuovo file...", "Nuova cartella...", "Rinomina...Maiusc+F6", "Sposta...F6", "EliminaCanc", "Mostra cronologia", "Copia percorso", "Mostra nella cartella"]));
+  check("REQ-176 menu su un file", JSON.stringify(await menuOf("Ordini.cs")) === JSON.stringify(["Rinomina...Maiusc+F6", "Sposta...F6", "EliminaCanc", "Mostra cronologia", "Copia percorso", "Mostra nella cartella"]));
   await js(`c.closeMenu()`);
   check("REQ-176 «Copia percorso» copia il percorso completo del file", (await copied("Ordini.cs")) === join(repo, "Officina.Dati", "Ordini.cs"));
   check("REQ-176 radice della vista Soluzione: il file della soluzione", (await copied("Officina")) === sln);
   check("REQ-176 progetto .NET: il file del progetto", (await copied("Officina.Dati")) === join(repo, "Officina.Dati", "Officina.Dati.csproj"));
   for (const [node, label, name] of [["Officina.Dati", "Apri file di progetto", "Officina.Dati.csproj"], ["Officina", "Apri file della soluzione", sln.split(/[\\/]/).pop()]]) {
-    check(`REQ-176 voci su ${node}`, JSON.stringify(await menuOf(node)) === JSON.stringify(["Nuovo file...", "Nuova cartella...", label, "Copia percorso", "Mostra nella cartella"]), JSON.stringify(await menuOf(node)));
+    check(`REQ-176 voci su ${node}`, JSON.stringify(await menuOf(node)) === JSON.stringify([...(node === "Officina" ? [] : ["Nuovo file...", "Nuova cartella..."]), label, "Copia percorso", "Mostra nella cartella"]), JSON.stringify(await menuOf(node)));
     await js(`c.pick("${label}")`);
     await until(`document.querySelector(".ftab.on .name")?.textContent === "${name}"`);
     check(`REQ-176 «${label}» apre il file in una scheda`, true);

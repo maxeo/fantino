@@ -27,8 +27,9 @@ const SAME_TEXT = "Il contenuto dei file non cambia: nomi di classi e riferiment
 export class Entries {
   constructor(private on: EntriesEvents) {}
 
+  /** Si crea dentro una cartella, un progetto .NET o la radice della vista Cartelle, non su un file o sulla soluzione. */
   private fresh(e: Entry): MenuItem[] {
-    return [
+    return !e.dir || e.key === "sln" ? [] : [
       { label: "Nuovo file...", run: () => void this.create(e, false) },
       { label: "Nuova cartella...", run: () => void this.create(e, true) },
     ];
@@ -36,8 +37,9 @@ export class Entries {
 
   /** Voci del menu del clic destro (REQ-273). */
   items(e: Entry): MenuItem[] {
-    return [...this.fresh(e), ...(e.fixed ? [] : [
-      { label: "Rinomina...", keys: "Maiusc+F6", separator: true, run: () => void this.rename(e) },
+    const fresh = this.fresh(e);
+    return [...fresh, ...(e.fixed ? [] : [
+      { label: "Rinomina...", keys: "Maiusc+F6", separator: fresh.length > 0, run: () => void this.rename(e) },
       { label: "Sposta...", keys: "F6", run: () => void this.move(e) },
       { label: "Elimina", keys: "Canc", run: () => void this.remove(e) },
     ])];
@@ -53,7 +55,8 @@ export class Entries {
       if (!e.fixed) void act.call(this, e);
     } else if (e) {
       const row = this.on.tree.activeRow();
-      if (row) openMenu(row, row, this.fresh(e), () => {}, true);
+      const items = this.fresh(e);
+      if (row && items.length) openMenu(row, row, items, () => {}, true);
     }
     return true;
   }

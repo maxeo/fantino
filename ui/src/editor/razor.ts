@@ -1,6 +1,7 @@
 // Colorazione Razor con una pila di contesti: markup, tag, attributi e C# si annidano
 // come nel linguaggio. Il markup dentro al C# finisce quando si chiude il suo elemento.
-import { StreamLanguage, type StreamParser, type StringStream } from "@codemirror/language";
+import { StreamLanguage, type StreamParser, StringStream } from "@codemirror/language";
+import type { Text } from "@codemirror/state";
 import { csharpParser as csharp } from "./csharp";
 
 const CONTROL = /^(if|else|for|foreach|while|switch|do|try|catch|finally|using|lock|code|functions)\b/;
@@ -139,3 +140,25 @@ const parser: StreamParser<State> = {
 };
 
 export const razor = StreamLanguage.define(parser);
+
+/** Se in `pos` c'è codice C# o markup: si ripercorre il file, che in Razor è corto. */
+export function razorPlace(doc: Text, pos: number): "code" | "markup" {
+  const state = parser.startState!(4);
+  const last = doc.lineAt(pos);
+  for (let n = 1; n <= last.number; n++) {
+    const line = doc.line(n);
+    const end = n < last.number ? line.length : pos - line.from;
+    const stream = new StringStream(line.text, 4, 4);
+    while (stream.pos < end) {
+      stream.start = stream.pos;
+      // Come fa CodeMirror: un passo può cambiare solo lo stato, senza avanzare.
+      for (let i = 0; i < 10 && stream.pos === stream.start; i++) parser.token(stream, state);
+      if (stream.pos === stream.start) stream.next();
+    }
+  }
+  let i = state.stack.length - 1;
+  const top = state.stack[i];
+  // Una direttiva finisce con la sua riga.
+  if (pos === last.from && top.kind === "cs" && top.until === "line") i--;
+  return state.stack[i].kind === "cs" ? "code" : "markup";
+}

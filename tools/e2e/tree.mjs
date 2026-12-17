@@ -98,7 +98,7 @@ await launchApp({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(
   await toggle("App");
   await until(`!!row("Ordini.razor")`);
   await context("note.txt");
-  check("REQ-273 menu di un file", (await js(`menu().join("|")`)) === "Nuovo file...|Nuova cartella...|Rinomina... Maiusc+F6|Sposta... F6|Elimina Canc|Mostra cronologia|Copia percorso|Mostra nella cartella", await js(`menu().join("|")`));
+  check("REQ-273 menu di un file", (await js(`menu().join("|")`)) === "Rinomina... Maiusc+F6|Sposta... F6|Elimina Canc|Mostra cronologia|Copia percorso|Mostra nella cartella", await js(`menu().join("|")`));
   await shot("albero-menu");
   await key("Escape");
   await js(`(() => { row("Officina").querySelector(".label").click(); })()`);
@@ -110,7 +110,16 @@ await launchApp({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(
   check("REQ-273 sulla radice le scorciatoie non hanno effetto", !(await js(`!!dialog()`)));
 
   // Nuovo file: REQ-274 - REQ-278, REQ-291.
-  await pick("note.txt");
+  for (const name of ["note.txt", "Officina"]) {
+    await pick(name);
+    await key("Insert", { alt: true });
+    await sleep(150);
+    check(`REQ-273 Alt+Ins su ${name} non ha effetto`, !(await js(`!!qs("#menu:popover-open")`)));
+  }
+  // Un clic chiude e riapre: qui servono aperti.
+  await pick("Officina");
+  await until(`!!row("App")`);
+  for (let i = 0; i < 2; i++) { await pick("App"); await sleep(150); }
   await key("Insert", { alt: true });
   await until(`menu().length === 2`);
   check("REQ-273 Alt+Ins apre il menu con la tastiera", (await js(`menu().join("|") + "/" + document.activeElement.textContent`)) === "Nuovo file...|Nuova cartella.../Nuovo file...");

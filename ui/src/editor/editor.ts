@@ -6,8 +6,10 @@ import { searchKeymap } from "@codemirror/search";
 import { unifiedMergeView } from "@codemirror/merge";
 import { el } from "../api";
 import { common, goTo, multiCursor, theme } from "./setup";
+import { completion } from "./complete";
 import { find, openFind } from "./find";
 import { type Sides, Split, lf, patch } from "./split";
+import { writing } from "./writing";
 
 /** Stato del testo di una scheda non montata. */
 export interface Stash { doc: Text; selection: EditorSelection; history?: unknown }
@@ -63,7 +65,7 @@ export class Editor {
       doc: stash.doc,
       selection: stash.selection,
       extensions: [
-        common(path), history(), stash.history ? historyField.init(() => stash.history as never) : [], keys, find, multiCursor,
+        common(path), history(), stash.history ? historyField.init(() => stash.history as never) : [], completion(path), writing(path), keys, find, multiCursor,
         this.lock.of(EditorState.readOnly.of(readonly)),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) this.typed();

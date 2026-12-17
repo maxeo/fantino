@@ -44,11 +44,11 @@ await launchApp({ repo, out: base, data: join(base, "dati") }, async ({ js, unti
   await until(`qs(".ftab.on .name")?.textContent === "Righe.cs" && qs("#editor .cm-content")?.contentEditable === "true"`);
   const before = await js(`doc()`);
   await js(`qs("#editor .cm-content").focus()`);
-  for (const [k, mods] of [["d", { ctrl: true }], ["g", { ctrl: true }], ["g", { ctrl: true, shift: true }], ["g", { ctrl: true, alt: true }], ["m", { ctrl: true }]]) {
+  for (const [k, mods] of [["g", { ctrl: true }], ["g", { ctrl: true, shift: true }], ["g", { ctrl: true, alt: true }], ["m", { ctrl: true }]]) {
     await key(k, mods);
     await sleep(100);
   }
-  check("REQ-7 Ctrl+D, Ctrl+G, Ctrl+Shift+G, Ctrl+Alt+G e Ctrl+M non cambiano il testo", (await js(`doc()`)) === before, await js(`doc()`));
+  check("REQ-7 Ctrl+G, Ctrl+Shift+G, Ctrl+Alt+G e Ctrl+M non cambiano il testo", (await js(`doc()`)) === before, await js(`doc()`));
   check("REQ-7 nessuna finestra o pannello aperto, nessuna selezione aggiunta", await js(`!qs(".cm-dialog, .cm-panel, dialog[open]") && document.querySelectorAll(".cm-selectionBackground").length === 0 && location.protocol !== "about:"`));
   check("la pagina è ancora Fantino", await js(`!!qs("#tree") && document.activeElement === qs("#editor .cm-content")`));
 
@@ -73,7 +73,7 @@ await launchApp({ repo, out: base, data: join(base, "dati") }, async ({ js, unti
   for (const f of ["modulo.mjs", "vecchio.cjs"]) {
     await js(`open(${JSON.stringify(f)})`);
     await until(`qs(".ftab.on .name")?.textContent === ${JSON.stringify(f)} && !!qs("#editor .cm-line span")`).catch(() => {});
-    const kw = await js(`[...document.querySelectorAll("#editor .cm-line span")].filter((s) => s.textContent === "const").map((s) => getComputedStyle(s).color).join()`);
+    const kw = await js(`[...document.querySelectorAll("#editor .cm-line span")].filter((s) => s.textContent === "const" && !s.firstElementChild).map((s) => getComputedStyle(s).color).join()`);
     check(`REQ-113 ${f} colorato come JavaScript`, kw === "rgb(204, 120, 50)", kw);
   }
 

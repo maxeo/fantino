@@ -76,7 +76,7 @@ const SAMPLES = [
   // REQ-186: riconosciuti dal nome intero.
   ["Dockerfile", "FROM alpine\n", { FROM: O }], ["Containerfile", "FROM alpine\n", { FROM: O }], ["Dockerfile.dev", "FROM alpine\n", { FROM: O }],
   ["CMakeLists.txt", "# commento\nproject(prova)\n", { "# commento": C }],
-  ["Cargo.lock", '[[package]]\nname = "fantino"\n', { name: P }], ["Pipfile", "[packages]\n", { "[packages]": O }],
+  ["Cargo.lock", '[[package]]\nname = "fantino"\n', { name: P }], ["Pipfile", "\n[packages]\n", { "[packages]": O }],
   ["Gemfile", "source 'x'\ndef a; end\n", { def: O }], ["Jenkinsfile", "def a = 1\n", { def: O }],
   [".bashrc", SH, { if: O }], [".zshrc", SH, { if: O }], [".editorconfig", "root = true\n[*.cs]\n", { root: P }], [".gitconfig", "[user]\n  name = Prova\n", { name: P }],
 ];

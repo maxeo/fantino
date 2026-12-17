@@ -441,7 +441,7 @@ export class Tree {
     const file = { project: "Apri file di progetto", solution: "Apri file della soluzione" }[l!.node.icon as string];
     return [
       ...this.on.items(entryOf(l!.node)!),
-      ...(file ? [{ label: file, separator: true, run: () => this.on.open(rel) }] : []),
+      ...(file ? [{ label: file, separator: l!.node.icon === "project", run: () => this.on.open(rel) }] : []),
       { label: "Copia percorso", separator: true, run: () => void copyPath(root, rel).catch((e) => this.on.status(String(e))) },
       { label: "Mostra nella cartella", run: () => void showInFolder(root, rel).catch((e) => this.on.status(String(e))) },
     ];
