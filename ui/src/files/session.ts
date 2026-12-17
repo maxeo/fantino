@@ -3,6 +3,7 @@ import type { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { type Change, type Doc, type ReadError, type Recent, el, filesExist, copyPath, readDoc, showInFolder } from "../api";
 import { closing, confirm } from "../dialogs/confirm";
+import type { Sides } from "../editor/split";
 import { DiffMode } from "../editor/diffmode";
 import { Editor, type Scroll, toStash } from "../editor/editor";
 import { type MenuItem, addMenu } from "../menu/context";
@@ -45,25 +46,20 @@ export class Files {
   private diffRequest = 0;
   private loading = new WeakMap<FileTab, Promise<boolean>>();
   /** Confronto mostrato, per ridisegnarlo solo se cambia. */
-  private diffShown = "";
+  private diffShown?: Sides;
   private mode: DiffMode;
 
   constructor(private on: FilesEvents) {
     this.editor = new Editor(el("editor"), () => this.typed(), () => on.status(this.mounted?.kind === "file" ? readonlyReason(this.mounted) : "File in sola lettura"));
     this.saver = new Saver(this.editor, (t) => { if (this.s?.tabs.includes(t)) this.draw(); }, (t) => this.drop(t));
     this.mode = new DiffMode(() => {
-      const t = this.mounted;
-      if (t?.kind !== "diff") return;
-      t.scroll = this.mounted = undefined;
-      void this.showDiff(t).then(() => this.draw());
+      if (this.mounted?.kind === "diff" && this.diffShown) this.editor.showDiff(this.diffShown, this.mode.split);
     });
     this.bar = new TabBar(el("filetabs"), { activate: (t) => void this.activate(t).then(() => { if (this.mounted === t) this.editor.focus(); }), close: (t) => void closing(() => this.close(t)) });
     addMenu((target) => this.menu(target));
   }
 
-  get active(): Tab | undefined {
-    return this.s?.active;
-  }
+  get active(): Tab | undefined { return this.s?.active; }
 
   /** Passa alle schede di un altro progetto; quelle del progetto lasciato restano in memoria.
    * `missing`: il progetto non esiste più su disco e restano solo le schede con testo non salvato (REQ-30). */
@@ -140,7 +136,7 @@ export class Files {
     else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, scroll: undefined }));
     if (this.mounted === t) this.mounted = undefined;
     await this.activate(t);
-    if (s.active === t) this.on.status("Differenze rispetto all'ultimo commit");
+    if (this.mounted === t) this.on.status("Differenze rispetto all'ultimo commit");
   }
 
   async activate(t: Tab, line?: number, endLine?: number, restoring = false): Promise<void> {
@@ -316,13 +312,20 @@ export class Files {
   }
 
   /** REQ-225: le modifiche sono state scartate; la scheda prende il testo ripristinato o, se il file non c'è più, si chiude. */
-  async discarded(root: string, c: Change): Promise<void> {
-    const s = [...this.sessions.values()].find((x) => x.project.root === root);
-    const gone = c.kind === "added" || c.kind === "renamed";
-    for (const t of s?.tabs.filter((x) => x.root === root && x.path === c.path) ?? []) {
-      if (gone) this.remove(s!, t);
-      else if (t.kind === "file" && t.loaded) await this.saver.discarded(t);
-    }
+  prepareDiscard(c: Change) {
+    const s = this.s!;
+    const matches = (x: Tab) => x.root === s.project.root && x.path === c.path;
+    const file = fileTabs(s).find(matches);
+    const doc = file?.loaded && this.saver.dirty(file) ? this.saver.doc(file) : undefined;
+    return { dirty: !!doc, done: async () => {
+      for (const t of s.tabs.filter(matches)) {
+        if (!s.tabs.includes(t) || !matches(t)) continue;
+        // Durante lo scarto si può continuare a scrivere, anche in una scheda riaperta.
+        if (t.kind === "file" && this.saver.dirty(t) && (t !== file || this.saver.doc(t) !== doc)) await this.saver.check(t);
+        else if (c.kind === "added" || c.kind === "renamed") this.remove(s, t);
+        else if (t.kind === "file" && t.loaded) await this.saver.discarded(t);
+      }
+    } };
   }
 
   /** Porta lo stato attivo nel file della scheda attiva. */
@@ -378,11 +381,12 @@ export class Files {
     const request = ++this.diffRequest;
     try {
       const sides = await readSides(t);
-      const now = JSON.stringify(sides);
+      const last = this.diffShown;
       if (request !== this.diffRequest || this.wanted !== t || this.s?.active !== t) return false;
-      if (refresh && this.mounted === t && now === this.diffShown) return true;
+      if (refresh && this.mounted === t && last && sides.path === last.path && sides.before.title === last.before.title
+          && sides.before.text === last.before.text && sides.after.text === last.after.text) return true;
       if (refresh && this.mounted === t) t.scroll = this.editor.scroll;
-      this.diffShown = now;
+      this.diffShown = sides;
       this.editor.showDiff(sides, this.mode.split, t.scroll);
       this.mounted = t;
       return true;
@@ -396,6 +400,7 @@ export class Files {
   private capture(): void {
     const t = this.mounted;
     if (!t) return;
+    this.diffShown = undefined;
     if (this.view) t.scroll = this.editor.scroll;
     if (t.kind === "file" && t.live) Object.assign(t, { stash: this.editor.stash(), live: false });
     this.mounted = undefined;

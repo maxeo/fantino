@@ -64,7 +64,7 @@ const HELPERS = `
 `;
 
 const data = join(base, "dati");
-await pilota({ repo, out, recent: [repo], data }, async ({ js, until, key, type, cdp, shot }) => {
+await pilota({ repo, out, recent: [repo], data }, async ({ js, until, key, type, cdp, shot, ram }) => {
   await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
   await js(HELPERS);
   await js(`qs('[data-view="changes"]').click()`);
@@ -139,8 +139,35 @@ await pilota({ repo, out, recent: [repo], data }, async ({ js, until, key, type,
   await key("f", { ctrl: true });
   await until(`!!side("b").querySelector(".cm-panels")`);
   check("ricerca nel lato usato", true);
+  const alignment = () => js(`(() => {
+    const rows = (s) => [...side(s).querySelectorAll(".cm-line")];
+    const left = rows("a").find(l => l.textContent.includes("Valore") && rows("b").some(r => r.textContent === l.textContent));
+    const right = rows("b").find(r => r.textContent === left?.textContent);
+    return left && right ? Math.abs(left.getBoundingClientRect().top - right.getBoundingClientRect().top) : -1;
+  })()`);
+  await sleep(150);
+  const delta = await alignment();
+  check("la ricerca non disallinea le righe", delta >= 0 && delta < 1, String(delta));
   await js(`side("b").querySelector(".cm-panels input").focus()`);
   await key("Escape");
+  await js(`side("a").querySelector(".cm-content").focus()`);
+  await key("f", { ctrl: true });
+  await until(`!!side("a").querySelector(".cm-panels input")`);
+  check("ricerca anche a sinistra", await js(`side("a").contains(document.activeElement)`));
+  await key("Escape");
+  console.log("Confronto affiancato - " + ram());
+  for (const [sideName, expected] of [["a", CODE], ["b", EDITED.join("\n")]]) {
+    await js(`side("${sideName}").querySelector(".cm-content").focus()`);
+    await key("a", { ctrl: true });
+    await sleep(100);
+    const copied = await js(`(() => {
+      const data = new DataTransfer();
+      document.activeElement.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: data }));
+      return data.getData("text/plain");
+    })()`);
+    check("REQ-230 copia lato " + sideName, copied.replace(/\r\n/g, "\n") === expected, String(copied.length));
+    await key("Home", { ctrl: true });
+  }
   // REQ-168: il confronto segue il disco senza tornare in cima.
   await js(`qs("#split .cm-mergeView").scrollTop = 700`);
   write("Cassa.cs", EDITED.join("\n").replace("// uno", "// uno e mezzo"));
@@ -184,6 +211,13 @@ await pilota({ repo, out, recent: [repo], data }, async ({ js, until, key, type,
   write("Cassa.cs", EDITED.join("\n"));
   await until(`row("Cassa.cs").textContent.includes("+4")`);
 
+  await ask("Cassa.cs");
+  git("add", "Cassa.cs");
+  await answer("Scarta");
+  await until(`!!alertText()`);
+  check("REQ-199 indice cambiato durante la conferma", (await js(`alertText()`)).includes("versione preparata") && git("show", ":Cassa.cs") === EDITED.join("\n"));
+  git("reset", "-q", "HEAD", "--", "Cassa.cs");
+
   // REQ-225: scheda del file aperta.
   await js(`qs('[data-view="folders"]').click()`);
   await until(`[...document.querySelectorAll("#tree .row")].some((r) => r.textContent.includes("Cassa.cs"))`);
@@ -211,6 +245,22 @@ await pilota({ repo, out, recent: [repo], data }, async ({ js, until, key, type,
   check("REQ-225 file modificato", read("Cassa.cs") === CODE && (await js(`say()`)) === "Modifiche a Cassa.cs scartate", await js(`say()`));
   check("REQ-225 la scheda mostra il testo ripristinato", await js(`tabs().includes("Cassa.cs") && qs("#notice").hidden && !qs("#editor").textContent.includes("scritto adesso")`));
 
+  // L'utente continua a scrivere mentre Git applica il filtro.
+  write("Cassa.cs", "// prima\n" + CODE);
+  await until(`!!row("Cassa.cs") && qs("#editor").textContent.includes("// prima")`);
+  git("config", "filter.lento.smudge", "sleep 1; cat");
+  write(".git/info/attributes", "Cassa.cs filter=lento\n");
+  await ask("Cassa.cs");
+  await answer("Scarta");
+  await js(`qs("#editor .cm-content").focus()`);
+  await key("Home", { ctrl: true });
+  await type("// durante\n");
+  await until(`!row("Cassa.cs") && qs("#gitop").hidden && !qs("#notice").hidden`);
+  check("REQ-196 il testo digitato durante lo scarto resta nella scheda", read("Cassa.cs") === CODE && await js(`qs("#editor").textContent.includes("// durante")`));
+  await js(`[...qs("#notice").querySelectorAll("button")].find(b => b.textContent.includes("Ricarica")).click()`);
+  await until(`qs("#notice").hidden`);
+  unlinkSync(join(repo, ".git/info/attributes"));
+
   // Gli altri casi.
   q = await ask("nuovo nome.txt");
   check("REQ-224 file rinominato", q.text === "Il file torna a chiamarsi vecchio.txt: si perde 1 riga aggiunta.|Si perde anche la versione preparata da un altro programma.", q.text);
@@ -237,6 +287,36 @@ await pilota({ repo, out, recent: [repo], data }, async ({ js, until, key, type,
   check("REQ-225 file nuovo nel Cestino, scheda chiusa", !existsSync(join(repo, "fantino-prova-nuovo.txt")) && (await js(`say() + tabs()`)).startsWith("fantino-prova-nuovo.txt spostato nel Cestino") && !(await js(`tabs()`)).includes("prova-nuovo"), await js(`say() + " / " + tabs()`));
   check("repository pulito", git("status", "--porcelain") === "", git("status", "--porcelain"));
 
+  // Righe molto lunghe senza a capo finale e file vuoti.
+  write("lungo.txt", "a".repeat(30000) + "prima");
+  git("add", "lungo.txt");
+  git("commit", "-qm", "riga lunga");
+  write("lungo.txt", "b".repeat(30000) + "dopo");
+  // Tra la creazione e il commit l'elenco può aver già mostrato il file come nuovo.
+  await until(`row("lungo.txt")?.title.startsWith("Modificato:")`);
+  await js(`row("lungo.txt").click()`);
+  await until(`["a","b"].every(s => side(s)?.querySelector(".cm-changedLine") && side(s).querySelector(".cm-scroller").scrollWidth > 100000) && qs("#split .hbar").scrollWidth > 100000`);
+  const scrolls = () => js(`[qs("#split .hbar"), ...["a","b"].map(s => side(s).querySelector(".cm-scroller"))].map(d => d.scrollLeft)`);
+  for (const left of [10000, 80000, 25000]) {
+    await js(`qs("#split .hbar").scrollLeft = ${left}`);
+    await sleep(250);
+    const pos = await scrolls();
+    check("REQ-230 riga lunga senza a capo finale a " + left, pos.every(x => Math.abs(x - left) <= 1), JSON.stringify(pos));
+  }
+  write("lungo.txt", "");
+  await until(`!side("b").querySelector(".cm-content").textContent && !!side("a").querySelector(".cm-changedLine")`);
+  check("REQ-229 file svuotato, ancora presente", !await js(`side("b").textContent.includes("File eliminato")`));
+
+  const large = lines(30000, i => "riga " + i + " con un testo abbastanza lungo");
+  write("grande.txt", large);
+  await until(`!!row("grande.txt")`);
+  await js(`row("grande.txt").click()`);
+  await until(`!!side("a")?.textContent.includes("File nuovo") && side("b")?.textContent.includes("riga 1 ")`);
+  await js(`qs("#split .cm-mergeView").scrollTop = 10000000`);
+  await until(`side("b").textContent.includes("riga 30000 ")`);
+  check("REQ-230 confronto fino in fondo a 30000 righe", true);
+  console.log("Confronto 30000 righe - " + ram());
+
   // REQ-198.
   write("via.txt", "x\n");
   writeFileSync(join(repo, ".git", "MERGE_HEAD"), git("rev-parse", "HEAD"));
@@ -249,7 +329,10 @@ await pilota({ repo, out, recent: [repo], data }, async ({ js, until, key, type,
 });
 
 // REQ-232: la modalità resta riaprendo Fantino.
-await pilota({ repo, out, recent: [repo], data }, async ({ js, until }) => {
+const other = join(base, "Magazzino");
+execFileSync("git", ["init", "-q", other]);
+writeFileSync(join(other, "via.txt"), "altro progetto");
+await pilota({ repo, out, recent: [repo, other], data }, async ({ js, until, key }) => {
   await js(HELPERS);
   await js(`qs('[data-view="changes"]').click()`);
   await until(`!!row("via.txt")`);
@@ -259,6 +342,20 @@ await pilota({ repo, out, recent: [repo], data }, async ({ js, until }) => {
   await js(`mode("Unificato").click()`);
   await until(`!side("a") && !!qs("#editor .cm-deletedChunk")`);
   check("si torna a «Unificato»", true);
+
+  // Stesso nome nei due progetti, cambio durante il ripristino.
+  write(".git/info/attributes", "via.txt filter=lento\n");
+  await js(`qs("#tree").focus()`);
+  await key("z", { ctrl: true, alt: true });
+  await until(`!!dialog()`);
+  await js(`button("Scarta").click()`);
+  await until(`!qs("#gitop").hidden`);
+  await js(`qs("#btn-project").click()`);
+  await until(`[...document.querySelectorAll("#projects .project")].some(b => b.textContent.includes("Magazzino"))`);
+  await js(`[...document.querySelectorAll("#projects .project")].find(b => b.textContent.includes("Magazzino")).click()`);
+  await until(`qs(".tab.on .name")?.textContent === "Magazzino"`);
+  await until(`say() === "Officina - Modifiche a via.txt scartate"`);
+  check("REQ-193 scarto in secondo piano nel progetto giusto", read("via.txt") === "via\n" && readFileSync(join(other, "via.txt"), "utf8") === "altro progetto");
 });
 rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 console.log(failed ? `${failed} verifiche non riuscite` : "Tutte le verifiche riuscite");

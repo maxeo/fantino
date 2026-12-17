@@ -103,9 +103,11 @@ export class Saver {
   /** REQ-225: il testo della scheda non vale più; se non è mostrata il file si rilegge quando lo sarà. */
   discarded(tab: FileTab): Promise<void> {
     clearTimeout(tab.timer);
-    if (tab.live) return this.reloadNow(tab);
+    const requested = this.doc(tab);
     return this.run(tab, async () => {
-      if (tab.live || !this.dirty(tab)) return;
+      if (!tab.loaded || this.doc(tab) !== requested) return;
+      if (tab.live) return this.reload(tab, requested);
+      if (!this.dirty(tab)) return; // Al ritorno check aggiorna la scheda conservando la cronologia.
       Object.assign(tab, { loaded: false, stash: undefined, saved: undefined });
       this.set(tab, undefined);
     });

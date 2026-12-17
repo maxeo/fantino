@@ -53,6 +53,7 @@ export class Split {
         if (changes) v.dispatch({ changes });
       }
       this.shown = s;
+      this.measure();
       return;
     }
     this.clear();
@@ -80,6 +81,7 @@ export class Split {
         if (Math.abs(scrollLeft - Math.min(this.bar.scrollLeft, scrollWidth - clientWidth)) > 1) this.bar.scrollLeft = scrollLeft;
       });
       this.sizes.observe(v.contentDOM);
+      this.sizes.observe(v.scrollDOM);
     }
     m.dom.scrollTop = top;
     // Le altezze sono stimate finché il testo non si misura: allora il punto può non essere ancora raggiungibile.
@@ -106,7 +108,10 @@ export class Split {
   }
 
   clear(): void {
-    for (const v of this.sides) this.sizes.unobserve(v.contentDOM);
+    for (const v of this.sides) {
+      this.sizes.unobserve(v.contentDOM);
+      this.sizes.unobserve(v.scrollDOM);
+    }
     this.merge?.destroy();
     this.bar.scrollLeft = 0;
     this.merge = this.last = this.shown = undefined;

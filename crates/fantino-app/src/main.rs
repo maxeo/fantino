@@ -140,8 +140,9 @@ fn committed_text(app: State<App>, root: PathBuf, path: &str) -> Result<String, 
 }
 
 #[tauri::command(async)]
-fn read_file(app: State<App>, root: PathBuf, path: &str) -> Result<String, String> {
-    files::read_text(&app.known(&root)?, path).map_err(|e| document::message(&e))
+fn read_file(app: State<App>, root: PathBuf, path: &str, diff: Option<bool>) -> Result<String, String> {
+    let read = if diff == Some(true) { git::worktree_text } else { files::read_text };
+    read(&app.known(&root)?, path).map_err(|e| document::message(&e))
 }
 
 #[tauri::command(async)]
@@ -306,7 +307,7 @@ fn main() {
             start, instance::take_requests, current, open_project, leave_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search, cancel_search,
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
             preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
-            gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard,
+            gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard_plan, gitops::git_discard,
             gitops::git_cancel, gitops::git_answer
         ])
         .run(tauri::generate_context!())

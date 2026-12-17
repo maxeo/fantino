@@ -49,7 +49,7 @@ export type Tab = FileTab | DiffTab;
 
 /** Testi del confronto con l'ultimo commit (REQ-229, REQ-231). */
 export async function readSides({ root, path, change: c }: DiffTab): Promise<Sides> {
-  const after = c.kind === "deleted" ? null : await readFile(root, path);
+  const after = c.kind === "deleted" ? null : await readFile(root, path, true);
   const before = c.kind === "added" ? null : await committedText(root, c.oldPath ?? path);
   return { path, before: { title: `Ultimo commit${c.oldPath ? ` - ${c.oldPath}` : ""}`, text: before }, after: { title: "Su disco", text: after } };
 }

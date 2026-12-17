@@ -96,6 +96,11 @@ main.closed aside, main.closed #splitter { display: none; }
 #split .heads span + span { border-left: 1px solid var(--border); padding-right: 100px; }
 #split .cm-mergeView { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; }
 #split .cm-scroller { scrollbar-width: none; }
+/* La ricerca resta in vista e occupa lo stesso spazio anche sul lato opposto. */
+#split .cm-panels-top { height: 40px; overflow: auto; }
+#split .cm-mergeViewEditors:has(.cm-panels-top) .cm-editor:not(:has(.cm-panels-top)) { padding-top: 40px; }
+#split .cm-find .row { width: max-content; }
+#split .cm-find input:not([type="checkbox"]) { width: 140px; }
 #split .hbar { flex: none; overflow: auto hidden; }
 #split .hbar div { height: 1px; }
 #split .cm-mergeViewEditors { min-height: 100%; }

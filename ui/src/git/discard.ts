@@ -3,7 +3,7 @@ import type { Change } from "../api";
 import { confirm } from "../dialogs/confirm";
 import { fileName } from "../files/tab";
 import { type Alert, showAlert } from "./alert";
-import { type DiscardError, LOCKED, gitDiscard, operationText } from "./api";
+import { type DiscardError, LOCKED, gitDiscard, gitDiscardPlan, operationText } from "./api";
 import { track } from "./ops";
 
 export interface DiscardEvents {
@@ -11,10 +11,8 @@ export interface DiscardEvents {
   status: (text: string) => void;
   refresh: () => Promise<void>;
   save: (paths: string[]) => Promise<{ written: Map<string, string>; failed: string[] }>;
-  /** Il file nell'elenco attuale. */
-  change: (path: string) => Change | undefined;
-  /** Il file su disco è tornato com'era: si aggiornano le sue schede. */
-  done: (c: Change) => Promise<void>;
+  /** Conserva il testo a cui si riferisce la conferma. */
+  prepare: (c: Change) => { dirty: boolean; done: () => Promise<void> };
 }
 
 const some = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
@@ -44,20 +42,22 @@ function alertFor(name: string, e: DiscardError): Alert {
 export async function startDiscard(root: string, project: string, path: string, on: DiscardEvents): Promise<void> {
   const name = fileName(path);
   // Il testo che si può salvare si salva: la conferma conta così le righe che si perdono davvero.
-  const saved = await on.save([path]);
-  if (saved.written.size) await on.refresh();
+  await on.save([path]);
   if (!on.active()) return;
-  const c = on.change(path);
-  if (!c) return on.status(`${name} non ha più modifiche`);
+  const c = await gitDiscardPlan(root, path).catch((e) => {
+    showAlert(root, alertFor(name, e));
+  });
+  if (!c || !on.active()) return;
+  const tab = on.prepare(c);
   const notes = [
-    saved.failed.length ? "Si perde anche il testo non salvato della scheda aperta." : "",
+    tab.dirty ? "Si perde anche il testo non salvato della scheda aperta." : "",
     c.prepared ? "Si perde anche la versione preparata da un altro programma." : "",
   ].filter(Boolean).join(" ");
   if (!(await confirm({ title: `Scartare le modifiche a ${name}?`, text: consequence(c), note: notes || undefined, ok: "Scarta" }))) return;
   for (let permanent = false; ;) {
     try {
       await track(root, project, "Ripristino", false, () => gitDiscard(root, project, c, permanent));
-      await on.done(c);
+      await tab.done();
       await on.refresh();
       on.status(c.kind !== "added" ? `Modifiche a ${name} scartate` : permanent ? `${name} eliminato` : `${name} spostato nel Cestino`);
     } catch (e) {

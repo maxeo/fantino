@@ -66,7 +66,7 @@ export function fullPath(root: string, path: string): string {
   return path ? `${root.replace(/[\\/]+$/, "")}${sep}${path.replaceAll("/", sep)}` : root;
 }
 
-export const readFile = (root: string, path: string) => invoke<string>("read_file", { root, path });
+export const readFile = (root: string, path: string, diff = false) => invoke<string>("read_file", { root, path, diff });
 export const committedText = (root: string, path: string) => invoke<string>("committed_text", { root, path });
 export const gitStatus = (root: string) => invoke<Status>("git_status", { root });
 export const recents = () => invoke<Recent[]>("recents");

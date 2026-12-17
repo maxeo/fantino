@@ -140,7 +140,7 @@ const gitView = new GitView({
   problem: () => gitProblem,
   list, tabs,
   save: (paths) => files.saveFiles(paths),
-  discarded: (root, c) => files.discarded(root, c),
+  prepareDiscard: (c) => files.prepareDiscard(c),
   say: status,
   refresh: () => onChanged(true),
   openChanges: () => openColumn("changes"),

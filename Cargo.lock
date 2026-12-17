@@ -807,6 +807,7 @@ dependencies = [
  "grep-regex",
  "grep-searcher",
  "ignore",
+ "libc",
  "regex-syntax",
  "roxmltree",
  "serde",

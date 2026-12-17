@@ -195,6 +195,12 @@ pub fn git_new_branch(handle: AppHandle, app: State<App>, ops: State<Ops>, root:
     branch::create(&env, &root, &name, switch)
 }
 
+#[tauri::command(async)]
+pub fn git_discard_plan(app: State<App>, root: PathBuf, path: String) -> Result<Seen, DiscardError> {
+    let root = app.known(&root).map_err(|message| DiscardError::Failed { message, details: String::new() })?;
+    discard::plan(&root, &path)
+}
+
 /// REQ-223 - REQ-227. `permanent`: senza Cestino, un file nuovo si elimina per sempre.
 #[tauri::command(async)]
 pub fn git_discard(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, file: Seen, permanent: bool) -> Result<(), DiscardError> {

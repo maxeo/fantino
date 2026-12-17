@@ -102,9 +102,12 @@ export const gitSwitch = (root: string, project: string, target: Target, leave: 
 export const gitNewBranch = (root: string, project: string, name: string, go: boolean) =>
   invoke<void>("git_new_branch", { root, project, name, switch: go });
 
+type Seen = Change & { head: string; entries: string; content: string };
+export const gitDiscardPlan = (root: string, path: string) => invoke<Seen>("git_discard_plan", { root, path });
+
 /** `permanent`: il Cestino non c'è e l'utente ha confermato di eliminare per sempre un file nuovo. */
-export const gitDiscard = (root: string, project: string, { path, oldPath, kind, stamp }: Change, permanent: boolean) =>
-  invoke<void>("git_discard", { root, project, file: { path, oldPath, kind, stamp }, permanent });
+export const gitDiscard = (root: string, project: string, file: Seen, permanent: boolean) =>
+  invoke<void>("git_discard", { root, project, file, permanent });
 
 /** Testo della barra e dei suggerimenti di REQ-198. */
 export const operationText = (name: string) =>

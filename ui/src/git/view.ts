@@ -12,7 +12,7 @@ import { BranchMenu } from "./branches";
 import { runCommit } from "./commit";
 import { busy, busyRoots, paintOp, setupOps } from "./ops";
 import { setupPrompts } from "./prompt";
-import { startDiscard } from "./discard";
+import { type DiscardEvents, startDiscard } from "./discard";
 import { startFetch, startPull } from "./pull";
 import { startPush } from "./push";
 
@@ -27,7 +27,7 @@ export interface GitViewEvents {
   /** Salva il testo delle schede del progetto attivo: dei file `paths` o, senza, di tutti. */
   save: (paths?: string[]) => Promise<{ written: Map<string, string>; failed: string[] }>;
   /** REQ-225: aggiorna le schede di un file appena scartato. */
-  discarded: (root: string, c: Change) => Promise<void>;
+  prepareDiscard: DiscardEvents["prepare"];
   say: (text: string) => void;
   refresh: () => Promise<void>;
   /** Apre la colonna sulla vista Modifiche. */
@@ -216,8 +216,7 @@ export class GitView {
     const r = this.on.repo();
     if (!r || this.discardBlock()) return;
     await this.plan(r.root, () => startDiscard(r.root, r.name, c.path, {
-      ...this.events(r), save: this.on.save, done: (x) => this.on.discarded(r.root, x),
-      change: (path) => this.on.status().changes.find((x) => x.path === path),
+      ...this.events(r), save: this.on.save, prepare: this.on.prepareDiscard,
     }));
   }
 

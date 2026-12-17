@@ -230,6 +230,22 @@ fn recover(path: &Path, tmp: &Path, bytes: &[u8]) -> Result<Saved, String> {
     Ok(Saved::Saved { version: version_of(path, bytes) })
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: i percorsi restano validi fino al ritorno. Non sostituisce file esistenti.
+    let rc = unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
+    if rc == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
+
 #[cfg(not(windows))]
 fn publish(tmp: &Path, path: &Path) -> io::Result<()> {
     fs::hard_link(tmp, path)?;
@@ -244,7 +260,10 @@ fn wide(p: &Path) -> Vec<u16> {
 }
 
 #[cfg(windows)]
-fn publish(tmp: &Path, path: &Path) -> io::Result<()> {
+use move_new as publish;
+
+#[cfg(windows)]
+pub(crate) fn move_new(tmp: &Path, path: &Path) -> io::Result<()> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileW(from: *const u16, to: *const u16) -> i32;

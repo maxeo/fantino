@@ -112,7 +112,6 @@ fn fields(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
     bytes.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned())
 }
 
-/// Righe di un file nuovo, `None` se binario o illeggibile.
 /// Righe di molti file nuovi. In parallelo: la prima lettura di un file appena creato può aspettare il controllo
 /// dell'antivirus, su Windows fino a 6 ms a file, e 5.000 file letti uno alla volta farebbero 30 secondi.
 fn count_all(root: &Path, paths: &[String]) -> Vec<Option<usize>> {
@@ -126,12 +125,21 @@ fn count_all(root: &Path, paths: &[String]) -> Vec<Option<usize>> {
 }
 
 fn count_lines(path: &Path) -> Option<usize> {
-    let b = std::fs::read(path).ok()?;
-    if b.iter().take(8000).any(|c| *c == 0) {
-        return None;
+    use std::io::Read;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.is_symlink() { return Some(1); }
+    if !meta.is_file() { return None; }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = [0; 32768];
+    let (mut probe, mut lines, mut last) = (8000usize, 0, b'\n');
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 { return Some(lines + usize::from(last != b'\n')); }
+        if buf[..probe.min(n)].contains(&0) { return None; }
+        probe = probe.saturating_sub(n);
+        lines += buf[..n].iter().filter(|c| **c == b'\n').count();
+        last = buf[n - 1];
     }
-    let ends = b.iter().filter(|c| **c == b'\n').count();
-    Some(ends + usize::from(b.last().is_some_and(|c| *c != b'\n')))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -173,17 +181,28 @@ pub fn stamp(path: &Path) -> String {
 
 /// Branch e differenze tra l'ultimo commit e i file su disco, in stage o no.
 pub fn status(root: &Path) -> Result<Status, GitError> {
+    // Se un merge inizia mentre Git sta leggendo i file, la barra dell'operazione
+    // e le caselle dei conflitti devono riferirsi entrambe al nuovo stato.
+    let before = crate::repo::locate(root).and_then(|p| crate::repo::operation(&p.git_dir));
+    let state = status_for(root, None)?;
+    if state.operation.as_deref() != before { status_for(root, None) } else { Ok(state) }
+}
+
+/// Per la conferma di scarto non occorre rileggere il contenuto degli altri file nuovi.
+/// Le rinomine richiedono comunque il confronto Git di tutto il progetto.
+pub(crate) fn status_for(root: &Path, only: Option<&str>) -> Result<Status, GitError> {
     std::thread::scope(|s| {
         let head = s.spawn(|| git(root, &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]));
         let others = s.spawn(|| git(root, &["ls-files", "--others", "--exclude-standard", "-z"]));
         let remotes = s.spawn(|| git(root, &["remote"]));
         let mut changes = tracked(root)?;
         let head = crate::repo::parse_status(&head.join().unwrap()?);
-        let others: Vec<String> = fields(&others.join().unwrap()?).collect();
+        let others: Vec<String> = fields(&others.join().unwrap()?).filter(|p| only.is_none_or(|name| p == name)).collect();
         for (path, added) in others.iter().cloned().zip(count_all(root, &others)) {
             // Tolto con `git rm --cached` ma ancora su disco: non va elencato due volte.
             changes.insert(path.clone(), Change { path, old_path: None, kind: Kind::Added, added, removed: added.map(|_| 0), prepared: false, stamp: String::new() });
         }
+        if let Some(name) = only { changes.retain(|p, _| p == name); }
         let place = crate::repo::locate(root);
         let prefix = place.as_ref().map(|p| p.prefix(root)).unwrap_or_default();
         for c in changes.values_mut() {
@@ -257,6 +276,16 @@ pub(crate) fn parse_diff(bytes: &[u8]) -> BTreeMap<String, Change> {
 pub fn git_dir(root: &Path) -> Option<std::path::PathBuf> {
     let out = git(root, &["rev-parse", "--absolute-git-dir"]).ok()?;
     Some(String::from_utf8_lossy(&out).trim().into())
+}
+
+/// Nel confronto Git il contenuto di un collegamento è il nome della destinazione.
+/// Anche un collegamento interrotto ha un testo e si può confrontare.
+pub fn worktree_text(root: &Path, rel: &str) -> std::io::Result<String> {
+    let path = crate::files::resolve(root, rel)?;
+    let meta = std::fs::symlink_metadata(&path)?;
+    if meta.is_symlink() { return Ok(std::fs::read_link(path)?.to_string_lossy().into_owned()); }
+    if !meta.is_file() { return Err(std::io::ErrorKind::InvalidInput.into()); }
+    crate::files::read_text(root, rel)
 }
 
 /// Testo di un file nell'ultimo commit.

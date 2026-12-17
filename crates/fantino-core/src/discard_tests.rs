@@ -1,5 +1,5 @@
 use super::*;
-use crate::{git::status, testgit::{Repo, temp}};
+use crate::{testgit::{Repo, temp}};
 
 fn repo(name: &str) -> Repo {
     let r = Repo::new(temp(name).join("Officina"), true);
@@ -12,8 +12,7 @@ fn repo(name: &str) -> Repo {
 }
 
 fn seen(r: &Repo, path: &str) -> Seen {
-    let c = status(&r.dir).unwrap().changes.into_iter().find(|c| c.path == path).unwrap_or_else(|| panic!("{path} non è nell'elenco"));
-    Seen { path: c.path, old_path: c.old_path, kind: c.kind, stamp: c.stamp }
+    plan(&r.dir, path).unwrap()
 }
 
 fn read(r: &Repo, rel: &str) -> String {
@@ -40,8 +39,8 @@ fn riporta_un_file_modificato_o_eliminato() {
     assert_eq!(read(&r, "src/via.cs"), "via\n");
     r.git(&["rm", "-q", "src/via.cs"]);
     // Da un progetto in una sottocartella i percorsi partono da lì.
-    let c = status(&r.dir.join("src")).unwrap().changes.remove(0);
-    discard(&r.env, &r.dir.join("src"), &Seen { path: c.path, old_path: None, kind: c.kind, stamp: c.stamp }, false).unwrap();
+    let c = plan(&r.dir.join("src"), "via.cs").unwrap();
+    discard(&r.env, &r.dir.join("src"), &c, false).unwrap();
     assert_eq!(read(&r, "src/via.cs"), "via\n");
     clean(&r);
 }
@@ -54,7 +53,7 @@ fn riporta_un_file_rinominato() {
         r.git(&["mv", "src/vecchio.cs", new]);
         r.write(new, "a\nb\nc\nd\ne\nG\n");
         let s = seen(&r, new);
-        assert_eq!(s.kind, Kind::Renamed);
+        assert_eq!(s.change.kind, Kind::Renamed);
         discard(&r.env, &r.dir, &s, false).unwrap();
         assert_eq!(read(&r, "src/vecchio.cs"), "a\nb\nc\nd\ne\nf\n");
         clean(&r);
@@ -120,7 +119,7 @@ fn se_git_fallisce_il_file_torna() {
     let r = repo("scarto-fallito");
     r.write("src/uno.cs", "mio\n");
     let s = seen(&r, "src/uno.cs");
-    assert!(replace(&r.dir.join("src/uno.cs"), &s.stamp, || Err(failed("no"))).is_err());
+    assert!(replace(&r.dir.join("src/uno.cs"), &s, || Err(failed("no"))).is_err());
     assert_eq!(read(&r, "src/uno.cs"), "mio\n");
     assert_eq!(r.git(&["status", "--porcelain"]), " M src/uno.cs\n");
 }
@@ -168,4 +167,124 @@ fn sposta_nel_cestino() {
     }
     assert!(!f.exists());
     let _ = fs::remove_dir_all(&d);
+}
+
+/// A parità di data e dimensione conta il contenuto, anche se il file è nuovo.
+#[test]
+fn controlla_anche_i_byte() {
+    let r = repo("scarto-byte");
+    for name in ["src/uno.cs", "nuovo.txt"] {
+        r.write(name, "mio\n");
+        let s = seen(&r, name);
+        let path = r.dir.join(name);
+        let time = fs::metadata(&path).unwrap().modified().unwrap();
+        r.write(name, "tuo\n");
+        fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        assert_eq!(stamp(&path), s.change.stamp);
+        assert_eq!(discard(&r.env, &r.dir, &s, true), Err(DiscardError::Changed));
+        assert_eq!(read(&r, name), "tuo\n");
+    }
+}
+
+#[test]
+fn rispetta_indice_e_branch_dopo_la_conferma() {
+    let r = repo("scarto-indice");
+    let name = "src/uno.cs";
+    r.write(name, "mio\n");
+    let s = seen(&r, name);
+    r.git(&["add", name]);
+    assert!(discard(&r.env, &r.dir, &s, false).is_err());
+    assert_eq!(r.git(&["show", ":src/uno.cs"]), "mio\n");
+    let s = seen(&r, name);
+    r.git(&["switch", "-qc", "altro"]);
+    assert_eq!(discard(&r.env, &r.dir, &s, false), Err(failed("un altro programma ha cambiato il branch o il commit")));
+    let s = seen(&r, name);
+    r.write("altro.txt", "altro\n");
+    r.git(&["add", "altro.txt"]);
+    discard(&r.env, &r.dir, &s, false).unwrap();
+    assert_eq!(r.git(&["show", ":altro.txt"]), "altro\n");
+    assert_eq!(read(&r, name), "uno\ndue\n");
+}
+
+#[test]
+fn filtri_e_fine_riga() {
+    let r = repo("scarto-filtri");
+    let name = "src/uno.cs";
+    r.write(".gitattributes", "src/uno.cs text eol=crlf filter=prova\n");
+    r.git(&["config", "filter.prova.smudge", "sed -b s/uno/primo/"]);
+    r.git(&["config", "filter.prova.clean", "cat"]);
+    r.git(&["config", "filter.prova.required", "true"]);
+    r.write(name, "mio\n");
+    discard(&r.env, &r.dir, &seen(&r, name), false).unwrap();
+    assert_eq!(read(&r, name), "primo\r\ndue\r\n");
+    r.write(name, "preparato\n");
+    r.git(&["add", name]);
+    r.write(name, "mio\n");
+    r.git(&["config", "filter.prova.smudge", "exit 1"]);
+    assert!(discard(&r.env, &r.dir, &seen(&r, name), false).is_err());
+    assert_eq!(read(&r, name), "mio\n");
+    assert_eq!(r.git(&["show", ":src/uno.cs"]), "preparato\n");
+    assert!(!r.dir.join(".git/index.lock").exists());
+    r.git(&["config", "filter.prova.smudge", "echo esterno > src/uno.cs; cat"]);
+    assert_eq!(discard(&r.env, &r.dir, &seen(&r, name), false), Err(DiscardError::Changed));
+    assert_eq!(read(&r, name), "esterno\n");
+    assert_eq!(r.git(&["show", ":src/uno.cs"]), "preparato\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn non_segue_i_collegamenti() {
+    use std::os::unix::fs::symlink;
+    let r = repo("scarto-link");
+    let name = "src/uno.cs";
+    fs::remove_file(r.dir.join(name)).unwrap();
+    symlink("via.cs", r.dir.join(name)).unwrap();
+    assert_eq!(crate::git::worktree_text(&r.dir, name).unwrap(), "via.cs");
+    symlink("assente", r.dir.join("link")).unwrap();
+    assert_eq!(crate::git::worktree_text(&r.dir, "link").unwrap(), "assente");
+    fs::remove_file(r.dir.join("link")).unwrap();
+    discard(&r.env, &r.dir, &seen(&r, name), false).unwrap();
+    assert_eq!(read(&r, "src/via.cs"), "via\n");
+    clean(&r);
+    fs::rename(r.dir.join("src"), r.dir.join("fuori")).unwrap();
+    symlink("fuori", r.dir.join("src")).unwrap();
+    assert!(plan(&r.dir, name).is_err());
+    assert_eq!(read(&r, "fuori/uno.cs"), "uno\ndue\n");
+}
+
+#[test]
+fn prima_del_primo_commit() {
+    let r = Repo::new(temp("scarto-iniziale"), true);
+    r.write("nuovo.txt", "nuovo\n");
+    r.git(&["add", "nuovo.txt"]);
+    discard(&r.env, &r.dir, &seen(&r, "nuovo.txt"), true).unwrap();
+    clean(&r);
+}
+
+#[test]
+fn non_ripristina_un_sottomodulo_come_file() {
+    let r = repo("scarto-sottomodulo");
+    let id = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["update-index", "--add", "--cacheinfo", "160000", id.trim(), "modulo"]);
+    r.git(&["commit", "-qm", "modulo"]);
+    r.git(&["update-index", "--force-remove", "modulo"]);
+    let s = seen(&r, "modulo");
+    assert!(discard(&r.env, &r.dir, &s, false).is_err());
+    assert!(!r.dir.join("modulo").exists());
+    assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "modulo\n");
+}
+
+#[test]
+fn rispetta_lo_sparse_checkout() {
+    let r = repo("scarto-sparse");
+    r.write("altro/due.cs", "due\n");
+    r.git(&["add", "."]);
+    r.git(&["commit", "-qm", "altro"]);
+    r.git(&["sparse-checkout", "set", "--cone", "--sparse-index", "src"]);
+    r.write("src/uno.cs", "mio\n");
+    discard(&r.env, &r.dir, &seen(&r, "src/uno.cs"), false).unwrap();
+    assert_eq!(read(&r, "src/uno.cs"), "uno\ndue\n");
+    assert!(!r.dir.join("altro/due.cs").exists());
+    assert_eq!(r.git(&["ls-files", "-t", "altro/due.cs"]), "S altro/due.cs\n");
+    clean(&r);
 }

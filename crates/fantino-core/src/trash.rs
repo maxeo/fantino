@@ -89,7 +89,7 @@ mod shell {
     unsafe fn run(path: &Path, outcome: Rc<Outcome>) -> Result<()> {
         unsafe {
             let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-            op.SetOperationFlags(FOF_NO_UI | FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE)?;
+            op.SetOperationFlags(FOF_NO_UI | FOF_WANTNUKEWARNING | FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE)?;
             // I nomi della shell hanno solo barre rovesciate.
             let name = HSTRING::from(path.to_string_lossy().replace('/', "\\"));
             let item: IShellItem = SHCreateItemFromParsingName(&name, None)?;
@@ -127,10 +127,17 @@ pub fn trash(path: &Path) -> Result<(), TrashError> {
     }
     // Altro disco: `.Trash-<utente>` nella sua prima cartella, con il percorso relativo a quella.
     let top = parent.ancestors().take_while(|a| std::fs::metadata(a).is_ok_and(|m| m.dev() == device)).last().ok_or(TrashError::Unavailable)?;
-    // Il proprietario della cartella personale dà l'identificativo dell'utente senza altre librerie.
-    let uid = var_os("HOME").and_then(|h| std::fs::metadata(h).ok()).map(|m| m.uid()).ok_or(TrashError::Unavailable)?;
-    let dir = top.join(format!(".Trash-{uid}"));
-    private(&dir).map_err(|_| TrashError::Unavailable)?;
+    // SAFETY: geteuid non richiede argomenti.
+    let uid = unsafe { libc::geteuid() };
+    let shared = top.join(".Trash");
+    let user = shared.join(uid.to_string());
+    let dir = if std::fs::symlink_metadata(&shared).is_ok_and(|m| m.is_dir() && m.mode() & 0o1000 != 0) && private(&user).is_ok() {
+        user
+    } else {
+        let own = top.join(format!(".Trash-{uid}"));
+        private(&own).map_err(|_| TrashError::Unavailable)?;
+        own
+    };
     freedesktop::put(&dir, &full, full.strip_prefix(top).unwrap_or(&full)).map_err(failed)
 }
 
@@ -142,9 +149,14 @@ pub(crate) fn put_in(dir: &Path, full: &Path) -> std::io::Result<()> {
 /// Cartella leggibile solo dall'utente; un collegamento simbolico al suo posto non vale.
 #[cfg(unix)]
 fn private(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    if std::fs::symlink_metadata(dir)?.is_dir() { Ok(()) } else { Err(std::io::ErrorKind::NotADirectory.into()) }
+    let m = std::fs::symlink_metadata(dir)?;
+    // SAFETY: geteuid non richiede argomenti.
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o022 != 0 {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -153,6 +165,7 @@ mod freedesktop {
 
     /// Mette `full` nel Cestino `dir`; `shown` è il percorso scritto per ripristinarlo.
     pub fn put(dir: &Path, full: &Path, shown: &Path) -> io::Result<()> {
+        super::private(dir)?;
         let (files, info) = (dir.join("files"), dir.join("info"));
         super::private(&files)?;
         super::private(&info)?;
@@ -172,7 +185,7 @@ mod freedesktop {
                 continue;
             }
             let done = f.write_all(format!("[Trash Info]\nPath={}\nDeletionDate={}\n", encode(shown), date(secs)).as_bytes())
-                .and_then(|()| fs::rename(full, &to));
+                .and_then(|()| crate::document::move_new(full, &to));
             if done.is_err() {
                 let _ = fs::remove_file(&note);
             }
@@ -189,27 +202,41 @@ mod freedesktop {
         }).collect()
     }
 
-    /// Data UTC nel formato `2026-12-17T05:30:00`.
-    pub fn date(secs: u64) -> String {
-        let (days, s) = (secs / 86400, secs % 86400);
-        // Giorni dal primo marzo dell'anno 0, così il giorno in più cade alla fine dell'anno.
-        let z = days + 719_468;
-        let era = z / 146_097;
-        let doe = z % 146_097;
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-        let y = yoe + era * 400 + u64::from(m <= 2);
-        format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    /// La data della nota è nell'ora locale del Cestino.
+    fn date(secs: u64) -> String {
+        let time = secs as libc::time_t;
+        let mut local = std::mem::MaybeUninit::uninit();
+        // SAFETY: localtime_r inizializza la struttura solo se restituisce un puntatore non nullo.
+        let t = unsafe {
+            if libc::localtime_r(&time, local.as_mut_ptr()).is_null() { return String::new(); }
+            local.assume_init()
+        };
+        format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn rifiuta_cestini_non_privati() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let d = crate::testgit::temp("cestino-privato");
+        let file = d.join("file");
+        fs::write(&file, "mio").unwrap();
+        let dir = d.join("Trash");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(put(&dir, &file, &file).is_err());
+        let link = d.join("link");
+        symlink(&dir, &link).unwrap();
+        assert!(put(&link, &file, &file).is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), "mio");
+        let _ = fs::remove_dir_all(d);
     }
 
     #[cfg(test)]
     #[test]
     fn scrive_data_e_percorso() {
-        assert_eq!(date(0), "1970-01-01T00:00:00");
-        assert_eq!(date(951_782_399), "2000-02-28T23:59:59");
-        assert_eq!(date(951_782_400), "2000-02-29T00:00:00");
+        let local = std::process::Command::new("date").args(["-d", "@951782400", "+%Y-%m-%dT%H:%M:%S"]).output().unwrap();
+        assert_eq!(date(951_782_400), String::from_utf8(local.stdout).unwrap().trim());
         assert_eq!(encode(Path::new("/a b/è.cs")), "/a%20b/%C3%A8.cs");
     }
 }
