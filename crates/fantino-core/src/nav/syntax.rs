@@ -7,7 +7,7 @@ use serde::Serialize;
 pub(crate) const NONE: u32 = u32::MAX;
 
 /// Genere di una dichiarazione.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
 #[repr(u8)]
 pub enum Kind {
@@ -78,6 +78,7 @@ pub(crate) mod m {
 pub(crate) struct Param {
     pub name: String,
     pub tok: u32,
+    pub pos: u32,
     pub ty: String,
     pub flags: u8,
 }
@@ -418,7 +419,7 @@ impl<'a> Parser<'a> {
                 if self.is(e + 1, "=") {
                     flags |= pf::DEFAULT;
                 }
-                out.push(Param { name: self.s.toks[e].t.to_string(), tok: e as u32, ty, flags });
+                out.push(Param { name: self.s.toks[e].t.to_string(), tok: e as u32, pos: self.s.toks[e].s, ty, flags });
             }
             j = next + 1;
         }

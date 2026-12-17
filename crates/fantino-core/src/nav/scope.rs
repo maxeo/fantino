@@ -129,7 +129,7 @@ impl<'a> Scan<'_, 'a> {
         if self.is(k, "(") {
             let e = parse_type(self.toks, k + 1)?;
             let after = self.toks.get(e + 1)?;
-            if self.is(e, ")") && (after.ident() || after.is("(") || after.is("this") || after.is("new") || matches!(after.k, K::Num | K::Str)) {
+            if self.is(e, ")") && super::typ::cast_operand(after) {
                 return Some(text(self.toks, k + 1, e));
             }
         }

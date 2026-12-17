@@ -128,6 +128,14 @@ pub(crate) fn generic_in_expr(toks: &[Tok], i: usize) -> Option<usize> {
     ok.then_some(end)
 }
 
+/// Vero se il token può iniziare l'operando di un cast `(Tipo)x`.
+pub(crate) fn cast_operand(t: &Tok) -> bool {
+    t.ident()
+        || matches!(t.k, K::Num | K::Str | K::Char)
+        || t.k == K::Kw && matches!(t.t, "null" | "true" | "false" | "this" | "base" | "new" | "default" | "typeof" | "sizeof" | "checked" | "unchecked" | "stackalloc")
+        || t.k == K::Punct && matches!(t.t, "(" | "!" | "~" | "@")
+}
+
 /// Testo normalizzato di un tipo: i token uniti senza spazi, senza `global::` e senza `ref`.
 pub(crate) fn text(toks: &[Tok], from: usize, to: usize) -> String {
     let mut s = String::new();

@@ -1,0 +1,63 @@
+//! Misure e correttezza della navigazione.
+//! Uso: `prova-navigazione misura <cartella>` oppure `prova-navigazione casi <cartella> <casi.json> <rapporto.md>`.
+mod memoria;
+
+use fantino_core::{files, nav};
+use std::path::Path;
+use std::time::Instant;
+
+#[global_allocator]
+static ALLOC: memoria::Contatore = memoria::Contatore;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("misura") => misura(Path::new(&args[2])),
+        _ => eprintln!("uso: prova-navigazione misura <cartella>"),
+    }
+}
+
+fn mb(b: usize) -> String {
+    format!("{:.1} MB", b as f64 / 1_048_576.0)
+}
+
+/// Tempi e memoria dell'indice (REQ-587 - REQ-589, REQ-592, REQ-594). La cartella si legge soltanto: l'indice si salva
+/// in una cartella temporanea.
+fn misura(root: &Path) {
+    let t = Instant::now();
+    let elenco = files::list(root);
+    println!("elenco: {} file in {:?}", elenco.len(), t.elapsed());
+    let prima = memoria::vivi();
+    let t = Instant::now();
+    let mut idx = nav::Index::build(root, &elenco, &|| false, &|_, _| {}).unwrap();
+    let costruzione = t.elapsed();
+    let dopo = memoria::vivi();
+    let s = idx.stats();
+    println!("costruzione: {costruzione:?}, picco {}", mb(memoria::picco()));
+    println!("indice: {} file, {} dichiarazioni, {} stringhe, {} progetti", s.files, s.decls, s.strings, s.projects);
+    println!("memoria dell'indice: {} misurata, {} stimata", mb(dopo - prima), mb(s.heap));
+    let dir = std::env::temp_dir().join(format!("fantino-prova-indice-{}", std::process::id()));
+    let t = Instant::now();
+    idx.save(&dir).unwrap();
+    let disco = std::fs::metadata(dir.join("indice.bin")).map(|m| m.len()).unwrap_or(0);
+    println!("salvataggio: {:?}, {} su disco", t.elapsed(), mb(disco as usize));
+    drop(idx);
+    let t = Instant::now();
+    let mut idx = nav::Index::load(&dir, root).unwrap();
+    let caricato = t.elapsed();
+    let n = idx.refresh(&elenco, &|| false).unwrap();
+    println!("riapertura: caricamento {caricato:?}, pronto in {:?} ({n} file riletti)", t.elapsed());
+    // Un file cambiato: aggiornamento come al salvataggio (REQ-589), senza scrivere nella cartella.
+    let campione: Vec<String> = elenco.iter().filter(|f| f.ends_with(".cs")).take(1).cloned().collect();
+    let t = Instant::now();
+    let _ = idx.update(&campione, &|| false);
+    println!("aggiornamento di un file: {:?}", t.elapsed());
+    // Cambio di branch simulato: 3000 file da rileggere (REQ-592).
+    let molti: Vec<String> = elenco.iter().filter(|f| f.ends_with(".cs") || f.ends_with(".razor")).take(3000).cloned().collect();
+    let mut vuoto = nav::Index::new(root);
+    let t = Instant::now();
+    let ch = vuoto.changes(&molti, &|| false, &|_, _| {}).unwrap();
+    vuoto.apply(ch);
+    println!("rilettura di {} file: {:?}", molti.len(), t.elapsed());
+    let _ = std::fs::remove_dir_all(&dir);
+}
