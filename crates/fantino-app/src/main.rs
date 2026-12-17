@@ -3,6 +3,8 @@
 mod askpass;
 mod browseops;
 mod browser;
+#[cfg(windows)]
+mod closing;
 mod entryops;
 mod gitops;
 mod historyops;
@@ -295,6 +297,8 @@ fn main() {
                 .on_navigation(own_page)
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .build()?;
+            #[cfg(windows)]
+            closing::forward_requests(&w);
             memory::release_when_unused(&w);
             icon::follow_theme(&w);
             instance::forward(app.handle().clone(), requests);

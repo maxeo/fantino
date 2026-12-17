@@ -117,7 +117,20 @@ await launchApp({ repo, out, recent: [repo], data }, async ({ js, until, key, ty
   check("REQ-229 intestazioni", await js(`[...document.querySelectorAll("#split .heads span")].map((s) => s.textContent).join("|")`) === "Ultimo commit|Su disco");
   check("REQ-229 righe tolte a sinistra, aggiunte a destra", await js(`side("a").textContent.includes("Valore50 ") && !side("a").textContent.includes("Cambiato") && side("b").textContent.includes("Cambiato")`));
   const color = (s) => js(`getComputedStyle(side("${s}").querySelector(".cm-changedLine")).backgroundColor`);
-  check("REQ-229 rosso a sinistra e verde a destra", (await color("a")) === "rgb(61, 42, 43)" && (await color("b")) === "rgb(38, 53, 42)", `${await color("a")} ${await color("b")}`);
+  check("REQ-229 rosso a sinistra e verde a destra", /^rgba\(160, 84, 88, 0\.25/.test(await color("a")) && /^rgba\(78, 153, 98, 0\.2/.test(await color("b")), `${await color("a")} ${await color("b")}`);
+  // La selezione sta sotto il testo: si vede solo se i fondi delle righe cambiate sono trasparenti.
+  for (const mode of ["Affiancato", "Unificato"]) {
+    await js(`mode("${mode}").click()`);
+    const pane = mode === "Affiancato" ? `side("b")` : `qs("#editor")`;
+    await until(`!!${pane}?.querySelector(".cm-changedLine")`);
+    await js(`${pane}.querySelector(".cm-content").focus()`);
+    await key("a", { ctrl: true });
+    await until(`!!${pane}.querySelector(".cm-selectionBackground")`);
+    check(`REQ-90 nel confronto (${mode}) si vede il testo selezionato`, await js(`[...${pane}.querySelectorAll(".cm-changedLine, .cm-changedText")].every((e) => /^rgba\\(.*, 0(\\.\\d+)?\\)$/.test(getComputedStyle(e).backgroundColor))`));
+    await shot(`selezione-${mode}`);
+  }
+  await js(`mode("Affiancato").click()`);
+  await until(`!!side("b")?.querySelector(".cm-changedLine")`);
   check("REQ-229 parti invariate ripiegate", await js(`["a","b"].every((s) => /\\d+ righe invariate/.test(side(s).querySelector(".cm-collapsedLines").textContent))`));
   const height = () => js(`(() => { const at = (s, t) => [...side(s).querySelectorAll(".cm-line")].find((l) => l.textContent.includes(t))?.getBoundingClientRect().top; return ["Valore53 ", "Valore98 ", "Valore103 ", "Valore155 "].map((t) => Math.abs(at("a", t) - at("b", t))); })()`);
   const heights = await height();
