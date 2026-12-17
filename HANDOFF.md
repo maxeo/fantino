@@ -34,7 +34,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 **Pipeline** `.github/workflows/build.yml`:
 - pubblica una alpha numerata 1, 2, 3 con `gh workflow run build.yml -f alpha=true`, oppure una release con un tag `vX.Y.Z`;
-- l'ultima pubblicata è `v0.0.1-alpha.4`, con la vista Modifiche ad albero, gli aiuti per scrivere e i colori delle proprietà nel C#.
+- l'ultima pubblicata è `v0.0.1-alpha.5`, con la finestra «Apri», la cronologia di righe ed elementi scelti insieme, «Apri con» e le icone dei form.
 
 **Requisiti segnati «(da fare)» il 17/12**, su richiesta dell'utente:
 - File non leggibili aperti in una scheda con informazioni per tipo, anche nel confronto (REQ-103, REQ-189, REQ-165).
