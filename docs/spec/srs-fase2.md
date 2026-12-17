@@ -69,6 +69,11 @@ REQ-222: in un repository senza commit il primo commit si fa nello stesso modo.
 
 Fuori da questa funzione: modifica dell'ultimo commit (amend), commit e push in un solo comando, commit di una parte delle righe di un file, gruppi di modifiche (changelist), modelli e cronologia dei messaggi, commit negli altri progetti della sezione «Altri progetti».
 
+## Vista Modifiche ad albero
+
+REQ-303: nella barra dei pulsanti della vista Modifiche c'è il pulsante «Raggruppa per cartella», attivo all'inizio. Attivo, sotto la riga di ogni progetto i file compaiono in un albero di cartelle invece che in un elenco unico, sia per il progetto attivo sia per gli altri progetti. Le cartelle stanno prima dei file e, come i file, sono in ordine alfabetico senza distinguere maiuscole e minuscole. Una catena di cartelle che contengono solo un'altra cartella occupa una riga sola, con i nomi separati da «/», come in Rider. Nell'albero un file mostra icona, nome e righe aggiunte e tolte, senza la cartella; una cartella mostra icona, nome, il numero dei file cambiati che contiene a qualsiasi livello e la somma delle loro righe aggiunte e tolte. Disattivato, torna l'elenco unico di REQ-162. La scelta vale per tutti i progetti e resta riaprendo Fantino.
+REQ-304: le cartelle della vista ad albero si aprono e si chiudono con un clic sulla freccia o sul nome, con Invio e con le frecce destra e sinistra (REQ-77). All'inizio sono tutte aperte; una cartella chiusa resta chiusa quando l'elenco si aggiorna e cambiando progetto, e una cartella che compare per la prima volta è aperta. «Espandi tutto» e «Comprimi tutto» aprono e chiudono tutte le cartelle, anche quelle degli altri progetti aperti. Nel progetto attivo ogni cartella ha una casella, piena se tutti i file che contiene sono selezionati per il commit, vuota se nessuno, con un trattino se alcuni; un clic sulla casella o Spazio sulla riga selezionano tutti i suoi file se non lo erano tutti, altrimenti li tolgono tutti, e con il filtro aperto solo quelli visibili (REQ-208). Con il filtro (REQ-63) restano le cartelle che contengono file trovati, tutte aperte. Il clic destro su una cartella apre un menu con «Copia percorso», «Mostra nella cartella» e, nel progetto attivo, «Mostra cronologia» (REQ-268). REQ-300 vale anche con le cartelle.
+
 ## Scartare le modifiche di un file
 
 REQ-223: nel menu del clic destro su un file del progetto attivo nella vista Modifiche c'è «Scarta modifiche...» (Ctrl+Alt+Z); Ctrl+Alt+Z nella vista Modifiche agisce sulla riga attiva. I file della sezione «Altri progetti» non hanno questa voce.
@@ -198,8 +203,10 @@ REQ-301: con 2.000 branch il menu del branch si apre entro 0,5 secondi e la rice
 | REQ-90 | La scheda del confronto mostra anche le differenze di un commit della cronologia, con il nome «<file> (<codice breve>)» (REQ-266); resta una sola scheda del confronto per progetto. In alto a destra ha i pulsanti «Unificato» e «Affiancato» (REQ-228). |
 | REQ-162 | Ogni file del progetto attivo ha la casella per il commit (REQ-206) e, se serve, il segno della versione preparata da un altro programma (REQ-215); in fondo alla vista c'è l'area del commit (REQ-209). |
 | REQ-164 | Vale per la modalità «Unificato»; per «Affiancato» valgono REQ-229 - REQ-231. |
+| REQ-162 | Con «Raggruppa per cartella» attivo, che è la scelta iniziale, i file sono in un albero di cartelle e le righe non mostrano la cartella (REQ-303). |
 | REQ-176 | Il menu dell'albero ha le voci di REQ-273 e «Mostra cronologia»; il menu dei file del progetto attivo nella vista Modifiche ha «Scarta modifiche...» (REQ-223) e «Mostra cronologia» (REQ-268). |
 | REQ-177 | Il menu della scheda del file ha «Mostra cronologia» (REQ-268). |
+| REQ-176 | Nella vista Modifiche anche le cartelle hanno un menu (REQ-304). |
 
 ## Scelte confermate
 
@@ -227,6 +234,7 @@ blocco aggiorna in srs.md i requisiti della fase 1 che tocca.
 | 4. Scarto e confronto affiancato | Scartare le modifiche di un file, modalità «Affiancato». | REQ-223 - REQ-232; fase 1: REQ-7 (Ctrl+Alt+Z), REQ-90 (pulsanti), REQ-164, REQ-176 (vista Modifiche) |
 | 5. File dall'albero | Creare, rinominare, spostare, eliminare, file collegati, file di progetto. | REQ-273 - REQ-296; fase 1: REQ-7 e REQ-77 (Alt+Ins, Maiusc+F6, F6, Canc), REQ-176 (albero) |
 | 6. Cronologia | Pannello Git, cronologia del repository e del file, dettaglio, confronto, ricerca. | REQ-260 - REQ-272, REQ-298, REQ-299, REQ-302 (cronologia e «Git» in «Visualizza»); fase 1: REQ-4, REQ-7 (Alt+9), REQ-72 (icona Git), REQ-90 (nome della scheda), REQ-176 e REQ-177 («Mostra cronologia») |
+| 7. Modifiche ad albero | Pulsante «Raggruppa per cartella», cartelle con caselle, totali e menu. | REQ-303, REQ-304; fase 1: REQ-162, REQ-176 (cartelle nella vista Modifiche) |
 
 Il blocco 1 è possibile per primo: il commit e il push si fanno con il Git installato senza bisogno degli altri blocchi;
 la parte più delicata è la finestra di REQ-202, che va fatta subito perché senza di essa un push che chiede la password
@@ -254,3 +262,4 @@ runner, navigazione nei sorgenti dei pacchetti NuGet.
 | 2026-12-17 | REQ-193 | Nome del progetto negli esiti in secondo piano | Riconoscere il progetto dopo un cambio di scheda |
 | 2026-12-17 | REQ-224, REQ-225, REQ-230 | Salvataggio prima della conferma, esito nella barra di stato, scorrimento orizzontale | Blocco 4: casi non descritti |
 | 2026-12-17 | REQ-275, REQ-277, REQ-282, REQ-283, REQ-293 | Maiuscole delle cartelle intermedie, cartelle vuote nell'albero e nell'eliminazione, casella vuota in «Sposta», testo dell'avviso dopo un'eliminazione | Blocco 5: casi non descritti |
+| 2026-12-17 | Aggiunti REQ-303, REQ-304 | Vista Modifiche ad albero, attiva all'inizio e disattivabile; blocco 7 | Richiesta dell'utente |

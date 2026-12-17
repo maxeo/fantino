@@ -1,5 +1,5 @@
 # Prova e compila Fantino per Windows e Linux. A ogni push i pacchetti restano tra gli artefatti dell'esecuzione;
-# con un tag vX.Y.Z finiscono in una release. Avviata a mano con «alpha», pubblica una pre-release vX.Y.Z-alpha.N del
+# con un tag vX.Y.Z finiscono in una release. Avviata a mano con «alpha», pubblica una pre-release vX.Y.Z-alpha.N (1, 2, 3...) del
 # commit scelto, senza bisogno di creare il tag: `gh workflow run compila.yml -f alpha=true`.
 name: Compila
 
@@ -37,7 +37,9 @@ jobs:
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           if [ "$ALPHA" = true ]; then
-            v="$v-alpha.$GITHUB_RUN_NUMBER"
+            # Alpha numerate 1, 2, 3 per ogni versione: la successiva all'ultima pubblicata.
+            n=$(git ls-remote --tags origin "refs/tags/v$v-alpha.*" | sed -n "s|.*refs/tags/v$v-alpha\.\([0-9]*\)$|\1|p" | sort -n | tail -1)
+            v="$v-alpha.$((${n:-0} + 1))"
           elif [ "$GITHUB_REF_TYPE" = tag ]; then
             t="${GITHUB_REF_NAME#v}"
             [ "$t" = "$v" ] || [ "${t%%-*}" = "$v" ] || { echo "Il tag $GITHUB_REF_NAME non corrisponde alla versione $v"; exit 1; }
