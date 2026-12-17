@@ -61,6 +61,9 @@ pub fn discard(env: &Env, root: &Path, seen: &Seen, permanent: bool) -> Result<(
     if place.git_dir.join("index.lock").exists() {
         return Err(DiscardError::Locked);
     }
+    // I salvataggi automatici aspettano e poi ricontrollano la versione del file.
+    let lock = crate::document::writes(&place.top);
+    let _writing = lock.write().unwrap();
     let path = crate::files::resolve(root, &seen.path).map_err(|e| io(&e))?;
     if stamp(&path) != seen.stamp {
         return Err(DiscardError::Changed);
