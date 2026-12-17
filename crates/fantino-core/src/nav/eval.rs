@@ -214,7 +214,10 @@ impl Ctx<'_, '_> {
                 out.dedup();
                 out
             }
-            Hit::None(_) if self.r.is_namespace(name) => vec![Ty::Namespace(name.to_string())],
+            Hit::None(_) if self.r.relative_namespace(name, scope).is_some() => vec![Ty::Namespace(self.r.relative_namespace(name, scope).unwrap_or_default())],
+            Hit::None(_) if name == "Model" && self.razor.is_some_and(|r| r.model.is_some()) => {
+                vec![self.r.resolve_text(self.razor.and_then(|r| r.model.as_deref()).unwrap_or(""), scope)]
+            }
             Hit::None(_) if name.starts_with(char::is_uppercase) && name != "Model" => vec![Ty::External(name.to_string())],
             Hit::None(_) => vec![Ty::Unknown],
         }

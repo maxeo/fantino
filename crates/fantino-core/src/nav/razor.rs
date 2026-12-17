@@ -17,6 +17,8 @@ pub(crate) struct RazorInfo {
     pub namespace: Option<String>,
     /// Token del corpo della pagina.
     pub render: (u32, u32),
+    /// Tipo di `@model` in un file `.cshtml`: è il tipo di `Model`.
+    pub model: Option<String>,
 }
 
 /// Struttura di un file `.razor` (`component`) o `.cshtml`. `stem` è il nome del file senza estensione.
@@ -89,7 +91,11 @@ pub(crate) fn parse<'a>(src: &'a str, stem: &str, component: bool) -> (Syntax<'a
                     k = e + 1;
                 }
             }
-            "layout" | "model" => info.type_toks.push((from as u32, to as u32)),
+            "layout" => info.type_toks.push((from as u32, to as u32)),
+            "model" => {
+                info.type_toks.push((from as u32, to as u32));
+                info.model = Some(text(t, from, to));
+            }
             "inject" => {
                 if let Some(e) = parse_type(t, from).filter(|&e| e < to && t[e].ident()) {
                     info.type_toks.push((from as u32, e as u32));

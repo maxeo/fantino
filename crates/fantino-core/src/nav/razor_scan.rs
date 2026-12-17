@@ -315,7 +315,7 @@ impl<'a> Scan<'a> {
                 return;
             }
             toks.push(t);
-            if t.k == K::Punct && t.t == ";" {
+            if t.k == K::Punct && t.t == ";" && parens <= 0 {
                 break;
             }
         }

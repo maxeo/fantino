@@ -33,3 +33,18 @@ mod tests_resolve;
 mod tests_syntax;
 #[cfg(test)]
 mod tests_util;
+
+/// Token C# di un file con riga e locali, per capire un caso sbagliato nello strumento di prova.
+#[doc(hidden)]
+pub fn debug_tokens(path: &str, text: &str) -> String {
+    let Some(lang) = file::Lang::of(path) else { return String::new() };
+    let (s, _) = file::syntax(path, lang, text);
+    let locals = scope::locals(&s);
+    let mut out = String::new();
+    for (i, t) in s.toks.iter().enumerate() {
+        let line = text[..t.s as usize].matches('\n').count() + 1;
+        let local = locals.iter().find(|l| l.tok as usize == i).map(|l| format!(" [locale {:?} {:?}]", l.scope, l.ty)).unwrap_or_default();
+        out.push_str(&format!("{i} r{line} {}{}{local}\n", t.t, if t.synth() { "*" } else { "" }));
+    }
+    out
+}

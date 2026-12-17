@@ -98,8 +98,13 @@ impl Ctx<'_, '_> {
         }
         let Some(e) = parse_type(&self.s.toks, i) else { return false };
         let next = self.t(e);
-        // `Tipo nome`: dichiarazione di variabile, campo, proprietà, parametro o tipo restituito.
-        if next.is_some_and(|n| n.ident() && !NOT_NAMES.contains(&n.t)) || next.is_some_and(|n| n.is("this") || n.is("operator")) {
+        // `Tipo nome`: dichiarazione di variabile, campo, proprietà, parametro o tipo restituito. Dopo il nome viene ciò che
+        // segue una dichiarazione: così `a ? b : c` e `a * b` restano espressioni.
+        let written = text(&self.s.toks, i, e);
+        let after_name = self.t(e + 1).map_or("", |t| t.t);
+        let decl_end = matches!(after_name, "=" | ";" | "," | ")" | "{" | "=>" | "(" | "in" | "<" | "]");
+        let pointer_ok = !written.contains('*') || prev.is_none_or(|p| p.is("{") || p.is(";") || p.is("}"));
+        if next.is_some_and(|n| n.ident() && !NOT_NAMES.contains(&n.t)) && decl_end && pointer_ok || next.is_some_and(|n| n.is("this") || n.is("operator")) {
             return true;
         }
         // Cast `(Tipo)espressione`.
@@ -256,9 +261,15 @@ impl Ctx<'_, '_> {
             }
         }
         // Membro in un inizializzatore `new T { Nome = ... }` o in un pattern `{ Nome: ... }`.
+        if prev.is_some_and(|p| p.is("{") || p.is(",")) && self.is(i + 1, ".") {
+            // Pattern esteso `{ Marca.Nome: ... }`.
+            if let Some(tys) = self.enclosing(i, "{", "}").and_then(|b| self.pattern_type(b, true)) {
+                return At::Hit(self.on_types(&tys, name, None, &scope));
+            }
+        }
         if prev.is_some_and(|p| p.is("{") || p.is(",")) && (self.is(i + 1, "=") || self.is(i + 1, ":")) {
             if let Some(b) = self.enclosing(i, "{", "}") {
-                if let Some(tys) = self.initializer_type(b).or_else(|| self.pattern_type(b)) {
+                if let Some(tys) = self.initializer_type(b).or_else(|| self.pattern_type(b, false)) {
                     return At::Hit(self.on_types(&tys, name, None, &scope));
                 }
             }
@@ -273,7 +284,30 @@ impl Ctx<'_, '_> {
             let f = self.r.find_types(name, self.generic_arity(i), &scope);
             return At::Hit(if f.is_empty() { Hit::absent(name) } else { Hit::Decls(f) });
         }
-        At::Hit(self.simple(i, name, open, &scope))
+        let hit = self.simple(i, name, open, &scope);
+        At::Hit(self.color_color(i, name, hit, &scope))
+    }
+
+    /// Proprietà e tipo con lo stesso nome davanti a un punto (REQ-557): `OrderStatus.Pagato` è il tipo se il membro
+    /// dopo il punto è statico, una costante, un valore di enum o un tipo annidato; altrimenti la proprietà.
+    fn color_color(&self, i: usize, name: &str, hit: Hit, scope: &super::lookup::Scope) -> Hit {
+        let Hit::Decls(f) = &hit else { return hit };
+        if !(self.is(i + 1, ".") && self.ident(i + 2)) || f.cands.iter().any(|&d| self.r.decl(d).kind.is_type()) {
+            return hit;
+        }
+        let types = self.r.find_types(name, 0, scope);
+        if types.is_empty() {
+            return hit;
+        }
+        let (after, _) = self.r.members(&types.cands, self.s.toks[i + 2].t);
+        let fixed = |d: &D| {
+            let x = self.r.decl(*d);
+            x.mods & (super::syntax::m::STATIC | super::syntax::m::CONST) != 0 || x.kind == Kind::EnumMember || x.kind.is_type()
+        };
+        if !after.is_empty() && after.iter().all(fixed) {
+            return Hit::Decls(types);
+        }
+        hit
     }
 
     /// `new Tipo` senza parentesi subito dopo il nome, ma con argomenti generici.
@@ -357,7 +391,8 @@ impl Ctx<'_, '_> {
     }
 
     /// Tipo di un pattern `{ Nome: ... }`: `x is Tipo { ... }` o `x is { ... }`.
-    fn pattern_type(&self, brace: usize) -> Option<Vec<Ty>> {
+    /// Con `strict` vale solo dopo `is`, `case` o un tipo: un blocco di una lambda non è un pattern.
+    fn pattern_type(&self, brace: usize, strict: bool) -> Option<Vec<Ty>> {
         let p = brace.checked_sub(1)?;
         let scope = self.scope_at(brace);
         if self.is(p, "is") {
@@ -372,7 +407,7 @@ impl Ctx<'_, '_> {
                 }
             }
         }
-        if self.is(p, ",") || self.is(p, "(") || self.is(p, "case") || self.is(p, "=>") {
+        if self.is(p, "case") || !strict && (self.is(p, ",") || self.is(p, "(") || self.is(p, "=>")) {
             return Some(vec![Ty::Unknown]);
         }
         None

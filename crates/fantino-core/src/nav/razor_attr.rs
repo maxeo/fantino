@@ -1,5 +1,5 @@
 //! Attributi dei tag Razor: nomi dei parametri dei componenti e valori che sono codice C# (REQ-541, REQ-544).
-use super::super::lex::Lexer;
+use super::super::lex::{K, Lexer, Tok};
 use super::{Attr, Scan};
 
 /// Suffissi delle direttive `@bind` il cui valore è testo, non codice.
@@ -91,6 +91,15 @@ impl Scan<'_> {
                 }
                 let v = cond.then_some((vs as u32, ve as u32));
                 self.tags[t as usize].attrs.push(Attr { name: param.to_string(), pos: param_pos as u32, value: v });
+            } else if matches!(full, "asp-for" | "asp-items" | "for") && !raw.starts_with('@') {
+                // Tag helper con un'espressione del modello: `asp-for="Nome"` vale `Model.Nome`.
+                let p = vs as u32;
+                self.out().push(Tok { k: K::Ident, t: "Model", s: p, e: p, cond: 0 });
+                self.out().push(Tok { k: K::Punct, t: ".", s: p, e: p, cond: 0 });
+                self.code(vs, ve);
+            } else if full == "model" || matches!(full, "asp-for" | "asp-items" | "for") {
+                // `<partial model="...">`: il valore è un'espressione C#.
+                self.code(vs + usize::from(raw.starts_with('@')), ve);
             } else {
                 self.text(vs, ve);
             }

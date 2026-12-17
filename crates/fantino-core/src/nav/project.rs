@@ -10,6 +10,29 @@ pub(crate) struct ProjectFile {
     /// Elementi `<Using>`: (namespace o tipo, alias, statico).
     pub usings: Vec<(String, String, bool)>,
     pub implicit: bool,
+    /// SDK del progetto, per esempio `Microsoft.NET.Sdk.Web`, senza versione.
+    pub sdk: String,
+}
+
+/// Namespace di `ImplicitUsings` secondo l'SDK: sono di .NET, ma il codice del progetto dichiara spesso classi di
+/// estensione in questi namespace (per esempio `Microsoft.Extensions.DependencyInjection`), quindi servono (REQ-538).
+pub(crate) fn implicit_usings(sdk: &str) -> Vec<&'static str> {
+    let mut v = vec!["System", "System.Collections.Generic", "System.IO", "System.Linq", "System.Net.Http", "System.Threading", "System.Threading.Tasks"];
+    let hosting = ["Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection", "Microsoft.Extensions.Hosting", "Microsoft.Extensions.Logging"];
+    match sdk {
+        "Microsoft.NET.Sdk.Web" => {
+            v.extend(["System.Net.Http.Json", "Microsoft.AspNetCore.Builder", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Http", "Microsoft.AspNetCore.Routing"]);
+            v.extend(hosting);
+        }
+        "Microsoft.NET.Sdk.Worker" => v.extend(hosting),
+        "Microsoft.NET.Sdk.BlazorWebAssembly" => {
+            v.extend(["System.Net.Http.Json", "Microsoft.AspNetCore.Components.Forms", "Microsoft.AspNetCore.Components.Routing", "Microsoft.AspNetCore.Components.Web"]);
+            v.extend(["Microsoft.AspNetCore.Components.Web.Virtualization", "Microsoft.AspNetCore.Components.WebAssembly.Http", "Microsoft.JSInterop"]);
+            v.extend(["Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection", "Microsoft.Extensions.Logging"]);
+        }
+        _ => {}
+    }
+    v
 }
 
 /// Normalizza `a/b/../c` in `a/c`; `None` se esce dalla root.
@@ -39,7 +62,14 @@ pub(crate) fn parse(rel: &str, text: &str) -> ProjectFile {
         return p;
     };
     let dir = dir_of(rel);
+    let sdk_of = |s: &str| s.split(';').next().unwrap_or("").split('/').next().unwrap_or("").trim().to_string();
+    p.sdk = doc.root_element().attribute("Sdk").map(sdk_of).unwrap_or_default();
     for n in doc.descendants().filter(|n| n.is_element()) {
+        if p.sdk.is_empty() && matches!(n.tag_name().name(), "Sdk" | "Import") {
+            if let Some(s) = n.attribute("Name").or(n.attribute("Sdk")) {
+                p.sdk = sdk_of(s);
+            }
+        }
         let value = || n.text().map(str::trim).filter(|t| !t.is_empty()).map(String::from);
         match n.tag_name().name() {
             "RootNamespace" => p.root_ns = value().or(p.root_ns.take()),
@@ -99,6 +129,7 @@ mod tests {
         assert_eq!(p.root_ns.as_deref(), Some("Sistema.Web"));
         assert_eq!(p.assembly.as_deref(), Some("$(MSBuildProjectName).Dll"));
         assert!(p.implicit);
+        assert_eq!(p.sdk, "Microsoft.NET.Sdk");
         assert_eq!(p.refs, ["src/Sistema.Dati/Sistema.Dati.csproj"]);
         assert_eq!(p.usings[1], ("Sistema.Calcoli.Iva".into(), "".into(), true));
         assert_eq!(p.usings[2].1, "Json");

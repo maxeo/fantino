@@ -1,5 +1,7 @@
 //! Misure e correttezza della navigazione.
-//! Uso: `prova-navigazione misura <cartella>` oppure `prova-navigazione casi <cartella> <casi.json> <rapporto.md>`.
+//! Uso: `prova-navigazione misura <cartella>` oppure
+//! `prova-navigazione casi <cartella> <casi.json> <rapporto.md> [--solo-percentuali]`.
+mod casi;
 mod memoria;
 
 use fantino_core::{files, nav};
@@ -13,6 +15,8 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("misura") => misura(Path::new(&args[2])),
+        Some("token") => token(Path::new(&args[2]), &args[3], args[4].parse().unwrap(), args[5].parse().unwrap()),
+        Some("casi") => casi::esegui(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), args.get(5).is_none_or(|a| a != "--solo-percentuali")),
         _ => eprintln!("uso: prova-navigazione misura <cartella>"),
     }
 }
@@ -60,4 +64,16 @@ fn misura(root: &Path) {
     vuoto.apply(ch);
     println!("rilettura di {} file: {:?}", molti.len(), t.elapsed());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Token di un file per capire un caso: `prova-navigazione token <cartella> <file> <riga-da> <riga-a>`.
+#[allow(dead_code)]
+fn token(root: &Path, file: &str, da: usize, a: usize) {
+    let text = std::fs::read_to_string(root.join(file)).unwrap();
+    for l in fantino_core::nav::debug_tokens(file, &text).lines() {
+        let riga: usize = l.split(' ').nth(1).and_then(|r| r[1..].parse().ok()).unwrap_or(0);
+        if (da..=a).contains(&riga) {
+            println!("{l}");
+        }
+    }
 }

@@ -476,6 +476,20 @@ impl<'i> Resolver<'i> {
         Found::default()
     }
 
+    /// Namespace scritto con un nome solo, cercato come i tipi (REQ-538, passo 2): dentro i namespace che contengono il
+    /// file, dal più interno, poi come nome completo.
+    pub fn relative_namespace(&self, name: &str, scope: &Scope) -> Option<String> {
+        let mut ns = scope.ns.as_str();
+        while !ns.is_empty() {
+            let full = format!("{ns}.{name}");
+            if self.is_namespace(&full) {
+                return Some(full);
+            }
+            ns = ns.rsplit_once('.').map_or("", |x| x.0);
+        }
+        self.is_namespace(name).then(|| name.to_string())
+    }
+
     /// Alias di `using` con quel nome (REQ-538, passo 3).
     fn alias(&self, name: &str, scope: &Scope) -> Found {
         for u in self.usings(scope.file).iter().filter(|u| u.kind == UsingKind::Alias && self.s(u.alias) == name) {
@@ -488,7 +502,6 @@ impl<'i> Resolver<'i> {
 
     /// Vero se un namespace esiste nell'indice.
     pub fn is_namespace(&self, ns: &str) -> bool {
-        let Some(sym) = self.idx.strs.find(ns) else { return false };
-        self.idx.files.iter().any(|f| f.namespaces.contains(&sym))
+        self.idx.strs.find(ns).is_some_and(|sym| self.idx.all_ns.binary_search(&sym).is_ok())
     }
 }

@@ -104,6 +104,13 @@ pub(crate) fn type_args(toks: &[Tok], i: usize) -> Option<usize> {
         while toks.get(j).is_some_and(|t| t.is("in") || t.is("out")) {
             j += 1;
         }
+        while toks.get(j).is_some_and(|t| t.is("[")) {
+            let c = super::lex::matching(toks, j);
+            if !toks.get(c + 1).is_some_and(|t| t.ident()) {
+                return None;
+            }
+            j = c + 1;
+        }
         j = parse_type(toks, j)?;
         match toks.get(j)?.t {
             "," => j += 1,

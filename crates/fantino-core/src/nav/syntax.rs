@@ -243,6 +243,11 @@ impl<'a> Parser<'a> {
                     continue;
                 }
             }
+            // Attributi dell'assembly: non sono istruzioni.
+            if self.is(i, "[") && (self.is(i + 1, "assembly") || self.is(i + 1, "module")) && self.is(i + 2, ":") {
+                i = matching(&self.s.toks, i) + 1;
+                continue;
+            }
             if self.is(i, "extern") && self.is(i + 1, "alias") {
                 i = self.skip_statement(i, end);
                 continue;
@@ -285,6 +290,26 @@ impl<'a> Parser<'a> {
         }
         if let Some(from) = statements {
             self.s.bodies.push(Body { owner: NONE, from: from as u32, to: end as u32 });
+            // Le istruzioni di primo livello stanno nella classe `Program` (REQ-555), che nasce qui.
+            let t = &self.s.toks[from];
+            let n = self.s.decls.len() as u32;
+            self.s.decls.push(Decl {
+                name: "Program".into(),
+                kind: Kind::Class,
+                tok: NONE,
+                pos: t.s,
+                parent: NONE,
+                ns: String::new(),
+                mods: m::PARTIAL,
+                arity: 0,
+                ty: String::new(),
+                bases: vec![],
+                params: vec![],
+                cond: 0,
+                span: (from as u32, end as u32),
+                body: (from.saturating_sub(1) as u32, end as u32),
+                end: n + 1,
+            });
         }
     }
 

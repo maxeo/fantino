@@ -46,7 +46,9 @@ impl<'a, 'i> Ctx<'a, 'i> {
     /// Token di un nome che contiene il byte `off` (anche subito dopo la fine del nome).
     pub fn token_at(&self, off: usize) -> Option<usize> {
         let off = off as u32;
-        let found = self.s.toks.iter().position(|t| t.ident() && !t.synth() && t.s <= off && off < t.e);
+        // `@nome`: anche la chiocciola fa parte del nome (REQ-523).
+        let at = |t: &Tok| t.s > 0 && off + 1 == t.s && self.src.as_bytes().get(off as usize) == Some(&b'@');
+        let found = self.s.toks.iter().position(|t| t.ident() && !t.synth() && (t.s <= off && off < t.e || at(t)));
         found.or_else(|| self.s.toks.iter().position(|t| t.ident() && !t.synth() && t.e == off))
     }
 

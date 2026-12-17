@@ -11,7 +11,7 @@ use std::time::UNIX_EPOCH;
 
 const MAGIC: &[u8; 8] = b"FNTNAV\0\x01";
 /// Cambia a ogni modifica del formato o delle regole di lettura: un indice di un'altra versione si ricostruisce.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const NAME: &str = "indice.bin";
 
 /// Perché un indice salvato non si è letto (REQ-533).
@@ -202,6 +202,7 @@ fn write_file(w: &mut W, f: &IFile) {
             w.s(p.root_ns.as_deref().unwrap_or("\0"));
             w.s(p.assembly.as_deref().unwrap_or("\0"));
             w.u(p.implicit as u64);
+            w.s(&p.sdk);
             w.u(p.refs.len() as u64);
             p.refs.iter().for_each(|r| w.s(r));
             w.u(p.usings.len() as u64);
@@ -291,12 +292,13 @@ fn read_file(r: &mut R, nstr: u32) -> Option<IFile> {
             let root_ns = opt(r.s()?);
             let assembly = opt(r.s()?);
             let implicit = r.u()? != 0;
+            let sdk = r.s()?.to_string();
             let refs = (0..r.u()?).map(|_| r.s().map(String::from)).collect::<Option<Vec<_>>>()?;
             let mut usings = vec![];
             for _ in 0..r.u()? {
                 usings.push((r.s()?.to_string(), r.s()?.to_string(), r.u()? != 0));
             }
-            Some(Box::new(ProjectFile { root_ns, assembly, refs, usings, implicit }))
+            Some(Box::new(ProjectFile { root_ns, assembly, refs, usings, implicit, sdk }))
         }
     };
     // Controlli di coerenza: indici dentro i limiti.

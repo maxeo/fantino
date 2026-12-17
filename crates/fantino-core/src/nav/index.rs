@@ -83,6 +83,8 @@ pub struct Index {
     pub(crate) projects: Vec<Project>,
     /// (nome, file, dichiarazione) ordinati per nome.
     pub(crate) by_name: Vec<(Sym, u32, u32)>,
+    /// Tutti i namespace del progetto, anche quelli dei soli componenti Razor e i loro prefissi, ordinati.
+    pub(crate) all_ns: Vec<Sym>,
     /// Momento del salvataggio in nanosecondi: i file cambiati vicino a questo momento si ricontrollano (REQ-529).
     pub(crate) saved_at: u64,
 }
@@ -198,6 +200,27 @@ impl Index {
         }
         by_name.sort_unstable();
         self.by_name = by_name;
+        let mut names: Vec<String> = vec![];
+        let mut seen = std::collections::HashSet::new();
+        for f in &self.files {
+            for &s in f.namespaces.iter().chain(f.decls.iter().map(|d| &d.ns)) {
+                if s != 0 && seen.insert(s) {
+                    names.push(self.strs.get(s).to_string());
+                }
+            }
+        }
+        let mut all = std::collections::BTreeSet::new();
+        for n in names {
+            let mut acc = n.as_str();
+            loop {
+                all.insert(self.strs.intern(acc));
+                match acc.rsplit_once('.') {
+                    Some((a, _)) => acc = a,
+                    None => break,
+                }
+            }
+        }
+        self.all_ns = all.into_iter().collect();
     }
 
     fn link_projects(&mut self) {
@@ -214,14 +237,19 @@ impl Index {
             // Proprietà dei Directory.Build.props della cartella e di quelle superiori, la più vicina vince.
             let mut root_ns = p.root_ns.clone().filter(|r| !r.contains("$("));
             let mut usings: Vec<(String, String, bool)> = p.usings.clone();
+            let mut implicit = p.implicit;
             let mut d = Some(dir.as_str());
             while let Some(cur) = d {
                 let props = if cur.is_empty() { "Directory.Build.props".to_string() } else { format!("{cur}/Directory.Build.props") };
                 if let Some(pp) = self.by_path.get(props.as_str()).and_then(|&k| self.files[k as usize].project.as_deref()) {
                     root_ns = root_ns.or(pp.root_ns.clone().filter(|r| !r.contains("$(")));
+                    implicit |= pp.implicit;
                     usings.extend(pp.usings.iter().cloned());
                 }
                 d = if cur.is_empty() { None } else { Some(dir_of(cur)) };
+            }
+            if implicit {
+                usings.extend(super::project::implicit_usings(&p.sdk).into_iter().map(|n| (n.to_string(), String::new(), false)));
             }
             raw.push(usings);
             projects.push(Project { file: i as u32, root_ns: root_ns.unwrap_or_else(|| name.clone()), name, dir, visible: vec![], usings: vec![] });

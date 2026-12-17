@@ -139,7 +139,8 @@ static class Estensioni {
 fn istruzioni_di_primo_livello() {
     let src = "using System;\nvar totale = Calcola(2);\nConsole.WriteLine(totale);\nint Calcola(int n) => n * 2;\nclass Dopo { }";
     let s = parse(src);
-    assert_eq!(decls(&s), ["Class Dopo"]);
+    // REQ-555: le istruzioni stanno nella classe `Program`, che nasce con loro.
+    assert_eq!(decls(&s), ["Class Dopo", "Class Program"]);
     assert_eq!(s.bodies.len(), 1);
     let l = locals(&s);
     let n: Vec<_> = l.iter().map(|l| (s.toks[l.tok as usize].t, l.kind)).collect();
