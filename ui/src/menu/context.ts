@@ -114,13 +114,16 @@ export function hidePanel(): void {
   panel?.hidePopover();
 }
 
-// Il menu si chiude con un clic fuori, con Esc e quando la finestra non è più attiva.
-document.addEventListener("pointerdown", (e) => {
+// Il menu si chiude con un clic fuori, scorrendo fuori, con Esc e quando la finestra non è più attiva.
+function outside(e: Event): void {
   const t = e.target as Node;
   if (menu?.contains(t)) return;
   if (!panel?.contains(t) && !owner?.contains(t)) hidePanel();
   else if (menu !== panel && menu?.matches(":popover-open")) menu.hidePopover();
-}, true);
+}
+document.addEventListener("pointerdown", outside, true);
+// Il testo scorrerebbe sotto un menu che resta fermo.
+document.addEventListener("wheel", outside, { capture: true, passive: true });
 window.addEventListener("blur", hidePanel);
 // Anche quando una scorciatoia porta lo stato attivo fuori dall'elenco.
 document.addEventListener("focusin", (e) => {
