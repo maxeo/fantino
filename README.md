@@ -3,7 +3,7 @@
 Un IDE leggero per leggere, cercare e modificare codice in molti linguaggi e per lavorare con Git. Scritto in Rust con Tauri e CodeMirror, per Windows e Linux.
 
 > [!WARNING]
-> **Beta molto precoce (0.0.1).** Si possono leggere, cercare e modificare i file, con salvataggio automatico: usalo su progetti sotto controllo di versione. Molte funzioni mancano, altre possono rompersi o cambiare senza preavviso. Non ci sono ancora versioni pronte da scaricare.
+> **Beta molto precoce (0.0.1).** Si possono leggere, cercare e modificare i file, con salvataggio automatico: usalo su progetti sotto controllo di versione. Molte funzioni mancano, altre possono rompersi o cambiare senza preavviso. Le versioni di prova si scaricano dalle [release](https://github.com/maxeo/fantino/releases): installer e versione portatile per Windows, deb, rpm, AppImage e tar.gz per Linux.
 
 Nasce per chi trova troppo pesante un IDE completo quando deve solo consultare il codice, cercare, fare piccole modifiche e controllare le modifiche, magari scritte da un agente. Non vuole sostituirlo per il refactoring e l'analisi avanzata.
 
