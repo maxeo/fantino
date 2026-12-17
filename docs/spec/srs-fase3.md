@@ -264,7 +264,7 @@ semplice, più sicura e più vicina a Rider.
 | 22 | Percorso a tappe con Ctrl+Alt+freccia giù e su (REQ-395). | Tasti funzione. | In Rider sono «Next Occurrence» e «Previous Occurrence», un significato vicino. Su alcuni desktop Linux spostano tra le aree di lavoro: la guida lo dirà, come per Ctrl+F4. |
 | 23 | Nessuna scorciatoia per il pannello «Compilazione»; Alt+5 libero fino alla fase 6. | Ctrl+W, A di Rider. | Ctrl+W chiude la scheda del file (REQ-7); Alt+5 sarà il pannello del debugger. |
 | 24 | Un solo menu «Esegui» (REQ-325). | Menu «Build» e «Run» separati come in Rider. | Le voci sono poche. |
-| 25 | Windows: programma di installazione NSIS per l'utente, senza amministratore; Linux: `.deb` e `.rpm`; solo x86_64 (REQ-405 - REQ-407). | MSI, AppImage, Flatpak, ARM. | Meno pacchetti da provare; NSIS è il formato di Tauri che installa senza amministratore; AppImage porta con sé le librerie e pesa molto di più. |
+| 25 | Windows: programma di installazione Inno Setup per l'utente, senza amministratore; Linux: `.deb` e `.rpm`; solo x86_64 (REQ-405 - REQ-407). | NSIS, MSI, AppImage, Flatpak, ARM. | Meno pacchetti da provare; Inno Setup installa senza amministratore e riusa la cartella già installata; AppImage porta con sé le librerie e pesa molto di più. |
 | 26 | `fantino` aggiunto al PATH dell'utente su Windows (REQ-406). | Lasciarlo all'utente. | Senza PATH i comandi per gli agenti non sono pronti dopo l'installazione. |
 | 27 | Messaggi di compilazione nella lingua del .NET SDK installato; Fantino riconosce solo le parti fisse (REQ-336). | Forzare l'inglese. | Chi usa l'SDK in italiano legge gli errori in italiano; le parole `error` e `warning` e i codici restano in inglese. |
 
@@ -302,5 +302,6 @@ designer WinForms, database, plugin, test runner, navigazione nei sorgenti dei p
 
 | Data | Requisiti | Cosa cambia | Perché |
 |---|---|---|---|
+| 2026-12-17 | Scelta 25 | Programma di installazione di Windows fatto con Inno Setup, al posto di NSIS | Richiesta dell'utente |
 | 2026-12-16 | REQ-310 - REQ-418 | Prima stesura dei requisiti della fase 3: compilazione, configurazioni e avvio, debugger attaccato, comandi per gli agenti da riga di comando e MCP, percorso a tappe, installazione; elenco dei requisiti delle fasi 1 e 2 che cambiano e delle scelte fatte da rivedere | Avvio della fase 3 del piano |
 | 2026-12-17 | Cambiato REQ-410; aggiunti REQ-419 - REQ-424 | Finestra delle impostazioni e aggiornamenti: controllo, canale, avviso discreto e installazione scelti dall'utente; versione completa e firma degli aggiornamenti nella pipeline | Richiesta dell'utente |
