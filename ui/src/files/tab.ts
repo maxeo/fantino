@@ -1,7 +1,8 @@
 // Schede dei file: cosa si ricorda di ognuna.
 import type { Text } from "@codemirror/state";
-import type { Change, Format } from "../api";
+import { type Change, type Format, committedText, readFile } from "../api";
 import type { Scroll, Stash } from "../editor/editor";
+import type { Sides } from "../editor/split";
 
 /** Perché il testo della scheda non è salvato. */
 export type Problem = { kind: "failed"; reason: string } | { kind: "changed"; version: string } | { kind: "deleted" };
@@ -45,6 +46,13 @@ export interface DiffTab extends Common {
 }
 
 export type Tab = FileTab | DiffTab;
+
+/** Testi del confronto con l'ultimo commit (REQ-229, REQ-231). */
+export async function readSides({ root, path, change: c }: DiffTab): Promise<Sides> {
+  const after = c.kind === "deleted" ? null : await readFile(root, path);
+  const before = c.kind === "added" ? null : await committedText(root, c.oldPath ?? path);
+  return { path, before: { title: `Ultimo commit${c.oldPath ? ` - ${c.oldPath}` : ""}`, text: before }, after: { title: "Su disco", text: after } };
+}
 
 export const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 

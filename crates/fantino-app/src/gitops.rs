@@ -4,6 +4,7 @@ use crate::{App, askpass};
 use fantino_core::{
     branch::{self, BranchError, Branches, Switched, Target},
     commit::{self, CommitError, Committed, Pick},
+    discard::{self, DiscardError, Seen},
     process::{Cancel, Env},
     pull::{self, Fetched, PullError, Pulled, Step},
     push::{self, Plan, PushError},
@@ -192,6 +193,15 @@ pub fn git_new_branch(handle: AppHandle, app: State<App>, ops: State<Ops>, root:
     let root = app.known(&root).map_err(fail)?;
     let (_running, env) = ops.begin(&handle, root.clone(), project).map_err(fail)?;
     branch::create(&env, &root, &name, switch)
+}
+
+/// REQ-223 - REQ-227. `permanent`: senza Cestino, un file nuovo si elimina per sempre.
+#[tauri::command(async)]
+pub fn git_discard(handle: AppHandle, app: State<App>, ops: State<Ops>, root: PathBuf, project: String, file: Seen, permanent: bool) -> Result<(), DiscardError> {
+    let fail = |message: String| DiscardError::Failed { message, details: String::new() };
+    let root = app.known(&root).map_err(fail)?;
+    let (_running, env) = ops.begin(&handle, root.clone(), project).map_err(fail)?;
+    discard::discard(&env, &root, &file, permanent)
 }
 
 /// «Annulla» nella barra di stato, «Interrompi e chiudi», «Annulla» nella richiesta di password.

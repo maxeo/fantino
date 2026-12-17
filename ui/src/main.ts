@@ -100,6 +100,8 @@ const list = new ChangesList(el("tree"), {
   switchTo: (p) => void openProject(p.path),
   status,
   picked: () => gitView.paint(),
+  discard: (c) => void gitView.discard(c),
+  discardBlock: () => gitView.discardBlock(),
 });
 /** File della scheda attiva, se è del progetto attivo. */
 const activePath = () => (files.active?.root === repo.project.root ? files.active.path : undefined);
@@ -138,6 +140,7 @@ const gitView = new GitView({
   problem: () => gitProblem,
   list, tabs,
   save: (paths) => files.saveFiles(paths),
+  discarded: (root, c) => files.discarded(root, c),
   say: status,
   refresh: () => onChanged(true),
   openChanges: () => openColumn("changes"),
@@ -419,6 +422,10 @@ el("strip-changes").onclick = () => stripClick(false);
 el("st-changes").onclick = () => void openColumn("changes");
 // REQ-77: tastiera nell'albero e nella vista Modifiche; Esc torna al file senza chiudere la colonna.
 el("tree").addEventListener("keydown", (e) => {
+  if (!missing && e.target === el("tree") && view === "changes" && e.ctrlKey && e.altKey && !e.shiftKey && e.code === "KeyZ") {
+    e.preventDefault();
+    return list.discardSelected();
+  }
   if (missing || e.target !== el("tree") || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === "Escape") files.focus();
   else if (!(view === "changes" ? list.key(e.key) : tree.key(e.key))) return;

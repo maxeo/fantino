@@ -242,7 +242,7 @@ fn publish(tmp: &Path, path: &Path) -> io::Result<()> {
 }
 
 /// File temporaneo nella stessa cartella, così la sostituzione non attraversa dischi diversi.
-fn temp_path(path: &Path) -> PathBuf {
+pub(crate) fn temp_path(path: &Path) -> PathBuf {
     static N: AtomicU32 = AtomicU32::new(0);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     path.with_file_name(format!(".{name}.{}-{}.fantino", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))

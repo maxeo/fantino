@@ -23,6 +23,9 @@ export interface ChangesEvents {
   open: (root: string, c: Change) => void;
   switchTo: (p: Recent) => void;
   status: (text: string) => void;
+  /** REQ-223: scarta le modifiche di un file del progetto attivo; `discardBlock` dice perché ora non si può. */
+  discard: (c: Change) => void;
+  discardBlock: () => string | undefined;
   /** Cambiano i file scelti per il commit. */
   picked: () => void;
 }
@@ -200,6 +203,15 @@ export class ChangesList {
     return true;
   }
 
+  /** Ctrl+Alt+Z sulla riga attiva. */
+  discardSelected(): void {
+    const l = this.rows.item(this.index());
+    if (l?.kind !== "file" || l.other) return;
+    const why = this.on.discardBlock();
+    if (why) this.on.status(why);
+    else this.on.discard(l.change);
+  }
+
   private paint(top = this.rows.top): void {
     const f = this.filter.toLowerCase();
     const keep = (c: Change) => !f || nameOf(c.path).toLowerCase().includes(f);
@@ -318,8 +330,10 @@ export class ChangesList {
     const l = this.host.contains(target) ? this.lineAt(target) : undefined;
     if (l?.kind !== "file") return undefined;
     const { root, change } = l;
+    const why = this.on.discardBlock();
     return [
-      { label: "Copia percorso", run: () => void copyPath(root, change.path).catch((e) => this.on.status(String(e))) },
+      ...(l.other ? [] : [{ label: "Scarta modifiche...", keys: "Ctrl+Alt+Z", disabled: !!why, title: why, run: () => this.on.discard(change) }]),
+      { label: "Copia percorso", separator: !l.other, run: () => void copyPath(root, change.path).catch((e) => this.on.status(String(e))) },
       { label: "Mostra nella cartella", disabled: change.kind === "deleted", run: () => void showInFolder(root, change.path).catch((e) => this.on.status(String(e))) },
     ];
   }

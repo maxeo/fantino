@@ -83,6 +83,26 @@ main.closed aside, main.closed #splitter { display: none; }
 #content { flex: 1; display: flex; min-height: 0; position: relative; }
 #editor { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; background: var(--editor); }
 .cm-editor { height: 100%; }
+/* Pulsanti in alto a destra nell'area del file: anteprima Markdown e confronto. */
+.modes { position: absolute; top: 6px; right: 18px; z-index: 5; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.modes button { display: grid; place-items: center; padding: 3px 5px; color: var(--muted); border-radius: 4px; }
+.modes button.on { color: var(--text); background: var(--sel); box-shadow: none; }
+/* Confronto affiancato: scorre il riquadro, così i due lati vanno insieme. */
+#split { flex: 1 1 0; min-width: 0; display: none; flex-direction: column; background: var(--editor); }
+#content.split #split { display: flex; }
+#content.split #editor { display: none; }
+#split .heads { flex: none; display: flex; height: 36px; border-bottom: 1px solid var(--border); background: var(--bg); color: var(--muted); overflow: hidden; scrollbar-gutter: stable; }
+#split .heads span { box-sizing: border-box; flex: none; width: 50%; padding: 0 12px; line-height: 35px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#split .heads span + span { border-left: 1px solid var(--border); padding-right: 100px; }
+#split .cm-mergeView { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; }
+#split .cm-scroller { scrollbar-width: none; }
+#split .hbar { flex: none; overflow: auto hidden; }
+#split .hbar div { height: 1px; }
+#split .cm-mergeViewEditors { min-height: 100%; }
+#split .cm-mergeViewEditor + .cm-mergeViewEditor { border-left: 1px solid var(--border); }
+#split .blank .cm-gutters { visibility: hidden; }
+#split .blank .cm-changedLine, #split .blank .cm-activeLine { background: none; }
+#split .cm-placeholder { color: var(--faint); }
 
 .row { display: flex; align-items: center; height: 22px; white-space: nowrap; padding-right: 8px; }
 .row:hover, .change:hover { background: #2b2b2d; }

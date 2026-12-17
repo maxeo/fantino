@@ -4,8 +4,10 @@ import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyField, redo, undo } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
 import { unifiedMergeView } from "@codemirror/merge";
+import { el } from "../api";
 import { common, goTo, multiCursor, theme } from "./setup";
 import { find, openFind } from "./find";
+import { type Sides, Split, lf, patch } from "./split";
 
 /** Stato del testo di una scheda non montata. */
 export interface Stash { doc: Text; selection: EditorSelection; history?: unknown }
@@ -28,15 +30,26 @@ const keys = keymap.of([
   ...[...defaultKeymap, ...searchKeymap].filter((k) => !FOREIGN.includes(k.key!)),
 ]);
 
-export type Scroll = StateEffect<unknown>;
+/** Punto mostrato; un numero per il confronto affiancato. */
+export type Scroll = StateEffect<unknown> | number;
 
 export class Editor {
   readonly view: EditorView;
   private readonly lock = new Compartment();
+  private readonly split: Split;
 
   constructor(parent: HTMLElement, private typed: () => void, private blocked: () => void) {
     this.view = new EditorView({ parent });
+    const box = document.createElement("div");
+    box.id = "split";
+    parent.parentElement!.append(box);
+    this.split = new Split(box, (path) => [common(path), keys, find, multiCursor]);
     this.clear();
+  }
+
+  /** Testo su cui lavorano ricerca, copia e stato attivo: nel confronto affiancato il lato usato per ultimo. */
+  get current(): EditorView {
+    return this.split.view ?? this.view;
   }
 
   get doc(): Text {
@@ -45,6 +58,7 @@ export class Editor {
 
   /** Monta il testo di una scheda del file, con la sua cronologia. */
   showFile(path: string, stash: Stash, readonly: boolean, scroll?: Scroll): void {
+    this.single();
     this.view.setState(EditorState.create({
       doc: stash.doc,
       selection: stash.selection,
@@ -64,13 +78,20 @@ export class Editor {
     this.restore(scroll);
   }
 
-  /** Confronto in sola lettura con il testo dell'ultimo commit. */
-  showDiff(path: string, text: string, original: string, scroll?: Scroll): void {
+  /** Confronto in sola lettura, in un unico testo o affiancato. */
+  showDiff(s: Sides, split: boolean, scroll?: Scroll): void {
+    if (split) {
+      if (!this.split.view) this.clear();
+      el("content").classList.add("split");
+      this.split.show(s, typeof scroll === "number" ? scroll : 0);
+      return;
+    }
+    this.single();
     this.view.setState(EditorState.create({
-      doc: text,
+      doc: s.after.text ?? "",
       extensions: [
-        common(path), keys, find, multiCursor, EditorState.readOnly.of(true),
-        unifiedMergeView({ original: original.replace(/\r\n?/g, "\n"), mergeControls: false, collapseUnchanged: { margin: 4, minSize: 8 } }),
+        common(s.path), keys, find, multiCursor, EditorState.readOnly.of(true),
+        unifiedMergeView({ original: lf(s.before.text ?? ""), mergeControls: false, collapseUnchanged: { margin: 4, minSize: 8 } }),
       ],
     }));
     this.restore(scroll);
@@ -84,7 +105,7 @@ export class Editor {
 
   /** Punto mostrato, da ridare a `showFile` o `showDiff`. Vale la riga in alto e non i pixel: rimontando il testo le altezze sono ancora stimate. */
   get scroll(): Scroll {
-    return this.view.scrollSnapshot();
+    return this.split.view ? this.split.top : this.view.scrollSnapshot();
   }
 
   setReadonly(readonly: boolean): void {
@@ -95,18 +116,14 @@ export class Editor {
   replace(text: string): void {
     const doc = this.view.state.doc;
     const next = doc.toString();
-    const fresh = text.replace(/\r\n?/g, "\n");
-    if (next === fresh) return;
-    let start = 0;
-    while (start < next.length && start < fresh.length && next.charCodeAt(start) === fresh.charCodeAt(start)) start++;
-    let end = 0;
-    while (end < next.length - start && end < fresh.length - start && next.charCodeAt(next.length - 1 - end) === fresh.charCodeAt(fresh.length - 1 - end)) end++;
+    const part = patch(next, lf(text));
+    if (!part) return;
     // Termina il ripristino della scheda prima di leggere le coordinate (REQ-98).
     this.view.lineBlockAtHeight(0);
     const top = this.view.scrollDOM.scrollTop;
     const left = this.view.scrollDOM.scrollLeft;
     const line = doc.lineAt(this.view.state.selection.main.head).number;
-    const changes = ChangeSet.of({ from: start, to: next.length - end, insert: fresh.slice(start, fresh.length - end) }, doc.length);
+    const changes = ChangeSet.of(part, doc.length);
     const after = changes.apply(doc);
     this.view.dispatch({
       changes, selection: { anchor: after.line(Math.min(line, after.lines)).from },
@@ -118,6 +135,7 @@ export class Editor {
   }
 
   clear(): void {
+    this.single();
     this.view.setState(EditorState.create({ extensions: [theme, EditorView.editable.of(false), EditorState.readOnly.of(true)] }));
   }
 
@@ -126,21 +144,28 @@ export class Editor {
   }
 
   find(replace: boolean): void {
-    openFind(this.view, replace);
+    openFind(this.current, replace);
   }
 
   selectedText(): string {
-    const { from, to } = this.view.state.selection.main;
-    return this.view.state.sliceDoc(from, to);
+    const { state } = this.current;
+    return state.sliceDoc(state.selection.main.from, state.selection.main.to);
   }
 
   focus(): void {
-    if (this.view.dom.parentElement?.hidden) document.getElementById("mdpreview")?.focus({ preventScroll: true });
+    if (this.split.view) this.split.view.focus();
+    else if (this.view.dom.parentElement?.hidden) document.getElementById("mdpreview")?.focus({ preventScroll: true });
     else this.view.focus();
   }
 
+  /** Torna il testo unico. */
+  private single(): void {
+    el("content").classList.remove("split");
+    this.split.clear();
+  }
+
   private restore(scroll?: Scroll): void {
-    if (scroll) this.view.dispatch({ effects: scroll });
+    if (scroll && typeof scroll !== "number") this.view.dispatch({ effects: scroll });
     else this.view.requestMeasure({ read: () => 0, write: () => { this.view.scrollDOM.scrollTo(0, 0); } });
   }
 }

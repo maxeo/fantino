@@ -1,14 +1,15 @@
 // Schede dei file di ogni progetto: apertura, chiusura, salvataggio e ritorno al progetto.
 import type { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { type Change, type Doc, type ReadError, type Recent, committedText, el, filesExist, copyPath, readDoc, readFile, showInFolder } from "../api";
+import { type Change, type Doc, type ReadError, type Recent, el, filesExist, copyPath, readDoc, showInFolder } from "../api";
 import { closing, confirm } from "../dialogs/confirm";
+import { DiffMode } from "../editor/diffmode";
 import { Editor, type Scroll, toStash } from "../editor/editor";
 import { type MenuItem, addMenu } from "../menu/context";
 import { drawNotice } from "./notice";
 import { Saver } from "./saver";
 import { TabBar } from "./tabbar";
-import { type DiffTab, type FileTab, type Tab, fileName, newFile, readonlyReason, reason } from "./tab";
+import { type DiffTab, type FileTab, type Tab, fileName, newFile, readSides, readonlyReason, reason } from "./tab";
 
 /** Schede ritrovate alla riapertura di Fantino. */
 const KEY = "schede-file";
@@ -43,12 +44,19 @@ export class Files {
   private missing = false;
   private diffRequest = 0;
   private loading = new WeakMap<FileTab, Promise<boolean>>();
-  /** Testi del confronto mostrato, per ridisegnarlo solo se cambiano. */
-  private diffShown = { text: "", original: "" };
+  /** Confronto mostrato, per ridisegnarlo solo se cambia. */
+  private diffShown = "";
+  private mode: DiffMode;
 
   constructor(private on: FilesEvents) {
     this.editor = new Editor(el("editor"), () => this.typed(), () => on.status(this.mounted?.kind === "file" ? readonlyReason(this.mounted) : "File in sola lettura"));
     this.saver = new Saver(this.editor, (t) => { if (this.s?.tabs.includes(t)) this.draw(); }, (t) => this.drop(t));
+    this.mode = new DiffMode(() => {
+      const t = this.mounted;
+      if (t?.kind !== "diff") return;
+      t.scroll = this.mounted = undefined;
+      void this.showDiff(t).then(() => this.draw());
+    });
     this.bar = new TabBar(el("filetabs"), { activate: (t) => void this.activate(t).then(() => { if (this.mounted === t) this.editor.focus(); }), close: (t) => void closing(() => this.close(t)) });
     addMenu((target) => this.menu(target));
   }
@@ -82,7 +90,6 @@ export class Files {
     this.s = s;
     this.mounted = undefined;
     this.editor.clear();
-    this.diffShown = { text: "", original: "" };
     const a = s.active;
     s.active = undefined;
     this.draw();
@@ -189,7 +196,7 @@ export class Files {
 
   /** Editor del file mostrato; assente senza file o con la sola anteprima. */
   get view(): EditorView | undefined {
-    return this.mounted && !this.editor.view.dom.closest("[hidden]") ? this.editor.view : undefined;
+    return this.mounted && !this.editor.current.dom.closest("[hidden]") ? this.editor.current : undefined;
   }
 
   get reopenable(): boolean {
@@ -308,6 +315,16 @@ export class Files {
     if (structure) await this.checkGone();
   }
 
+  /** REQ-225: le modifiche sono state scartate; la scheda prende il testo ripristinato o, se il file non c'è più, si chiude. */
+  async discarded(root: string, c: Change): Promise<void> {
+    const s = [...this.sessions.values()].find((x) => x.project.root === root);
+    const gone = c.kind === "added" || c.kind === "renamed";
+    for (const t of s?.tabs.filter((x) => x.root === root && x.path === c.path) ?? []) {
+      if (gone) this.remove(s!, t);
+      else if (t.kind === "file" && t.loaded) await this.saver.discarded(t);
+    }
+  }
+
   /** Porta lo stato attivo nel file della scheda attiva. */
   focus(): void {
     if (this.mounted) this.editor.focus();
@@ -359,20 +376,18 @@ export class Files {
   /** Mostra il confronto; con `refresh` lo ridisegna solo se i testi sono cambiati. */
   private async showDiff(t: DiffTab, refresh = false): Promise<boolean> {
     const request = ++this.diffRequest;
-    const { root, path, change } = t;
     try {
-      const text = change.kind === "deleted" ? "" : await readFile(root, path);
-      const original = change.kind === "added" ? "" : await committedText(root, change.oldPath ?? path);
+      const sides = await readSides(t);
+      const now = JSON.stringify(sides);
       if (request !== this.diffRequest || this.wanted !== t || this.s?.active !== t) return false;
-      const same = this.mounted === t && text === this.diffShown.text && original === this.diffShown.original;
-      if (refresh && same) return true;
+      if (refresh && this.mounted === t && now === this.diffShown) return true;
       if (refresh && this.mounted === t) t.scroll = this.editor.scroll;
-      this.diffShown = { text, original };
-      this.editor.showDiff(path, text, original, t.scroll);
+      this.diffShown = now;
+      this.editor.showDiff(sides, this.mode.split, t.scroll);
       this.mounted = t;
       return true;
     } catch (e) {
-      if (request === this.diffRequest && this.s?.active === t) this.on.status(`${path}: ${e}`);
+      if (request === this.diffRequest && this.s?.active === t) this.on.status(`${t.path}: ${e}`);
       return false;
     }
   }
@@ -392,7 +407,6 @@ export class Files {
     if (this.mounted === t) this.capture();
     s.tabs.splice(at, 1);
     if (t.kind === "file") clearTimeout(t.timer);
-    else if (s === this.s) this.diffShown = { text: "", original: "" };
     if (s.active === t) {
       s.active = undefined;
       const next = s.tabs[at] ?? s.tabs[at - 1];
@@ -438,6 +452,7 @@ export class Files {
     const s = this.s;
     const dirty = (t: Tab) => t.kind === "file" && this.saver.dirty(t);
     this.bar.draw(s?.tabs ?? [], s?.active, dirty);
+    this.mode.show(s?.active?.kind === "diff" && this.mounted === s.active);
     const a = s?.active?.kind === "file" && this.mounted === s.active ? s.active : undefined;
     drawNotice(el("notice"), a, !!a && dirty(a), {
       retry: () => a && void this.saver.save(a),
