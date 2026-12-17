@@ -1,7 +1,7 @@
 // Scrittura nel testo di un file: indentazione, parentesi, comandi di riga e commenti come in Rider (REQ-305 - REQ-307,
 // REQ-309).
 import { closeBrackets, deleteBracketPair } from "@codemirror/autocomplete";
-import { copyLineDown, deleteLine, moveLineDown, moveLineUp, toggleBlockComment, toggleComment } from "@codemirror/commands";
+import { deleteLine, moveLineDown, moveLineUp, toggleBlockComment, toggleComment } from "@codemirror/commands";
 import { bracketMatching } from "@codemirror/language";
 import { highlightSelectionMatches } from "@codemirror/search";
 import { type ChangeSpec, EditorSelection, EditorState, type Extension, type Line, Prec, type SelectionRange, type StateCommand, type Text } from "@codemirror/state";
@@ -84,11 +84,11 @@ function shift(path: string, out: boolean): StateCommand {
 }
 
 /** Vero se prima di `pos` la riga ha una parentesi rimasta aperta. */
-function leftOpen(state: EditorState, line: Line, pos: number): boolean {
+function leftOpen(state: EditorState, path: string, line: Line, pos: number): boolean {
   let open = 0;
   for (let i = Math.max(line.from, pos - 2000); i < pos; i++) {
     const c = line.text[i - line.from];
-    if (!(OPEN + CLOSE).includes(c) || textAt(state, i, 1) !== "code") continue;
+    if (!(OPEN + CLOSE).includes(c) || textAt(state, path, i, 1) !== "code") continue;
     open = OPEN.includes(c) ? open + 1 : Math.max(open - 1, 0);
   }
   return open > 0;
@@ -103,8 +103,8 @@ function enter(path: string): StateCommand {
       const before = line.text.slice(0, r.from - line.from);
       const pad = leading(before);
       const { kind } = placeAt(state, path, r.from);
-      const colon = (kind === "python" || kind === "yaml") && /:\s*$/.test(before) && textAt(state, line.from + before.trimEnd().length, -1) === "code";
-      const inner = pad + (colon || leftOpen(state, line, r.from) ? level : "");
+      const colon = (kind === "python" || kind === "yaml") && /:\s*$/.test(before) && textAt(state, path, line.from + before.trimEnd().length, -1) === "code";
+      const inner = pad + (colon || leftOpen(state, path, line, r.from) ? level : "");
       const after = state.doc.lineAt(r.to);
       const rest = after.text.slice(r.to - after.from);
       const to = r.to + leading(rest).length;
@@ -118,13 +118,13 @@ function enter(path: string): StateCommand {
 }
 
 /** Parentesi aperta che corrisponde a una chiusa scritta in `pos`. */
-function opener(state: EditorState, pos: number, close: string): number {
+function opener(state: EditorState, path: string, pos: number, close: string): number {
   const open = OPEN[CLOSE.indexOf(close)];
   const from = Math.max(0, pos - 100_000);
   const text = state.sliceDoc(from, pos);
   let depth = 0;
   for (let i = text.length - 1; i >= 0; i--) {
-    if ((text[i] !== open && text[i] !== close) || textAt(state, from + i, 1) !== "code") continue;
+    if ((text[i] !== open && text[i] !== close) || textAt(state, path, from + i, 1) !== "code") continue;
     if (text[i] === close) depth++;
     else if (!depth--) return from + i;
   }
@@ -132,21 +132,25 @@ function opener(state: EditorState, pos: number, close: string): number {
 }
 
 /** Una parentesi chiusa all'inizio di una riga torna all'indentazione della riga con quella aperta. */
-const align = EditorView.inputHandler.of((view, from, to, text) => {
+const align = (path: string) => EditorView.inputHandler.of((view, from, to, text) => {
   const { state } = view;
   const { main, ranges } = state.selection;
   if (text.length !== 1 || !CLOSE.includes(text) || state.readOnly || from !== main.from || to !== main.to) return false;
   const pads = new Map<SelectionRange, string>();
   for (const r of ranges) {
     const line = state.doc.lineAt(r.from);
-    if (line.text.slice(0, r.from - line.from).trim()) return false;
-    const at = opener(state, r.from, text);
-    if (at < 0) return false;
+    if (line.text.slice(0, r.from - line.from).trim()) continue;
+    const at = opener(state, path, r.from, text);
+    if (at < 0) continue;
     pads.set(r, leading(state.doc.lineAt(at).text));
   }
+  if (!pads.size) return false;
   view.dispatch(state.update(state.changeByRange((r) => {
+    const pad = pads.get(r);
+    // Un cursore in mezzo a una riga scrive soltanto la parentesi.
+    if (pad === undefined) return { changes: { from: r.from, to: r.to, insert: text }, range: EditorSelection.cursor(r.from + 1) };
     const start = state.doc.lineAt(r.from).from;
-    const insert = pads.get(r)! + text;
+    const insert = pad + text;
     return { changes: { from: start, to: r.to, insert }, range: EditorSelection.cursor(start + insert.length) };
   }), { userEvent: "input.type", scrollIntoView: true }));
   return true;
@@ -170,13 +174,14 @@ const COMMENTS: Record<string, object> = {
 const MARKUP: Record<string, object> = { razor: { block: { open: "@*", close: "*@" } }, html: { block: { open: "<!--", close: "-->" } }, markdown: { block: { open: "<!--", close: "-->" } } };
 
 function brackets(state: EditorState, path: string, pos: number): object {
-  const { kind } = placeAt(state, path, pos);
-  const text = textAt(state, pos, -1);
+  // CodeMirror chiede le coppie a ogni tasto. Markup Razor e C# usano le stesse virgolette e gli stessi prefissi.
+  const kind = fileKind(path) === "razor" ? "razor" : placeAt(state, path, pos).kind;
+  const text = textAt(state, path, pos, -1);
   let quotes = kind === undefined ? "" : QUOTES[kind] ?? "\"'";
   if (text === "comment") quotes = "";
   // In una stringa conta solo la virgoletta che la chiude.
   else if (text === "string") {
-    const own = /["'`]/.exec(state.sliceDoc(stringStart(state, pos), pos));
+    const own = /["'`]/.exec(state.sliceDoc(stringStart(state, path, pos), pos));
     if (own) quotes = quotes.includes(own[0]) ? own[0] : "";
   }
   // Una selezione si racchiude sempre.
@@ -202,18 +207,23 @@ function data(path: string): Extension {
 }
 
 /** Inizio della stringa che contiene il carattere prima di `pos`. */
-function stringStart(state: EditorState, pos: number): number {
+function stringStart(state: EditorState, path: string, pos: number): number {
   let at = pos;
-  while (at > 0 && textAt(state, at, -1) === "string" && pos - at < 1000) at--;
+  while (at > 0 && textAt(state, path, at, -1) === "string" && pos - at < 1000) at--;
   return at;
 }
 
 /** Ctrl+D: la riga sotto di sé o la selezione subito dopo. */
 const duplicate: StateCommand = ({ state, dispatch }) => {
   if (state.readOnly) return true;
-  if (state.selection.ranges.every((r) => r.empty)) return copyLineDown({ state, dispatch });
+  const copied = new Set<number>();
   dispatch(state.update(state.changeByRange((r) => {
-    if (r.empty) return { range: r };
+    if (r.empty) {
+      const line = state.doc.lineAt(r.head);
+      if (copied.has(line.number)) return { range: r };
+      copied.add(line.number);
+      return { changes: { from: line.from, insert: line.text + state.lineBreak }, range: EditorSelection.cursor(r.head + line.length + 1) };
+    }
     const size = r.to - r.from;
     return { changes: { from: r.to, insert: state.doc.slice(r.from, r.to) }, range: EditorSelection.range(r.anchor + size, r.head + size) };
   }), { userEvent: "input.copyline", scrollIntoView: true }));
@@ -233,7 +243,7 @@ export function writing(path: string): Extension {
     { key: "Mod-Shift-/", run: toggleBlockComment, preventDefault: true },
   ];
   return [
-    EditorState.tabSize.of(TAB), Prec.highest(data(path)), closeBrackets(), align, bracketMatching(),
+    EditorState.tabSize.of(TAB), Prec.highest(data(path)), closeBrackets(), align(path), bracketMatching(),
     highlightSelectionMatches({ highlightWordAroundCursor: true, wholeWords: true, maxMatches: 10_000 }),
     // Sulla tastiera italiana «/» si scrive con Maiusc: per il commento a blocco c'è il tasto del tastierino.
     Prec.high(EditorView.domEventHandlers({

@@ -123,7 +123,11 @@ function outside(e: Event): void {
 }
 document.addEventListener("pointerdown", outside, true);
 // Il testo scorrerebbe sotto un menu che resta fermo.
-document.addEventListener("wheel", outside, { capture: true, passive: true });
+function closeOnScroll(e: Event): void {
+  if (menu?.matches(":popover-open") && !menu.contains(e.target as Node)) menu.hidePopover();
+}
+document.addEventListener("wheel", closeOnScroll, { capture: true, passive: true });
+document.addEventListener("scroll", closeOnScroll, true);
 window.addEventListener("blur", hidePanel);
 // Anche quando una scorciatoia porta lo stato attivo fuori dall'elenco.
 document.addEventListener("focusin", (e) => {

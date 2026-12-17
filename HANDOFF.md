@@ -25,7 +25,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 | 5. File dall'albero | pubblicato (`e83f1d9`), revisione pubblicata (`b790968`) |
 | 6. Cronologia | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
 | 7. Modifiche ad albero | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
-| 8. Scrittura nel testo | pubblicato su `main`, provato su Windows; revisione e prova su Ubuntu da fare |
+| 8. Scrittura nel testo | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
 
 **Altre fasi:**
 - Fase 3: requisiti scritti, comprese impostazioni e aggiornamenti (REQ-419 - REQ-424). Il motore di build e avvio è scritto a metà in un worktree locale e non è committato.

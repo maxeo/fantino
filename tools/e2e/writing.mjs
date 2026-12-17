@@ -88,7 +88,23 @@ await launchApp({ repo, out, data: join(base, "dati") }, async ({ js, until, cdp
     check(`${name}: un solo Ctrl+Z`, (await js(`cm().state.doc.toString()`)) === two, JSON.stringify(await js(`cm().state.doc.toString()`)));
   };
   await cursors("REQ-305 parentesi chiusa con due cursori", () => type("}"), "  a {\n      b\n  }\n  c {\n      d\n  }\n");
+  await js(`put("  a {\\n      \\nb|\\n"); (() => {
+    const v = cm(), S = v.state.selection.constructor;
+    v.dispatch({ selection: S.create([S.cursor(v.state.doc.line(2).to), S.cursor(v.state.doc.line(3).to)]) });
+  })()`);
+  await type("}");
+  check("REQ-305 parentesi chiusa con un cursore in mezzo a una riga", (await js(`cm().state.doc.toString()`)) === "  a {\n  }\nb}\n", JSON.stringify(await js(`cm().state.doc.toString()`)));
   await cursors("REQ-307 Ctrl+D con due cursori", () => press("d", { ctrl: true }), "  a {\n      b\n      \n      \n  c {\n      d\n      \n      \n");
+  for (const mixed of [false, true]) {
+    await js(`put("a\\nb|"); (() => {
+      const v = cm(), S = v.state.selection.constructor;
+      v.dispatch({ selection: S.create([${mixed ? "S.range(0, 1)" : "S.cursor(1)"}, S.cursor(3)]) });
+    })()`);
+    await press("d", { ctrl: true });
+    check(`REQ-307 Ctrl+D con ${mixed ? "selezione e cursore" : "cursori su righe adiacenti"}`, await js("cm().state.doc.toString()") === (mixed ? "aa\nb\nb" : "a\na\nb\nb"));
+    await press("z", { ctrl: true });
+    check("REQ-307 un solo Ctrl+Z dopo Ctrl+D", await js("cm().state.doc.toString()") === "a\nb");
+  }
   check("REQ-305 tab larghi 4 colonne", (await js(`cm().state.tabSize`)) === 4);
   await open("due.js");
   await step("REQ-305 livello di 2 spazi, come nel file", "a {\n  b {\n    c\n  }\n}\n|", tab, "a {\n  b {\n    c\n  }\n}\n  |");
@@ -203,6 +219,10 @@ await launchApp({ repo, out, data: join(base, "dati") }, async ({ js, until, cdp
   await has("REQ-308 Razor: dopo la @", "|\n", "@fo", "foreach");
   await open("a.html");
   await has("REQ-308 HTML: nello script", "<script>\n|\n</script>\n", "fu", "function");
+  await none("REQ-308 HTML: non in un commento dello script", "<script>\nlet a = 1; // |\n</script>\n", "fu");
+  await none("REQ-308 HTML: non in una stringa dello script", "<script>\nlet a = \"|\";\n</script>\n", "fu");
+  await has("REQ-308 HTML: dopo un commento dello script", "<script>\n/* a */ |\n</script>\n", "fu", "function");
+  await none("REQ-308 HTML: niente JavaScript in JSON", '<script type="application/json">|</script>\n', "fu");
   await none("REQ-308 HTML: non nel testo", "<p>|</p>\n", "fu");
   await open("a.css");
   await has("REQ-308 CSS: le proprietà", "a { | }\n", "backg", "background");

@@ -21,7 +21,7 @@ const source = (path: string) => async (c: CompletionContext): Promise<Completio
   const text = line.text.slice(Math.max(0, pos - line.from - 100), pos - line.from);
   // Prima le prove che costano poco: in Razor il punto si trova rileggendo il file.
   if (!c.explicit && !/[\w-]{2}$|@\w$/.test(text)) return null;
-  if (state.readOnly || textAt(state, pos, -1) !== "code") return null;
+  if (state.readOnly || textAt(state, path, pos, -1) !== "code") return null;
   const { kind, markup } = placeAt(state, path, pos);
   if (!kind) return null;
   const typed = typedWord(text, kind);
