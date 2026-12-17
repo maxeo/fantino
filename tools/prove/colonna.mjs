@@ -106,7 +106,7 @@ const HELPERS = `
     /** Righe aggiunte e tolte mostrate sulla riga: nell'albero dopo il nome, nella vista Modifiche dopo la cartella. */
     counts(name) {
       const r = c.row(name);
-      const parts = r?.classList.contains("change") ? [...r.children].slice(3) : [...(r?.querySelector(".counts")?.children ?? [])];
+      const parts = r?.classList.contains("change") ? [...r.children].slice([...r.children].indexOf(r.querySelector(".dir")) + 1) : [...(r?.querySelector(".counts")?.children ?? [])];
       return parts.map((e) => e.textContent).join(" ");
     },
   };`;
@@ -146,7 +146,7 @@ async function steps({ js, until, cdp, type, closes }) {
   // REQ-4, REQ-72: disposizione e striscia dei pannelli
   const [head, strip, aside, filesArea, foot] = [await rect("header"), await rect("#strip"), await rect("aside"), await rect("#files"), await rect("footer")];
   check("REQ-4 schede dei progetti in alto, striscia, colonna, file e barra di stato", strip.l === 0 && strip.t >= head.b - 1 && aside.l === strip.r && filesArea.l >= aside.r - 3 && foot.t >= filesArea.b - 1, JSON.stringify({ head, strip, aside, filesArea, foot }));
-  check("REQ-72 icone «Progetto» e «Modifiche» con il suggerimento", (await js(`[...document.querySelectorAll("#strip button")].map((b) => b.title).join("|")`)) === "Progetto (Alt+1)|Modifiche");
+  check("REQ-72 icone «Progetto» e «Modifiche» con il suggerimento", (await js(`[...document.querySelectorAll("#strip button")].map((b) => b.title).join("|")`)) === "Progetto (Alt+1)|Modifiche (Alt+0)");
   check("REQ-72 evidenziata l'icona della vista aperta", await js(`document.getElementById("strip-project").classList.contains("on") && !document.getElementById("strip-changes").classList.contains("on")`));
 
   // REQ-57, REQ-66: barra sopra l'albero
@@ -276,7 +276,7 @@ async function steps({ js, until, cdp, type, closes }) {
   check("REQ-65 cambiando vista il filtro resta", (await js(`document.getElementById("filter-text").value`)) === "guida" && (await rows()).includes("guida.md"));
   await js(`c.filter("ordini")`);
   await view("changes");
-  check("REQ-63 nella vista Modifiche filtra i file del progetto", JSON.stringify(await rows()) === JSON.stringify(["Ordini.cs"]), (await rows()).join(","));
+  check("REQ-63 nella vista Modifiche filtra i file del progetto", JSON.stringify(await rows()) === JSON.stringify(["Officina", "Ordini.cs"]), (await rows()).join(","));
   await js(`c.filter("scorte")`);
   await until(`c.rows().includes("Scorte.cs")`).catch(() => {});
   check("REQ-63 nella vista Modifiche filtra anche gli altri progetti", JSON.stringify(await rows()) === JSON.stringify(["Altri progetti", "Magazzino", "Scorte.cs"]), (await rows()).join(","));

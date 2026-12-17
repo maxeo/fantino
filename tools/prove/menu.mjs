@@ -53,10 +53,11 @@ await pilota({ repo: projects[0], out: base, recent: projects, data: join(base, 
   await js(`qs("#editor .cm-content").focus()`);
   await js(`qs("#btn-menu").click()`);
   check("REQ-180 la barra prende il posto delle schede", await js(`bar() && getComputedStyle(qs("#tabs")).display === "none" && getComputedStyle(qs("#btn-project")).display === "none"`));
-  check("REQ-180 menu della barra", (await js(`names("#menubar button").join()`)) === "File,Modifica,Cerca,Visualizza,Progetti recenti");
+  check("REQ-180 menu della barra", (await js(`names("#menubar button").join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti");
   check("REQ-180 si apre File", (await js(`qs("#menubar .on").textContent`)) === "File" && (await js(`qs("#menu button").textContent`)) === "Apri soluzione...");
   await move("Visualizza");
   check("REQ-180 col mouse si passa a un altro menu", (await js(`names("#menu button span:first-child").join()`)).startsWith("Albero dei file,Modifiche,Mostra blame") && await js(`bar()`), await js(`names("#menu button").join()`));
+  check("REQ-180 «Modifiche» con Alt+0", (await js(`names("#menu button").join("|")`)).includes("ModificheAlt+0"));
   check("REQ-180 il menu sta sotto il suo nome", await js(`Math.abs(qs("#menu").getBoundingClientRect().left - qs("#menubar .on").getBoundingClientRect().left) < 2`));
   await move("Cerca");
   check("REQ-180 voci di Cerca", (await js(`names("#menu button").join("|")`)) === "Cerca nei fileCtrl+Shift+F|Cerca un file per nomeCtrl+Shift+N|Cerca nel file apertoCtrl+F|Sostituisci nel file apertoCtrl+R", await js(`names("#menu button").join("|")`));
@@ -94,9 +95,11 @@ await pilota({ repo: projects[0], out: base, recent: projects, data: join(base, 
   await arrow("ArrowLeft", 37);
   check("REQ-180 le frecce arrivano ai recenti", await js(`!!qs("#projects:popover-open") && qs("#projects .find").value === ""`));
   await arrow("ArrowLeft", 37);
-  check("REQ-180 con la ricerca vuota le frecce cambiano menu", (await js(`qs("#menubar .on").textContent`)) === "Visualizza" && await js(`!qs("#projects:popover-open")`));
+  check("REQ-180 con la ricerca vuota le frecce cambiano menu", (await js(`qs("#menubar .on").textContent`)) === "Git" && await js(`!qs("#projects:popover-open")`));
   await move("Progetti recenti");
   await key("Escape");
+  // Il mouse lasciato su «Progetti recenti» riaprirebbe i recenti alla prossima apertura della barra.
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 500 });
   check("REQ-180 Esc dai recenti rimette le schede e il cursore nel file", await js(`!bar() && !qs("#projects:popover-open") && qs("#editor").contains(document.activeElement)`));
   await js(`qs("#btn-project").click()`);
   await key("f", { ctrl: true, shift: true });

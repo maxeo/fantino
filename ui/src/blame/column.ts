@@ -13,11 +13,11 @@ export const setInfo = StateEffect.define<Info>();
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** Data gg/mm/aaaa del commit. */
-export function day(c: Commit): string {
+export function day(c: { time: number }): string {
   const d = new Date(c.time * 1000);
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
 }
-export function dayTime(c: Commit): string {
+export function dayTime(c: { time: number }): string {
   const d = new Date(c.time * 1000);
   return `${day(c)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }

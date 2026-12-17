@@ -23,6 +23,12 @@ pub struct Change {
     /// Righe aggiunte e tolte; assenti nei file binari.
     pub added: Option<usize>,
     pub removed: Option<usize>,
+    /// Un altro programma ha preparato per il commit una versione diversa sia dall'ultimo commit sia dal disco (REQ-215).
+    #[serde(default)]
+    pub prepared: bool,
+    /// Dimensione e data del file su disco quando l'elenco è stato letto, per accorgersi dei cambiamenti (REQ-214).
+    #[serde(default)]
+    pub stamp: String,
 }
 
 /// Perché lo stato Git non si può leggere (REQ-167).
@@ -58,6 +64,10 @@ pub(crate) fn git_input(root: &Path, args: &[&str], input: &[u8]) -> Result<Vec<
 fn run(program: &str, root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, GitError> {
     use std::process::Stdio;
     let mut c = Command::new(program);
+    // Le variabili di un Git che avesse lanciato Fantino non devono valere qui.
+    for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        c.env_remove(v);
+    }
     // Senza lock facoltativi non si disturba chi sta lavorando nella stessa repo.
     c.arg("--no-optional-locks").arg("-C").arg(root).args(args);
     c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -103,6 +113,18 @@ fn fields(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
 }
 
 /// Righe di un file nuovo, `None` se binario o illeggibile.
+/// Righe di molti file nuovi. In parallelo: la prima lettura di un file appena creato può aspettare il controllo
+/// dell'antivirus, su Windows fino a 6 ms a file, e 5.000 file letti uno alla volta farebbero 30 secondi.
+fn count_all(root: &Path, paths: &[String]) -> Vec<Option<usize>> {
+    if paths.len() < 64 {
+        return paths.iter().map(|p| count_lines(&root.join(p))).collect();
+    }
+    std::thread::scope(|s| {
+        let parts: Vec<_> = paths.chunks(paths.len().div_ceil(16)).map(|part| s.spawn(move || part.iter().map(|p| count_lines(&root.join(p))).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    })
+}
+
 fn count_lines(path: &Path) -> Option<usize> {
     let b = std::fs::read(path).ok()?;
     if b.iter().take(8000).any(|c| *c == 0) {
@@ -113,25 +135,66 @@ fn count_lines(path: &Path) -> Option<usize> {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Status {
     /// Vuoto se HEAD non è su un branch.
     pub branch: String,
+    pub detached: bool,
+    /// Branch remoto collegato, per esempio `origin/main` (REQ-233).
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub remotes: Vec<String>,
+    /// Operazione lasciata a metà da un altro programma (REQ-198).
+    pub operation: Option<String>,
     pub changes: Vec<Change>,
+}
+
+/// Dimensione e data di modifica, o `-` se il file non c'è.
+pub fn stamp(path: &Path) -> String {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => {
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+            format!("{}:{}.{:09}", m.len(), t.as_secs(), t.subsec_nanos())
+        }
+        Err(_) => "-".into(),
+    }
 }
 
 /// Branch e differenze tra l'ultimo commit e i file su disco, in stage o no.
 pub fn status(root: &Path) -> Result<Status, GitError> {
     std::thread::scope(|s| {
-        let branch = s.spawn(|| git(root, &["branch", "--show-current"]));
+        let head = s.spawn(|| git(root, &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no", "--ignore-submodules"]));
         let others = s.spawn(|| git(root, &["ls-files", "--others", "--exclude-standard", "-z"]));
+        let remotes = s.spawn(|| git(root, &["remote"]));
         let mut changes = tracked(root)?;
-        let branch = branch.join().unwrap()?;
-        for path in fields(&others.join().unwrap()?) {
-            let added = count_lines(&root.join(&path));
+        let head = crate::repo::parse_status(&head.join().unwrap()?);
+        let others: Vec<String> = fields(&others.join().unwrap()?).collect();
+        for (path, added) in others.iter().cloned().zip(count_all(root, &others)) {
             // Tolto con `git rm --cached` ma ancora su disco: non va elencato due volte.
-            changes.insert(path.clone(), Change { path, old_path: None, kind: Kind::Added, added, removed: added.map(|_| 0) });
+            changes.insert(path.clone(), Change { path, old_path: None, kind: Kind::Added, added, removed: added.map(|_| 0), prepared: false, stamp: String::new() });
         }
-        Ok(Status { branch: String::from_utf8_lossy(&branch).trim().to_string(), changes: changes.into_values().collect() })
+        let place = crate::repo::locate(root);
+        let prefix = place.as_ref().map(|p| p.prefix(root)).unwrap_or_default();
+        for c in changes.values_mut() {
+            let full = format!("{prefix}{}", c.path);
+            if head.conflicts.contains(&full) {
+                c.kind = Kind::Conflict;
+            }
+            c.prepared = head.prepared.contains(&full);
+            c.stamp = stamp(&root.join(&c.path));
+        }
+        let remotes = remotes.join().unwrap()?;
+        Ok(Status {
+            branch: head.branch,
+            detached: head.detached,
+            upstream: head.upstream,
+            ahead: head.ahead,
+            behind: head.behind,
+            remotes: String::from_utf8_lossy(&remotes).lines().map(str::to_string).collect(),
+            operation: place.and_then(|p| crate::repo::operation(&p.git_dir)).map(str::to_string),
+            changes: changes.into_values().collect(),
+        })
     })
 }
 
@@ -164,7 +227,7 @@ pub(crate) fn parse_diff(bytes: &[u8]) -> BTreeMap<String, Change> {
                 }
                 _ => Kind::Modified,
             };
-            out.entry(path.clone()).or_insert(Change { path, old_path, kind, added: None, removed: None });
+            out.entry(path.clone()).or_insert(Change { path, old_path, kind, added: None, removed: None, prepared: false, stamp: String::new() });
             continue;
         }
         let mut p = row.splitn(3, '\t');

@@ -10,6 +10,18 @@ export interface TabsEvents {
   /** Falso se i progetti devono restare aperti, per esempio per file non salvati. */
   close: (projects: Recent[], next?: string) => Promise<boolean>;
   status: (text: string) => void;
+  /** Clic sul nome del branch della scheda attiva (REQ-234). */
+  branch: (at: HTMLElement) => void;
+}
+
+/** Branch e commit da inviare e da ricevere (REQ-233). */
+export interface Sync { branch: string; upstream: string | null; ahead: number; behind: number }
+
+/** Suggerimento dei numeri, per esempio «2 commit da inviare a origin/main, 3 da ricevere». */
+export function syncTitle(s: Sync): string {
+  const out = s.ahead ? `${s.ahead} commit da inviare a ${s.upstream}` : "";
+  const ins = s.behind ? (out ? `${s.behind} da ricevere` : `${s.behind} commit da ricevere da ${s.upstream}`) : "";
+  return [out, ins].filter(Boolean).join(", ");
 }
 
 /** Schede dei progetti aperti. Quelle non attive ricordano solo nome e percorso. */
@@ -18,7 +30,9 @@ export class Tabs {
   private active = "";
   /** Il progetto attivo non esiste più su disco: un clic sulla sua scheda prova a riaprirlo (REQ-30). */
   private gone = false;
-  private branch = "";
+  private sync: Sync = { branch: "", upstream: null, ahead: 0, behind: 0 };
+  /** Progetti con un'operazione Git in corso (REQ-192). */
+  private busy = new Set<string>();
   private tabOf = new WeakMap<Element, Recent>();
 
   constructor(private host: HTMLElement, private on: TabsEvents) {
@@ -34,7 +48,7 @@ export class Tabs {
     if (!this.list.some((t) => t.path === p.path)) this.list.push(p);
     this.active = p.path;
     this.gone = gone;
-    this.branch = "";
+    this.sync = { branch: "", upstream: null, ahead: 0, behind: 0 };
     this.draw();
   }
 
@@ -44,8 +58,13 @@ export class Tabs {
     return this.list.find((t) => (same(t.path) || same(t.root)) && keep(t.path));
   }
 
-  setBranch(branch: string): void {
-    this.branch = branch;
+  setSync(sync: Sync): void {
+    this.sync = sync;
+    this.draw();
+  }
+
+  setBusy(roots: Set<string>): void {
+    this.busy = roots;
     this.draw();
   }
 
@@ -99,7 +118,23 @@ export class Tabs {
       tab.className = on ? "tab on" : "tab";
       tab.title = t.path;
       tab.append(avatar(t.name), span("name", t.name));
-      if (on && this.branch) tab.append(span("branch", this.branch));
+      if (on && this.sync.branch) {
+        const b = span("branch", this.sync.branch);
+        b.onclick = (e) => { e.stopPropagation(); this.on.branch(b); };
+        tab.append(b);
+        // Un valore zero non compare; senza branch remoto collegato non ci sono numeri.
+        const { ahead, behind } = this.sync;
+        if (this.sync.upstream && (ahead || behind)) {
+          const n = span("sync", [ahead ? `↑${ahead}` : "", behind ? `↓${behind}` : ""].filter(Boolean).join(" "));
+          n.title = syncTitle(this.sync);
+          tab.append(n);
+        }
+      }
+      if (this.busy.has(t.root)) {
+        const spin = span("spin", "");
+        spin.title = "È in corso un'operazione Git";
+        tab.append(spin);
+      }
       if (this.list.length > 1) {
         const x = document.createElement("button");
         x.textContent = "×";

@@ -10,8 +10,16 @@ export interface Change {
   kind: "modified" | "added" | "deleted" | "renamed" | "conflict";
   added: number | null;
   removed: number | null;
+  /** Un altro programma ha preparato per il commit una versione diversa sia dall'ultimo commit sia dal disco. */
+  prepared: boolean;
+  /** Dimensione e data del file su disco quando l'elenco è stato letto. */
+  stamp: string;
 }
-export interface Status { branch: string; changes: Change[] }
+/** `upstream`: branch remoto collegato; `operation`: operazione lasciata a metà da un altro programma. */
+export interface Status {
+  branch: string; detached: boolean; upstream: string | null; ahead: number; behind: number;
+  remotes: string[]; operation: string | null; changes: Change[];
+}
 /** Perché lo stato Git non si può leggere. */
 export type GitError = { kind: "missing" } | { kind: "notRepo" } | { kind: "failed"; message: string };
 

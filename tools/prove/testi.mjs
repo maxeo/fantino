@@ -44,11 +44,11 @@ await pilota({ repo, out: base, data: join(base, "dati") }, async ({ js, until, 
   await until(`qs(".ftab.on .name")?.textContent === "Righe.cs" && qs("#editor .cm-content")?.contentEditable === "true"`);
   const before = await js(`doc()`);
   await js(`qs("#editor .cm-content").focus()`);
-  for (const [k, mods] of [["k", { ctrl: true, shift: true }], ["d", { ctrl: true }], ["g", { ctrl: true }], ["g", { ctrl: true, shift: true }], ["g", { ctrl: true, alt: true }], ["m", { ctrl: true }]]) {
+  for (const [k, mods] of [["d", { ctrl: true }], ["g", { ctrl: true }], ["g", { ctrl: true, shift: true }], ["g", { ctrl: true, alt: true }], ["m", { ctrl: true }]]) {
     await key(k, mods);
     await sleep(100);
   }
-  check("REQ-7 Ctrl+Shift+K, Ctrl+D, Ctrl+G, Ctrl+Shift+G, Ctrl+Alt+G e Ctrl+M non cambiano il testo", (await js(`doc()`)) === before, await js(`doc()`));
+  check("REQ-7 Ctrl+D, Ctrl+G, Ctrl+Shift+G, Ctrl+Alt+G e Ctrl+M non cambiano il testo", (await js(`doc()`)) === before, await js(`doc()`));
   check("REQ-7 nessuna finestra o pannello aperto, nessuna selezione aggiunta", await js(`!qs(".cm-dialog, .cm-panel, dialog[open]") && document.querySelectorAll(".cm-selectionBackground").length === 0 && location.protocol !== "about:"`));
   check("la pagina è ancora Fantino", await js(`!!qs("#tree") && document.activeElement === qs("#editor .cm-content")`));
 

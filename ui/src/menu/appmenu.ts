@@ -21,6 +21,8 @@ export interface AppMenuEvents {
   find: (replace: boolean) => void;
   tree: () => void;
   changes: () => void;
+  /** Voci del menu «Git» (REQ-302). */
+  git: () => MenuItem[];
   exit: () => void;
 }
 
@@ -50,9 +52,10 @@ export function setupAppMenu(on: AppMenuEvents): void {
     ]],
     ["Visualizza", () => [
       { label: "Albero dei file", keys: "Alt+1", disabled: !on.usable(), run: on.tree },
-      { label: "Modifiche", disabled: !on.usable(), run: on.changes },
+      { label: "Modifiche", keys: "Alt+0", disabled: !on.usable(), run: on.changes },
       { separator: true, ...(blameItem() ?? { label: "Mostra blame", disabled: true, run: () => {} }) },
     ]],
+    ["Git", on.git],
     // Non ha voci: apre subito l'elenco con la ricerca.
     ["Progetti recenti"],
   ];

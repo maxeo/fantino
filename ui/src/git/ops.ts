@@ -1,0 +1,82 @@
+// Operazioni Git in corso, una per progetto (REQ-192): segno di attività nella barra di stato e sulle schede, «Annulla»
+// quando si può interrompere, attesa o interruzione prima di chiudere (REQ-201).
+import { el } from "../api";
+import { confirm } from "../dialogs/confirm";
+import { clearAlert } from "./alert";
+import { gitCancel } from "./api";
+
+interface Running {
+  /** Nome nella barra di stato, per esempio «Push». */
+  name: string;
+  cancellable: boolean;
+  percent?: number;
+  project: string;
+  done: Promise<void>;
+}
+
+const running = new Map<string, Running>();
+let active = (): string | undefined => undefined;
+let changed = () => {};
+
+/** `root`: progetto attivo; `changed`: inizia o finisce un'operazione. */
+export function setupOps(on: { root: () => string | undefined; changed: () => void }): void {
+  active = on.root;
+  changed = on.changed;
+  el("gitop").querySelector("button")!.onclick = () => {
+    const root = active();
+    if (root && running.get(root)?.cancellable) void gitCancel(root);
+  };
+}
+
+/** Esegue `work` come operazione del progetto `root`; il riquadro di avviso precedente sparisce (REQ-193). */
+export async function track<T>(root: string, project: string, name: string, cancellable: boolean, work: (progress: (p: number) => void) => Promise<T>): Promise<T> {
+  let end = () => {};
+  const r: Running = { name, cancellable, project, done: new Promise((ok) => (end = ok)) };
+  running.set(root, r);
+  clearAlert(root);
+  paintOp();
+  changed();
+  try {
+    return await work((p) => {
+      r.percent = p;
+      paintOp();
+    });
+  } finally {
+    running.delete(root);
+    end();
+    paintOp();
+    changed();
+  }
+}
+
+export const busy = (root: string | undefined) => !!root && running.has(root);
+export const busyRoots = () => new Set(running.keys());
+
+/** Barra di stato: «Push in corso... 45%» con il segno di attività e, se si può, «Annulla». */
+export function paintOp(): void {
+  const r = running.get(active() ?? "");
+  const box = el("gitop");
+  box.hidden = !r;
+  if (!r) return;
+  box.querySelector(".text")!.textContent = `${r.name} in corso...${r.percent === undefined ? "" : ` ${r.percent}%`}`;
+  box.querySelector("button")!.hidden = !r.cancellable;
+}
+
+/** REQ-201: prima di chiudere i progetti `roots`, o la finestra, si attende o si interrompe la loro operazione. */
+export async function closeGuard(roots = [...running.keys()]): Promise<boolean> {
+  for (const root of roots) {
+    const r = running.get(root);
+    if (!r) continue;
+    const what = r.name.toLowerCase();
+    if (!r.cancellable) {
+      if (!(await confirm({ title: `Attendi la fine del ${what}`, text: `Progetto ${r.project}`, ok: "", wait: r.done }))) return false;
+      continue;
+    }
+    if (!(await confirm({ title: `È in corso il ${what} nel progetto ${r.project}`, ok: "Interrompi e chiudi" }))) return false;
+    if (running.get(root) === r) {
+      await gitCancel(root);
+      await r.done;
+    }
+  }
+  return true;
+}

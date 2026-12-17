@@ -7,6 +7,8 @@ export interface MenuItem {
   disabled?: boolean;
   /** Riga di separazione prima della voce. */
   separator?: boolean;
+  /** Suggerimento, per esempio il motivo per cui la voce è disattivata. */
+  title?: string;
   run: () => void;
 }
 
@@ -72,6 +74,7 @@ function show(items: MenuItem[], x: number, y: number, nested = false): void {
     const b = document.createElement("button");
     b.className = i.separator ? "sep" : "";
     b.disabled = !!i.disabled;
+    if (i.title) b.title = i.title;
     const label = document.createElement("span");
     label.textContent = i.label;
     const keys = document.createElement("span");

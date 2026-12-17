@@ -49,7 +49,9 @@ aggiungi la sua cartella al PATH.
 ## Muoversi tra i progetti
 
 - Ogni progetto aperto ha una scheda nella riga in alto. Fai clic su una scheda per cambiare progetto.
-- La scheda attiva mostra il branch Git accanto al nome.
+- La scheda attiva mostra il branch Git accanto al nome e, se ci sono, i commit da inviare («↑2») e da ricevere
+  («↓3»). Un clic sul branch apre il menu del branch con «Push...» e «Commit...».
+- Mentre in un progetto è in corso un'operazione Git, la sua scheda mostra un segno di attività.
 - Tornando su un progetto ritrovi vista, cartelle aperte, schede dei file e posizione nel testo.
 - Cambiando progetto il testo delle schede si salva.
 - Per chiudere un progetto usa la × della scheda, il clic con il tasto centrale o «Menu» e poi «Chiudi progetto».
@@ -240,7 +242,8 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 
 ## Vedere le modifiche e il confronto
 
-- Apri la vista «Modifiche». Il pulsante mostra sempre il numero di file cambiati e le righe aggiunte e tolte, per
+- Apri la vista «Modifiche», anche con Alt+0. Premuto di nuovo dall'elenco, Alt+0 chiude la colonna e torna al file.
+- Il pulsante mostra sempre il numero di file cambiati e le righe aggiunte e tolte, per
   esempio «5 +16 -431».
 - L'elenco mostra i file cambiati rispetto all'ultimo commit: blu i modificati e i rinominati, verde i nuovi, grigio
   barrato gli eliminati, rosso quelli in conflitto.
@@ -251,6 +254,56 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 - Sotto «Altri progetti» trovi i progetti recenti con modifiche. Un clic apre l'elenco dei loro file, «Apri» passa a
   quel progetto.
 - Se il progetto non ha modifiche, la vista dice «Nessuna modifica nel progetto corrente».
+
+## Commit e push
+
+### Scegliere i file e fare il commit
+
+- Nella vista Modifiche ogni file del progetto ha una casella: i file con la casella piena entrano nel commit. All'inizio
+  sono tutti scelti, anche i file nuovi.
+- Un clic sulla casella toglie o rimette il file senza aprire il confronto. Da tastiera usa Spazio sulla riga attiva.
+- La casella nella riga del progetto sceglie o toglie tutti i file. Con il filtro aperto vale solo per i file visibili.
+- In fondo alla vista c'è l'area del commit: «Commit su main» e quanti file hai scelto, per esempio «4 di 5 file».
+- Scrivi il messaggio e premi «Commit» o Ctrl+Invio. Ctrl+K porta il cursore nel messaggio da qualsiasi punto.
+- Prima del commit Fantino salva i file scelti. Il commit contiene i file scelti come sono su disco, e solo quelli.
+- Ogni progetto ha il suo messaggio, che resta anche cambiando progetto e si svuota quando il commit riesce.
+- L'esito compare nella barra di stato, per esempio «Commit 3f2a1bc: 4 file».
+- Un file in conflitto non si può scegliere: completa o annulla il merge con il programma che lo ha iniziato.
+- «Commit senza branch» in giallo vuol dire che non sei su un branch: il commit non apparterrà a nessun branch.
+
+### File preparati da un altro programma
+
+- Un pallino giallo accanto al file vuol dire che un altro programma, per esempio il terminale con `git add`, ha
+  preparato per il commit una versione diversa da quella su disco.
+- Il commit usa sempre la versione su disco: se tra i file scelti ce n'è uno così, Fantino lo chiede prima con
+  «Committa la versione su disco».
+- I file che non scegli restano come li ha preparati l'altro programma.
+
+### Push
+
+- Premi Ctrl+Shift+K, oppure fai clic sul branch nella scheda e scegli «Push...». La stessa voce è nel menu «Git».
+- La finestra «Push» mostra dove vanno i commit, per esempio «main → origin/main», e i commit da inviare. Premi
+  «Push» o Invio.
+- Un branch nuovo va su un branch con lo stesso nome nel remoto, segnato «(nuovo)», che poi diventa il suo branch
+  remoto collegato.
+- Il push non è mai forzato.
+- Durante il push la barra di stato mostra «Push in corso...» e «Annulla». Intanto puoi lavorare e cambiare progetto.
+
+### Password e domande di Git
+
+- Se Git chiede nome utente, password, token o passphrase, in basso a destra compare «Git chiede una risposta» con il
+  progetto e la domanda di Git. Password, token e passphrase non si vedono mentre li scrivi.
+- Invio invia la risposta, Esc annulla l'operazione. Puoi tornare al file e rispondere dopo.
+- Fantino non conserva la risposta. Se vuoi che Git la ricordi, configura un gestore delle credenziali in Git, per
+  esempio Git Credential Manager: la sua finestra compare come quando usi Git dal terminale.
+
+### Operazioni in corso ed errori
+
+- In un progetto c'è una sola operazione Git di Fantino alla volta.
+- Chiudendo la finestra o il progetto durante un commit, Fantino aspetta la fine e poi chiude. Durante un push puoi
+  scegliere «Interrompi e chiudi».
+- Se un'operazione non riesce, in basso a destra compare un riquadro con il motivo. «Dettagli» mostra il testo completo
+  di Git, che puoi selezionare e copiare. La × chiude il riquadro.
 
 ## Blame: chi ha scritto una riga
 
@@ -266,8 +319,8 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 
 ## Scorciatoie
 
-Il pulsante a tre linee in alto a sinistra («Menu») apre i menu «File», «Modifica», «Cerca» e «Visualizza», con i
-comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiare menu.
+Il pulsante a tre linee in alto a sinistra («Menu») apre i menu «File», «Modifica», «Cerca», «Visualizza» e «Git», con
+i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiare menu.
 
 | Tasti | Cosa fanno |
 |---|---|
@@ -281,6 +334,11 @@ comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiare 
 | Ctrl+W, Ctrl+F4 | Chiudi la scheda del file |
 | Ctrl+Shift+T | Riapri l'ultima scheda del file chiusa |
 | Alt+1 | Apri l'albero o torna al file |
+| Alt+0 | Apri la vista Modifiche o torna al file |
+| Spazio | Nella vista Modifiche, scegli o togli il file per il commit |
+| Ctrl+K | Scrivi il messaggio del commit |
+| Ctrl+Invio | Nel messaggio, fai il commit |
+| Ctrl+Shift+K | Push |
 | Alt+trascinamento | Selezione a rettangolo |
 | Alt+Maiusc+frecce | Selezione a rettangolo da tastiera |
 | Alt+Maiusc+clic | Aggiungi un cursore |
@@ -290,12 +348,13 @@ comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiare 
 | Alt+frecce | Risultati della ricerca nei file con testo su più righe |
 | Clic con il tasto centrale | Chiudi la scheda del file o del progetto |
 
-Ctrl+D, Ctrl+G e Ctrl+Shift+K non fanno nulla: in Rider hanno funzioni che Fantino non ha ancora.
+Ctrl+D e Ctrl+G non fanno nulla: in Rider hanno funzioni che Fantino non ha ancora.
 
 ## Cosa Fantino non fa ancora
 
 - Creare, rinominare, spostare o eliminare file e cartelle.
-- Commit, pull, push, branch e cronologia di Git.
+- Pull, fetch, cambio e creazione dei branch, cronologia di Git.
+- Scartare le modifiche di un file.
 - Confronto affiancato.
 - Sostituire testo in più file insieme.
 - Compilare, avviare e fare debug.
@@ -348,3 +407,38 @@ Accendilo oppure passa alla vista Cartelle.
 
 Il testo della scheda non è salvato. Passa il mouse sulla scheda per leggere il motivo e usa i pulsanti della barra in
 cima al file.
+
+### «Git non sa con quale nome firmare i commit»
+
+- Al primo commit su un computer nuovo Fantino chiede nome ed email. Valgono per tutti i repository del computer, come
+  `git config --global`.
+
+### «Un altro programma sta usando il repository Git»
+
+- Il terminale, Rider o un agente stanno usando Git. Riprova tra qualche secondo.
+- Se il messaggio resta e nessun programma sta usando Git, è rimasto il file `.git/index.lock`. Fantino non lo
+  cancella: eliminalo tu solo se sei sicuro che nessuno lo stia usando.
+
+### «Un controllo del repository lo ha rifiutato»
+
+- Un hook del repository, per esempio `pre-commit`, ha fermato il commit. «Dettagli» mostra il suo messaggio.
+- File, messaggio e scelta dei file restano come prima: correggi e premi di nuovo «Commit».
+
+### «I file selezionati sono cambiati su disco»
+
+- Un altro programma, per esempio un agente, ha cambiato un file dopo l'ultimo aggiornamento dell'elenco. Il commit
+  non è stato fatto: controlla le modifiche e riprova.
+
+### «Push rifiutato»
+
+- «Il branch remoto ha commit che non hai»: qualcun altro ha fatto push prima di te. Fai prima un pull, per ora dal
+  terminale o da Rider, poi ripeti il push.
+- «Push rifiutato da origin»: il server non accetta il push, per esempio perché il branch è protetto. «Dettagli»
+  mostra il messaggio del server.
+
+### «Accesso negato» o «Impossibile raggiungere»
+
+- «Accesso negato»: nome utente, password o token non sono validi. Controlla le credenziali configurate in Git.
+- «Impossibile raggiungere»: il remoto non risponde. Controlla la rete e l'indirizzo del remoto.
+- Se il push resta fermo, premi «Annulla» nella barra di stato e poi controlla con un fetch se il remoto ha ricevuto i
+  commit.

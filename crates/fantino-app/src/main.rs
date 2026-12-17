@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
+mod askpass;
 mod browser;
+mod gitops;
 mod icon;
 mod instance;
 mod memory;
@@ -253,6 +255,10 @@ fn search(app: State<App>, root: PathBuf, query: Query, hits: Channel<Vec<Hit>>)
 }
 
 fn main() {
+    // Avviato da Git per una password o una passphrase: si chiede alla finestra e si esce (REQ-202).
+    if let Some(code) = askpass::client() {
+        std::process::exit(code);
+    }
     let cwd = std::env::current_dir().unwrap_or_default();
     // Un percorso relativo vale rispetto alla cartella da cui si lancia (REQ-34).
     let arg = std::env::args_os().nth(1).map(|a| startup::absolute(&cwd, Path::new(&a)));
@@ -282,6 +288,7 @@ fn main() {
     tauri::Builder::default()
         .manage(app)
         .manage(instance::Requests::default())
+        .manage(gitops::Ops::default())
         .setup(|app| {
             // La finestra si crea qui per dare all'interfaccia l'accesso agli appunti senza richieste del sistema.
             let config = app.config().app.windows.first().cloned().ok_or("finestra mancante")?;
@@ -298,7 +305,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start, instance::take_requests, current, open_project, leave_project, recents, pick_folder, pick_solution, list_dir, git_status, committed_text, read_file, search, cancel_search,
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
-            preview_link, read_image, open_url
+            preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push,
+            gitops::git_cancel, gitops::git_answer
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

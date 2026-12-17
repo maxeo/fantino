@@ -75,7 +75,7 @@ fn sid(user: &[u64]) -> *mut core::ffi::c_void {
 }
 
 /// Descrittore che dà accesso solo all'utente corrente; resta per tutta la vita del processo.
-fn only_me() -> Option<PSECURITY_DESCRIPTOR> {
+pub(crate) fn only_me() -> Option<PSECURITY_DESCRIPTOR> {
     let me = token_user(unsafe { GetCurrentProcess() })?;
     let mut text = null_mut();
     // SAFETY: il SID è valido; la stringa si libera con LocalFree.

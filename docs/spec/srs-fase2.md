@@ -42,7 +42,7 @@ Fuori da questa funzione: un terminale dentro Fantino, comandi Git scritti a man
 
 REQ-202: se durante un'operazione Git chiede una risposta (nome utente, password, token, passphrase di una chiave, conferma di un server non ancora conosciuto), compare in basso a destra la finestra «Git chiede una risposta» con il nome del progetto, la domanda come la scrive Git, per esempio «Password for 'https://utente@esempio.org':», una casella e i pulsanti «Invia» e «Annulla». Per password, token e passphrase i caratteri scritti sono nascosti.
 REQ-203: la finestra di REQ-202 non blocca il resto del programma: si può tornare al file, lavorare e poi rispondere. Con lo stato attivo nella finestra Invio vale «Invia» ed Esc vale «Annulla».
-REQ-204: «Annulla» interrompe l'operazione, che non cambia nulla, e la barra di stato dice «<operazione> annullata». Se la risposta è sbagliata e Git la rifiuta, il riquadro di avviso dice «Accesso negato da <remoto>: controlla le credenziali configurate in Git». Fantino non conserva la risposta; se Git è configurato per ricordarla, se ne occupa Git.
+REQ-204: «Annulla» interrompe l'operazione, che non cambia nulla, e la barra di stato dice «<operazione> annullato», per esempio «Push annullato». Se la risposta è sbagliata e Git la rifiuta, il riquadro di avviso dice «Accesso negato da <remoto>: controlla le credenziali configurate in Git». Fantino non conserva la risposta; se Git è configurato per ricordarla, se ne occupa Git.
 REQ-205: se Git apre la finestra del suo gestore delle credenziali, per esempio per un accesso dal browser, la finestra compare come quando si usa Git dalla riga di comando; intanto Fantino resta utilizzabile e l'operazione si può interrompere con «Annulla» nella barra di stato.
 
 Fuori da questa funzione: configurare credenziali, chiavi o gestori delle credenziali da Fantino.
@@ -106,7 +106,7 @@ REQ-243: se non ci sono commit da inviare la finestra non si apre e la barra di 
 REQ-244: il push non è mai forzato. Se il remoto lo rifiuta perché ha commit che il branch non ha, il riquadro di avviso dice «Push rifiutato: il branch remoto ha commit che non hai. Fai prima un pull.» con il pulsante «Pull». Se lo rifiuta per un altro motivo (branch protetto, controllo del server, permessi), il riquadro dice «Push rifiutato da <remoto>» con la prima riga del motivo e il resto in «Dettagli».
 REQ-245: a push riuscito la barra di stato dice «Push completato: <N> commit su <remoto>/<branch>» e il segno «↑» sparisce.
 REQ-246: con HEAD staccato «Push...» è disattivato con il suggerimento «Non sei su un branch».
-REQ-247: durante un fetch, la parte di download di un pull e un push, «Annulla» nella barra di stato interrompe l'operazione: i file e i branch locali non cambiano e la barra di stato dice «<operazione> annullata»; per il push il riquadro di avviso aggiunge «Controlla con un fetch se il remoto ha ricevuto i commit». Mentre il pull sta cambiando i file «Annulla» è disattivato con il suggerimento «Il pull sta aggiornando i file: non si può più annullare».
+REQ-247: durante un fetch, la parte di download di un pull e un push, «Annulla» nella barra di stato interrompe l'operazione: i file e i branch locali non cambiano e la barra di stato dice «<operazione> annullato», per esempio «Fetch annullato»; per il push il riquadro di avviso aggiunge «Controlla con un fetch se il remoto ha ricevuto i commit». Mentre il pull sta cambiando i file «Annulla» è disattivato con il suggerimento «Il pull sta aggiornando i file: non si può più annullare».
 REQ-248: se il remoto non si raggiunge, il riquadro di avviso dice «Impossibile raggiungere <remoto>: <motivo>»; se rifiuta l'accesso vale REQ-204.
 REQ-249: fetch, pull e push riguardano solo il progetto attivo; i progetti della sezione «Altri progetti» non hanno questi comandi.
 
@@ -248,3 +248,4 @@ runner, navigazione nei sorgenti dei pacchetti NuGet.
 |---|---|---|---|
 | 2026-12-16 | REQ-190 - REQ-302 | Prima stesura dei requisiti della fase 2: file dall'albero, commit, scarto delle modifiche, confronto affiancato, fetch, pull, push, branch, cronologia; elenco dei requisiti della fase 1 che cambiano | Avvio della fase 2 del piano |
 | 2026-12-16 | REQ-207, REQ-218, REQ-238, REQ-292 | Tolto il segno «da confermare»; aggiunta la sezione «Scelte confermate» | Conferma delle proposte |
+| 2026-12-17 | REQ-204, REQ-247 | «<operazione> annullato» al maschile, come push, fetch e pull | Blocco 1: «Push annullata» non era italiano corretto |

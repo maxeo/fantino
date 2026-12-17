@@ -27,8 +27,13 @@ export interface Confirm {
   text?: string;
   /** Elenco sotto il titolo; i gruppi hanno un'intestazione. */
   groups?: { name?: string; items: string[] }[];
+  /** Testo dopo l'elenco. */
+  note?: string;
+  /** Vuoto: c'è solo «Annulla» e la conferma arriva da `wait`. */
   ok: string;
   cancel?: string;
+  /** La conferma si chiude da sola, come con il pulsante principale, quando finisce l'attesa (REQ-201). */
+  wait?: Promise<unknown>;
 }
 
 export function confirm(c: Confirm): Promise<boolean> {
@@ -46,6 +51,7 @@ export function confirm(c: Confirm): Promise<boolean> {
     }
     dialog.append(list);
   }
+  if (c.note) dialog.append(span("text", c.note));
   const buttons = document.createElement("div");
   buttons.className = "buttons";
   const button = (text: string, value: string) => {
@@ -58,7 +64,8 @@ export function confirm(c: Confirm): Promise<boolean> {
   const ok = button(c.ok, "ok");
   const cancel = button(c.cancel ?? "Annulla", "");
   ok.className = "primary";
-  buttons.append(ok, cancel);
+  if (c.ok) buttons.append(ok);
+  buttons.append(cancel);
   dialog.append(buttons);
   document.body.append(dialog);
   return new Promise((resolve) => {
@@ -68,5 +75,6 @@ export function confirm(c: Confirm): Promise<boolean> {
     });
     dialog.showModal();
     cancel.focus();
+    void c.wait?.then(() => { if (dialog.open) dialog.close("ok"); });
   });
 }

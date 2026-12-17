@@ -10,8 +10,12 @@ const ROW = 26;
 /** Un altro progetto recente con il suo stato Git. */
 export interface Other { project: Recent; status: Status }
 
+/** Suggerimento del segno di REQ-215. */
+export const PREPARED = "Un altro programma ha preparato per il commit una versione diversa da quella su disco";
+
 type Line =
   | { kind: "text"; text: string; className: string }
+  | { kind: "head" }
   | { kind: "file"; root: string; change: Change; other?: Other }
   | { kind: "project"; other: Other; open: boolean };
 
@@ -19,6 +23,8 @@ export interface ChangesEvents {
   open: (root: string, c: Change) => void;
   switchTo: (p: Recent) => void;
   status: (text: string) => void;
+  /** Cambiano i file scelti per il commit. */
+  picked: () => void;
 }
 
 /** Righe aggiunte e tolte, o «binario»: uguali nella vista Modifiche e nell'albero. */
@@ -31,7 +37,16 @@ export function totals(changes: Change[]): HTMLElement[] {
 }
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const id = (l: Line) => (l.kind === "file" ? `${l.root}|${l.change.path}` : l.kind === "project" ? `project:${l.other.project.path}` : "");
+const id = (l: Line) => (l.kind === "file" ? `${l.root}|${l.change.path}` : l.kind === "project" ? `project:${l.other.project.path}` : l.kind === "head" ? "head" : "");
+/** File del progetto attivo che si possono scegliere per il commit: non quelli in conflitto (REQ-221). */
+const pickable = (c: Change) => c.kind !== "conflict";
+
+/** Casella per il commit: piena, vuota, con un trattino o disattivata. */
+function check(state: "on" | "off" | "mixed", disabled = false): HTMLElement {
+  const c = span(`check ${state}${disabled ? " dis" : ""}`, "");
+  if (disabled) c.title = "File in conflitto";
+  return c;
+}
 
 export interface ChangesState { selected: string; expanded: string[]; top: number }
 
@@ -43,7 +58,10 @@ export class ChangesList {
   /** Con il filtro gli altri progetti sono aperti, tranne quelli chiusi a mano. */
   private closedInFilter = new Set<string>();
   private root = "";
+  private name = "";
   private changes: Change[] = [];
+  /** File tolti dal commit, per progetto: tutti gli altri sono scelti (REQ-207). */
+  private off = new Map<string, Set<string>>();
   private others: Other[] = [];
   /** Messaggio al posto delle modifiche: progetto non sotto Git, Git che non si trova. */
   private problem?: string;
@@ -56,7 +74,11 @@ export class ChangesList {
       const l = this.lineAt(e.target);
       if (!l || (e.target as Element).closest("button")) return;
       host.focus({ preventScroll: true });
-      this.choose(l);
+      // REQ-208: la casella cambia la scelta senza aprire il confronto.
+      if ((e.target as Element).closest(".check")) {
+        this.select(this.find(id(l)));
+        this.flip(l);
+      } else this.choose(l);
     });
     addMenu((target) => this.menu(target));
   }
@@ -78,12 +100,63 @@ export class ChangesList {
   }
 
   /** Modifiche del progetto corrente e, sotto, gli altri progetti che ne hanno. */
-  show(root: string, changes: Change[], others: Other[], problem?: string, pending = false): void {
+  show(root: string, name: string, changes: Change[], others: Other[], problem?: string, pending = false): void {
     const top = this.restoreTop ?? this.rows.top;
-    Object.assign(this, { root, changes, others, problem });
+    Object.assign(this, { root, name, changes, others, problem });
     this.paint(top);
     // L'elenco parziale può essere troppo corto per ripristinare lo scorrimento.
     if (!pending || this.rows.top === top) this.restoreTop = undefined;
+  }
+
+  /** REQ-207: un file uscito dall'elenco, se ricompare, torna scelto. Solo con lo stato letto da Git. */
+  prune(root: string, changes: Change[]): void {
+    const off = this.off.get(root);
+    if (!off) return;
+    const now = new Set(changes.map((c) => c.path));
+    for (const p of off) if (!now.has(p)) off.delete(p);
+  }
+
+  /** File scelti per il commit, visibili o no. */
+  picked(): Change[] {
+    const off = this.off.get(this.root);
+    return this.changes.filter((c) => pickable(c) && !off?.has(c.path));
+  }
+
+  /** REQ-209: scelti, totali e scelti nascosti dal filtro. */
+  counts(): { picked: number; total: number; hidden: number } {
+    const picked = this.picked();
+    const shown = new Set(this.visible().map((c) => c.path));
+    return { picked: picked.length, total: this.changes.length, hidden: picked.filter((c) => !shown.has(c.path)).length };
+  }
+
+  /** Con il filtro aperto «Seleziona tutti» riguarda solo i file visibili (REQ-208). */
+  private visible(): Change[] {
+    const f = this.filter.toLowerCase();
+    return f ? this.changes.filter((c) => nameOf(c.path).toLowerCase().includes(f)) : this.changes;
+  }
+
+  private headState(): "on" | "off" | "mixed" {
+    const off = this.off.get(this.root);
+    const files = this.visible().filter(pickable);
+    const n = files.filter((c) => !off?.has(c.path)).length;
+    return n && n === files.length ? "on" : n ? "mixed" : "off";
+  }
+
+  /** Spazio o clic sulla casella: un file, o tutti dalla riga del progetto. */
+  private flip(l: Line): void {
+    let off = this.off.get(this.root);
+    if (!off) this.off.set(this.root, (off = new Set()));
+    if (l.kind === "head") {
+      const all = this.headState() === "on";
+      for (const c of this.visible().filter(pickable)) {
+        if (all) off.add(c.path);
+        else off.delete(c.path);
+      }
+    } else if (l.kind === "file" && !l.other && pickable(l.change)) {
+      if (!off.delete(l.change.path)) off.add(l.change.path);
+    } else return;
+    this.rows.redraw();
+    this.on.picked();
   }
 
   setFilter(text: string): void {
@@ -108,7 +181,7 @@ export class ChangesList {
   key(key: string): boolean {
     const i = this.index();
     const l = this.rows.item(i);
-    const usable = (j: number) => this.rows.item(j)?.kind === "file" || this.rows.item(j)?.kind === "project";
+    const usable = (j: number) => ["file", "project", "head"].includes(this.rows.item(j)?.kind ?? "");
     const step = (d: number) => {
       for (let j = i < 0 ? (d > 0 ? 0 : this.rows.length - 1) : i + d; j >= 0 && j < this.rows.length; j += d) if (usable(j)) return this.select(j);
     };
@@ -122,6 +195,7 @@ export class ChangesList {
       if (l.kind === "project" && l.open) this.toggle(l.other);
       else if (l.kind === "file" && l.other) this.select(this.find(`project:${l.other.project.path}`));
     } else if (key === "Enter") this.choose(l);
+    else if (key === " ") this.flip(l);
     else return false;
     return true;
   }
@@ -131,6 +205,7 @@ export class ChangesList {
     const keep = (c: Change) => !f || nameOf(c.path).toLowerCase().includes(f);
     const lines: Line[] = [];
     const mine = this.changes.filter(keep);
+    if (mine.length) lines.push({ kind: "head" });
     for (const change of mine) lines.push({ kind: "file", root: this.root, change });
     const changed = this.others.filter((o) => o.status.changes.some(keep));
     if (changed.length) lines.push({ kind: "text", text: "Altri progetti", className: "section" });
@@ -148,7 +223,7 @@ export class ChangesList {
   }
 
   private choose(l: Line): void {
-    if (l.kind === "text") return;
+    if (l.kind === "text" || l.kind === "head") return;
     this.restoreTop = undefined;
     this.selected = id(l);
     this.rows.redraw();
@@ -187,7 +262,7 @@ export class ChangesList {
     return row ? this.lineOf.get(row) : undefined;
   }
 
-  private name(name: string): HTMLElement {
+  private label(name: string): HTMLElement {
     const s = span("name", name);
     const at = this.filter ? name.toLowerCase().indexOf(this.filter.toLowerCase()) : -1;
     if (at >= 0) {
@@ -203,6 +278,12 @@ export class ChangesList {
     const row = document.createElement("div");
     this.lineOf.set(row, l);
     const sel = id(l) === this.selected ? " sel" : "";
+    if (l.kind === "head") {
+      row.className = `change head${sel}`;
+      row.title = "Seleziona tutti";
+      row.append(check(this.headState()), span("name", this.name));
+      return row;
+    }
     if (l.kind === "project") {
       const { project, status } = l.other;
       row.className = `change other${sel}`;
@@ -220,7 +301,15 @@ export class ChangesList {
     row.className = `change ${c.kind}${sel}`;
     row.style.paddingLeft = `${l.other ? 26 : 10}px`;
     row.title = `${LABEL[c.kind]}: ${c.oldPath ? `${c.oldPath} → ` : ""}${c.path}`;
-    row.append(icon("file", c.path), this.name(c.path.slice(at + 1)), span("dir", c.path.slice(0, Math.max(at, 0))), ...counts(c.added, c.removed));
+    // REQ-206: solo i file del progetto attivo hanno la casella.
+    if (!l.other) row.append(check(this.off.get(this.root)?.has(c.path) || !pickable(c) ? "off" : "on", !pickable(c)));
+    row.append(icon("file", c.path), this.label(c.path.slice(at + 1)));
+    if (c.prepared && !l.other) {
+      const mark = span("prepared", "");
+      mark.title = PREPARED;
+      row.append(mark);
+    }
+    row.append(span("dir", c.path.slice(0, Math.max(at, 0))), ...counts(c.added, c.removed));
     return row;
   }
 

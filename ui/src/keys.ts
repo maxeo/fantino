@@ -1,0 +1,49 @@
+// Scorciatoie della finestra (REQ-7), prese prima dell'editor e delle caselle di testo.
+import { hidePanel } from "./menu/context";
+
+export interface KeyEvents {
+  search: () => void;
+  /** Ricerca dei file per nome, se c'è un progetto. */
+  names: () => void;
+  save: () => void;
+  reopen: () => void;
+  closeTab: () => void;
+  find: (replace: boolean) => void;
+  /** Alt+1 e Alt+0: colonna sull'albero o sulla vista Modifiche (REQ-74, REQ-211). */
+  column: (changes: boolean) => void;
+  /** Scorciatoie Git; vero se il tasto è stato usato. */
+  git: (e: KeyboardEvent) => boolean;
+}
+
+export function setupKeys(on: KeyEvents): void {
+  window.addEventListener("keydown", (e) => {
+    const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+    const modal = !!document.querySelector("dialog[open]");
+    const busy = document.body.inert || !!document.querySelector("dialog.confirm[open]");
+    const alt = e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
+    // L'annulla nativo della pagina può cambiare l'ultimo editor anche quando è nascosto.
+    if (ctrl && (e.code === "KeyZ" || e.code === "KeyY") &&
+        !(e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches("input, textarea")))) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "F5" || (ctrl && e.code === "KeyR" && e.shiftKey)) {
+      e.preventDefault();
+      return;
+    }
+    if (busy && ctrl && ["KeyS", "KeyF", "KeyR", "KeyW", "KeyT", "KeyK", "F4"].includes(e.code)) e.preventDefault();
+    else if (ctrl && e.shiftKey && e.code === "KeyF") on.search();
+    // REQ-156: ricerca dei file per nome.
+    else if (ctrl && e.shiftKey && e.code === "KeyN") { if (!modal && !busy) on.names(); }
+    else if (ctrl && !e.shiftKey && e.code === "KeyS") on.save();
+    else if (ctrl && e.shiftKey && e.code === "KeyT") { if (!modal) on.reopen(); }
+    else if (ctrl && !e.shiftKey && (e.key === "F4" || e.code === "KeyW")) { if (!modal) on.closeTab(); }
+    else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) { if (!modal) on.find(e.code === "KeyR"); }
+    else if (alt && (e.code === "Digit1" || e.code === "Digit0")) { if (!modal && !busy) on.column(e.code === "Digit0"); }
+    else if (ctrl && e.code === "KeyK") { if (!modal) on.git(e); }
+    else return;
+    hidePanel();
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+}

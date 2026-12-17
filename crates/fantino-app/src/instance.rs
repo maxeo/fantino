@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 #[cfg(windows)]
 #[path = "instance_windows.rs"]
-mod channel;
+pub(crate) mod channel;
 #[cfg(unix)]
 #[path = "instance_unix.rs"]
 mod channel;

@@ -1,11 +1,17 @@
 //! Logica di Fantino, indipendente dall'interfaccia.
 pub mod blame;
+pub mod commit;
 pub mod document;
 pub mod files;
 pub mod git;
 pub mod preview;
+pub mod process;
+pub mod push;
 pub mod recent;
+pub mod repo;
 pub mod search;
 pub mod solution;
 pub mod startup;
 pub mod text;
+#[cfg(test)]
+mod testgit;

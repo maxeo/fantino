@@ -3,15 +3,18 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type GitError, type Repo, type Status, el, gitStatus, recents, span } from "./api";
 import { blameChanged, blameShown, setupBlame } from "./blame/blame";
-import { ChangesList, type ChangesState, type Other, totals } from "./changes/list";
+import { ChangesList, type ChangesState, totals } from "./changes/list";
+import { OtherProjects } from "./changes/others";
 import { closing, confirm } from "./dialogs/confirm";
 import { columnOpen, setColumnOpen, setupColumn } from "./explorer/column";
 import { FilterBox } from "./explorer/filter";
 import { Tree, type TreeState } from "./explorer/tree";
 import { Files } from "./files/session";
 import type { Tab } from "./files/tab";
+import { closeGuard } from "./git/ops";
+import { GitView } from "./git/view";
+import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
-import { hidePanel } from "./menu/context";
 import "./menu/clipboard";
 import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
 import { hideEmpty, lockControls, showEmpty } from "./projects/empty";
@@ -23,9 +26,7 @@ import { NameSearch } from "./search/names";
 import { scopesOf } from "./search/scope";
 import { setupWindow } from "./window";
 
-/** Ogni quanto, al massimo, si ricontrollano gli altri progetti. */
-const OTHERS_AGE = 30_000;
-const NO_STATUS: Status = { branch: "", changes: [] };
+const NO_STATUS: Status = { branch: "", detached: false, upstream: null, ahead: 0, behind: 0, remotes: [], operation: null, changes: [] };
 
 /** Come si era lasciato un progetto aperto in un'altra scheda; le schede dei file le ricorda `Files`. */
 interface Left { view: string; projectView: string; all: boolean; tree: TreeState; list: ChangesState }
@@ -42,16 +43,18 @@ type Opened = Repo & { gone?: string };
 let git = NO_STATUS;
 /** Perché lo stato Git non si legge, da mostrare nella vista Modifiche. */
 let gitProblem: string | undefined;
-let others: Other[] = [];
-let othersAt = 0;
-const recentStatus = new Map<string, { at: number; result: Promise<Status | undefined> }>();
-let readingOthers = false;
+const others = new OtherProjects(() => {
+  if (view === "changes") {
+    showChanges();
+    if (expandOthers !== undefined) list.expandAll(expandOthers);
+  }
+  expandOthers = undefined;
+});
 let expandOthers: boolean | undefined;
 let readingStatus = false;
 let projectId = 0;
 let statusId = 0;
 let structureId = 0;
-let othersId = 0;
 let view = "solution";
 /** Ultima vista usata tra Soluzione e Cartelle, per l'icona «Progetto» della striscia. */
 let projectView = "solution";
@@ -91,11 +94,12 @@ const tree = new Tree(el("tree"), {
   },
   status,
 });
-const otherName = (root: string) => (root === repo.project.root ? undefined : others.find((o) => o.project.root === root)?.project.name);
+const otherName = (root: string) => (root === repo.project.root ? undefined : others.list.find((o) => o.project.root === root)?.project.name);
 const list = new ChangesList(el("tree"), {
   open: (root, change) => void files.openDiff(root, change, otherName(root)),
   switchTo: (p) => void openProject(p.path),
   status,
+  picked: () => gitView.paint(),
 });
 /** File della scheda attiva, se è del progetto attivo. */
 const activePath = () => (files.active?.root === repo.project.root ? files.active.path : undefined);
@@ -113,6 +117,9 @@ const tabs = new Tabs(el("tabs"), {
   open: openProject,
   closing: (action) => closing(async () => { await switching; await action(); }),
   close: async (projects, next) => {
+    // REQ-201: prima l'operazione Git in corso, poi il testo non salvato.
+    const roots = projects.map((p) => p.root);
+    if (!(await closeGuard(roots))) return false;
     if (!(await files.canCloseProject(projects))) return false;
     const started = performance.now();
     const ready = next ? await readProject(next) : undefined;
@@ -123,6 +130,18 @@ const tabs = new Tabs(el("tabs"), {
     return true;
   },
   status,
+  branch: (at) => gitView.branchMenu(at),
+});
+const gitView = new GitView({
+  repo: () => (repo && !missing ? { root: repo.project.root, name: repo.project.name, path: repo.project.path } : undefined),
+  status: () => git,
+  problem: () => gitProblem,
+  list, tabs,
+  save: (paths) => files.saveFiles(paths),
+  say: status,
+  refresh: () => onChanged(true),
+  openChanges: () => openColumn("changes"),
+  changesShown: () => columnOpen() && view === "changes",
 });
 const projects = new ProjectMenu(() => repo?.project.path ?? "", (path) => void openProject(path));
 const filter = new FilterBox({
@@ -172,7 +191,7 @@ async function draw(locate = false): Promise<void> {
     return;
   }
   tree.cancel();
-  if (!readingOthers && Date.now() - othersAt > OTHERS_AGE) void reloadOthers();
+  others.refresh(repo.project.path);
   showChanges();
 }
 
@@ -182,6 +201,7 @@ function paintStrip(): void {
   el("strip-project").classList.toggle("on", open && view !== "changes");
   el("strip-changes").classList.toggle("on", open && view === "changes");
   el("st-changes").hidden = open || !git.changes.length;
+  gitView.paint();
 }
 
 /** Apre la colonna sulla vista `v`; riaprendola il file della scheda attiva torna evidenziato. */
@@ -208,49 +228,24 @@ function stripClick(project: boolean): void {
   else void openColumn(project ? projectView : "changes");
 }
 
-/** REQ-74: Alt+1 apre la colonna, porta lo stato attivo nell'albero o, se è già lì, chiude la colonna. */
-async function altOne(): Promise<void> {
+/** REQ-74, REQ-211: Alt+1 e Alt+0 aprono la colonna sull'albero o sulle modifiche e portano lì lo stato attivo; se è
+ * già lì, chiudono la colonna e tornano al file. */
+async function altKey(changes: boolean): Promise<void> {
   const host = el("tree");
-  if (columnOpen() && document.activeElement === host) {
+  const here = changes === (view === "changes");
+  if (columnOpen() && here && document.activeElement === host) {
     closeColumn();
     files.focus();
     return;
   }
-  if (!columnOpen() || view === "changes") await openColumn(projectView);
+  if (!columnOpen() || !here) await openColumn(changes ? "changes" : projectView);
   host.focus();
 }
 
-/** Uno alla volta e solo a richiesta: gli altri progetti non devono pesare. */
-async function reloadOthers(): Promise<void> {
-  readingOthers = true;
-  const id = ++othersId;
-  othersAt = Date.now();
-  const project = repo.project.path;
-  const found: Other[] = [];
-  const projects = await recents();
-  if (id !== othersId) return;
-  for (const root of recentStatus.keys()) if (!projects.some((p) => p.root === root)) recentStatus.delete(root);
-  for (const p of projects.filter((p) => p.path !== project)) {
-    let entry = recentStatus.get(p.root);
-    if (!entry || Date.now() - entry.at > OTHERS_AGE) {
-      entry = { at: Date.now(), result: gitStatus(p.root).catch(() => undefined) };
-      recentStatus.set(p.root, entry);
-    }
-    const s = await entry.result;
-    if (id !== othersId) return;
-    if (s) found.push({ project: p, status: s });
-  }
-  others = found;
-  readingOthers = false;
-  if (view === "changes") {
-    showChanges();
-    if (expandOthers !== undefined) list.expandAll(expandOthers);
-  }
-  expandOthers = undefined;
-}
-
 function showChanges(): void {
-  list.show(repo.project.root, git.changes, others, gitProblem, readingStatus || readingOthers);
+  list.show(repo.project.root, repo.project.name, git.changes, others.list, gitProblem, readingStatus || others.reading);
+  // I conteggi dell'area del commit vengono dall'elenco appena mostrato.
+  gitView.paint();
 }
 
 function gitMessage(e: unknown): string {
@@ -274,7 +269,9 @@ async function reloadStatus(): Promise<void> {
   if (!first && problem === gitProblem && JSON.stringify(now) === JSON.stringify(git)) return;
   git = now;
   gitProblem = problem;
-  tabs.setBranch(git.branch);
+  // REQ-207: un file uscito dall'elenco, se ricompare, torna scelto per il commit.
+  list.prune(root, git.changes);
+  gitView.update();
   el("n-changes").replaceChildren(...totals(git.changes));
   el("st-changes").replaceChildren(...totals(git.changes));
   paintStrip();
@@ -319,14 +316,10 @@ function enter(next: Opened): void {
   projectId++;
   structureId++;
   statusId++;
-  othersId++;
   repo = next;
-  recentStatus.delete(repo.project.root);
+  others.reset(repo.project.root);
   git = NO_STATUS;
   gitProblem = undefined;
-  others = [];
-  othersAt = 0;
-  readingOthers = false;
   expandOthers = undefined;
   readingStatus = true;
   pending = undefined;
@@ -347,6 +340,7 @@ function enter(next: Opened): void {
   tree.load(repo, true);
   if (before) tree.restore(before.tree);
   list.restore(before?.list);
+  gitView.enter();
 }
 
 let switching = Promise.resolve();
@@ -407,7 +401,7 @@ el("btn-locate").onclick = () => {
 };
 function expand(open: boolean): void {
   if (view !== "changes") return void (open ? tree.expandAll() : tree.collapseAll());
-  if (readingOthers) expandOthers = open;
+  if (others.reading) expandOthers = open;
   list.expandAll(open);
 }
 el("btn-expand").onclick = () => expand(true);
@@ -433,37 +427,19 @@ setupAppMenu({
   recents: (at, bar, onClose) => void projects.show(at, bar, onClose),
   usable: () => !!repo && !missing,
   search: openSearch, names: () => names.show(), find,
-  tree: () => void altOne(), changes: () => void openColumn("changes"),
+  tree: () => void altKey(false), changes: () => void altKey(true), git: () => gitView.items(),
   exit: () => void getCurrentWindow().close(),
 });
-window.addEventListener("keydown", (e) => {
-  const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
-  const modal = !!document.querySelector("dialog[open]");
-  const busy = document.body.inert || !!document.querySelector("dialog.confirm[open]");
-  // L'annulla nativo della pagina può cambiare l'ultimo editor anche quando è nascosto.
-  if (ctrl && (e.code === "KeyZ" || e.code === "KeyY") &&
-      !(e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches("input, textarea")))) {
-    e.preventDefault();
-    return;
-  }
-  if (e.key === "F5" || (ctrl && e.code === "KeyR" && e.shiftKey)) {
-    e.preventDefault();
-    return;
-  }
-  if (busy && ctrl && ["KeyS", "KeyF", "KeyR", "KeyW", "KeyT", "F4"].includes(e.code)) e.preventDefault();
-  else if (ctrl && e.shiftKey && e.code === "KeyF") openSearch();
-  // REQ-156: ricerca dei file per nome.
-  else if (ctrl && e.shiftKey && e.code === "KeyN") { if (repo && !missing && !modal && !busy) names.show(); }
-  else if (ctrl && !e.shiftKey && e.code === "KeyS") void files.saveAll().then(status);
-  else if (ctrl && e.shiftKey && e.code === "KeyT") { if (!modal) void files.reopen(); }
-  else if (ctrl && !e.shiftKey && (e.key === "F4" || e.code === "KeyW")) { if (!modal) void files.closeActive(); }
-  else if (ctrl && !e.shiftKey && (e.code === "KeyF" || e.code === "KeyR")) { if (!modal) find(e.code === "KeyR"); }
-  else if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && e.code === "Digit1") { if (!modal && !busy) void altOne(); }
-  else return;
-  hidePanel();
-  e.preventDefault();
-  e.stopPropagation();
-}, true);
+setupKeys({
+  search: openSearch,
+  names: () => { if (repo && !missing) names.show(); },
+  save: () => void files.saveAll().then(status),
+  reopen: () => void files.reopen(),
+  closeTab: () => void files.closeActive(),
+  find,
+  column: (changes) => void altKey(changes),
+  git: (e) => gitView.key(e),
+});
 // La finestra non più attiva salva il testo delle schede.
 window.addEventListener("blur", () => void files.saveCurrent());
 document.addEventListener("visibilitychange", () => {
@@ -477,7 +453,8 @@ paintStrip();
 await setupWindow(async () => {
   try {
     await switching;
-    return await files.closeWindow();
+    // REQ-201: prima le operazioni Git in corso, poi il testo non salvato.
+    return (await closeGuard()) && (await files.closeWindow());
   } catch (e) {
     return confirm({ title: "Non è stato possibile salvare i file", text: String(e), ok: "Chiudi senza salvare" });
   }

@@ -1,0 +1,53 @@
+// Operazioni Git eseguite da Fantino: commit e push. Le richieste di password arrivano come eventi.
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Change } from "../api";
+
+/** File scelto per il commit; `stamp` assente per i file appena salvati da Fantino. */
+export interface Pick { path: string; oldPath: string | null; kind: Change["kind"]; stamp: string | null }
+export interface Committed { hash: string; changed: string[]; index: string | null }
+export type CommitError =
+  | { kind: "changed"; files: string[] }
+  | { kind: "identity"; name: string; email: string }
+  | { kind: "locked" }
+  | { kind: "operation"; name: string }
+  | { kind: "hook"; details: string }
+  | { kind: "moved" }
+  | { kind: "failed"; message: string; details: string };
+
+export interface PushLine { hash: string; author: string; time: number; subject: string }
+export interface Plan {
+  branch: string; remote: string; target: string; new: boolean; choose: boolean; remotes: string[];
+  commits: PushLine[]; total: number; behind: number;
+}
+export type PushError =
+  | { kind: "noRemotes" } | { kind: "detached" } | { kind: "cancelled" } | { kind: "locked" }
+  | { kind: "operation"; name: string }
+  | { kind: "behind"; details: string }
+  | { kind: "rejected"; reason: string; details: string }
+  | { kind: "unreachable"; reason: string; details: string }
+  | { kind: "denied"; details: string }
+  | { kind: "failed"; message: string; details: string };
+
+/** Domanda di Git per la finestra «Git chiede una risposta» (REQ-202). */
+export interface Prompt { id: number; root: string; project: string; text: string; hidden: boolean }
+
+export const gitCommit = (root: string, project: string, message: string, files: Pick[]) =>
+  invoke<Committed>("git_commit", { root, project, message, files });
+export const setIdentity = (root: string, name: string, email: string) => invoke<void>("git_set_identity", { root, name, email });
+export const pushPlan = (root: string, remote: string | null) => invoke<Plan>("git_push_plan", { root, remote });
+export const gitCancel = (root: string) => invoke<void>("git_cancel", { root });
+export const gitAnswer = (id: number, answer: string | null) => invoke<void>("git_answer", { id, answer });
+
+export function gitPush(root: string, project: string, plan: Plan, progress: (percent: number) => void): Promise<void> {
+  const channel = new Channel<number>();
+  channel.onmessage = progress;
+  return invoke<void>("git_push", { root, project, plan, progress: channel });
+}
+
+/** Testo della barra e dei suggerimenti di REQ-198. */
+export const operationText = (name: string) =>
+  `Nel repository è in corso un ${name} iniziato da un altro programma: completalo o annullalo con quel programma`;
+
+/** Messaggio comune ai comandi Git di un progetto occupato (REQ-192). */
+export const BUSY = "È in corso un'operazione Git";
+export const LOCKED = "Un altro programma sta usando il repository Git: riprova tra qualche secondo";
