@@ -16,9 +16,9 @@ import { gitMessage } from "./git/api";
 import { closeGuard } from "./git/ops";
 import { GitView } from "./git/view";
 import { HistoryPanel } from "./history/panel";
+import { setupSelection } from "./history/selection";
 import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
-import "./menu/clipboard";
 import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
 import { steps } from "./open/api";
 import { OpenDialog } from "./open/dialog";
@@ -93,7 +93,7 @@ const tree = new Tree(el("tree"), {
     openFile(path);
   },
   items: (e) => [...entries.items(e), ...(e.fixed ? [] : [{ ...history.item(e.path, e.dir), separator: true }])],
-  status,
+  several: (paths) => [history.several(paths)], status,
 });
 const entries = new Entries({
   repo: () => repo, files, tree, status,
@@ -103,8 +103,7 @@ const entries = new Entries({
 const otherName = (root: string) => (root === repo.project.root ? undefined : others.list.find((o) => o.project.root === root)?.project.name);
 const list = new ChangesList(el("tree"), {
   open: (root, change) => void files.openDiff(root, change, otherName(root)),
-  switchTo: (p) => void openProject(p.path),
-  status,
+  switchTo: (p) => void openProject(p.path), status,
   picked: () => gitView.paint(),
   history: (path, folder) => history.item(path, folder),
   discard: (c) => void gitView.discard(c),
@@ -156,10 +155,11 @@ const gitView = new GitView({
 const history = new HistoryPanel({
   root: () => (repo && !missing ? repo.project.root : undefined),
   changes: () => git.changes,
-  openDiff: (root, c, commit) => files.openDiff(root, c, undefined, commit),
-  openFile, status,
-  back: () => files.focus(),
+  openDiff: (root, c, commit, line) => files.openDiff(root, c, undefined, commit, line),
+  save: async (path) => (await files.saveFiles([path])).failed[0],
+  openFile, status, back: () => files.focus(),
 });
+setupSelection(files, history, () => (repo && !missing ? repo.project.root : undefined));
 /** REQ-16: con un file qualsiasi si apre la sua cartella e poi il file. */
 const opening = new OpenDialog(async (path, file) => {
   await openProject(path);
@@ -447,7 +447,7 @@ el("tree").addEventListener("keydown", (e) => {
   if (!missing && e.target === el("tree") && view !== "changes" && entries.key(e)) return e.preventDefault();
   if (missing || e.target !== el("tree") || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === "Escape") files.focus();
-  else if (!(view === "changes" ? list.key(e.key) : tree.key(e.key))) return;
+  else if (!(view === "changes" ? list.key(e.key) : tree.key(e.key, e.shiftKey))) return;
   e.preventDefault();
 });
 function find(replace: boolean): void {

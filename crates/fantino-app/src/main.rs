@@ -305,7 +305,7 @@ fn main() {
             read_doc, file_version, files_exist, save_file, show_in_folder, blame_state, blame_file, commit_files, commit_texts,
             browseops::browse_places, browseops::browse_list, browseops::browse_solutions, browseops::browse_target, browseops::browse_around,
             historyops::history_open, historyops::history_close, historyops::history_rows, historyops::history_find,
-            historyops::history_details, historyops::history_stamp, historyops::history_known,
+            historyops::history_details, historyops::history_stamp, historyops::history_known, historyops::history_lines,
             preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
             gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard_plan, gitops::git_discard,
             gitops::git_cancel, gitops::git_answer,

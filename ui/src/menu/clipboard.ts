@@ -55,6 +55,12 @@ function editor(view: EditorView): MenuItem[] {
   });
 }
 
+let more: (view: EditorView) => MenuItem[] = () => [];
+/** Altre voci, dopo quelle degli appunti, nel menu del testo di un file. */
+export function setTextItems(items: typeof more): void {
+  more = items;
+}
+
 /** Le stesse voci per il file aperto, nel menu «Modifica»; disattivate se non c'è un testo. */
 export function clipboardItems(view: EditorView | undefined): MenuItem[] {
   const none = () => {};
@@ -95,7 +101,7 @@ addMenu((target) => {
   const content = target.closest(".cm-content");
   if (content) {
     const view = EditorView.findFromDOM(content.closest<HTMLElement>(".cm-editor")!);
-    return view ? editor(view) : undefined;
+    return view ? [...editor(view), ...more(view)] : undefined;
   }
   const f = target.closest("textarea, input");
   if (f instanceof HTMLTextAreaElement || (f instanceof HTMLInputElement && !["checkbox", "radio", "button"].includes(f.type))) return field(f);

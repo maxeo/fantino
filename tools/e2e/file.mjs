@@ -231,7 +231,7 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   await sleep(300);
   check("REQ-102 il testo non cambia", !(await js(`t.text()`)).includes("zzz") && disk("sola-lettura.txt") === "non toccare\n");
   check("REQ-102 «File in sola lettura»", (await status()) === "File in sola lettura", await status());
-  check("REQ-11 Taglia e Incolla disattivati in sola lettura", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)) === JSON.stringify(["TagliaCtrl+X (off)", "CopiaCtrl+C (off)", "IncollaCtrl+V (off)", "Seleziona tuttoCtrl+A"]));
+  check("REQ-11 Taglia e Incolla disattivati in sola lettura", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)) === JSON.stringify(["TagliaCtrl+X (off)", "CopiaCtrl+C (off)", "IncollaCtrl+V (off)", "Seleziona tuttoCtrl+A", "Mostra cronologia"]));
   await js(`t.closeMenu()`);
 
   // REQ-103: binario
@@ -297,7 +297,7 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   // REQ-10, REQ-11, REQ-12, REQ-14, REQ-177: menu del clic destro
   await js(`t.focus()`);
   await key("Home", { ctrl: true });
-  check("REQ-11 menu nel testo", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)) === JSON.stringify(["TagliaCtrl+X (off)", "CopiaCtrl+C (off)", "IncollaCtrl+V", "Seleziona tuttoCtrl+A"]));
+  check("REQ-11 menu nel testo", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)) === JSON.stringify(["TagliaCtrl+X (off)", "CopiaCtrl+C (off)", "IncollaCtrl+V", "Seleziona tuttoCtrl+A", "Mostra cronologia"]));
   const menuOpen = () => js(`document.getElementById("menu").matches(":popover-open")`);
   const openMenu = () => js(`document.querySelector("#editor .cm-content").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 600, clientY: 200 }))`);
   await openMenu();

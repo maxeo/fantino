@@ -3,7 +3,7 @@
 import { type Change, el, filesExist } from "../api";
 import type { CommitRef } from "../files/tab";
 import { type MenuItem, addMenu } from "../menu/context";
-import { type CommitRow, type Details, historyDetails, historyKnown, historyStamp, short } from "./api";
+import { type CommitRow, type Details, type Lines, historyDetails, historyLines, historyKnown, historyStamp, short } from "./api";
 import { Commits } from "./commits";
 import { Detail } from "./detail";
 import { layout } from "./layout";
@@ -13,12 +13,17 @@ export interface HistoryEvents {
   root: () => string | undefined;
   /** Modifiche non committate, per trovare il vecchio nome dei file rinominati. */
   changes: () => Change[];
-  openDiff: (root: string, c: Change, commit: CommitRef) => Promise<void>;
+  openDiff: (root: string, c: Change, commit: CommitRef, line?: number) => Promise<void>;
+  /** Salva il file prima di cercarne le righe; restituisce perché non si è potuto. */
+  save: (path: string) => Promise<string | undefined>;
   openFile: (path: string) => void;
   status: (text: string) => void;
   /** Riporta lo stato attivo nel file. */
   back: () => void;
 }
+
+/** File e cartelle di cui si mostra la cronologia. `lines`: le righe scelte, e `label` i loro numeri nel file. */
+interface Of { paths: string[]; folder: boolean; lines?: Lines; label?: string }
 
 const OPEN = "cronologia-aperta";
 /** Pausa nella digitazione dopo cui si cerca. */
@@ -30,7 +35,7 @@ export class HistoryPanel {
   private commits: Commits;
   private detail: Detail;
   private all = false;
-  private of?: { path: string; folder: boolean };
+  private of?: Of;
   private stamp = "";
   private stampRequest = 0;
   private timer = 0;
@@ -38,7 +43,7 @@ export class HistoryPanel {
   constructor(private on: HistoryEvents) {
     this.commits = new Commits(el("history-list"), (c) => void this.chosen(c));
     this.detail = new Detail(el("history-detail"), {
-      open: (d, c) => void this.diff(d, c),
+      open: (d, c, line) => void this.diff(d, c, false, line),
       parent: (hash) => void this.commits.select(hash).then((found) => { if (!found) void this.showDetails(hash); }),
       copy: (text, what) => this.copy(text, what),
     });
@@ -123,9 +128,11 @@ export class HistoryPanel {
     this.detail.clear();
   }
 
-  /** Apre il pannello sulla cronologia di un file o di una cartella, o su quella completa. */
-  private restrict(of?: { path: string; folder: boolean }): void {
+  /** Apre il pannello sulla cronologia di file, cartelle o righe, o su quella completa. */
+  private restrict(of?: Of): void {
     this.of = of;
+    // Git segue le righe da un solo commit.
+    if (of?.lines) this.all = false;
     this.find.value = "";
     this.commits.selected = "";
     this.detail.clear();
@@ -137,16 +144,23 @@ export class HistoryPanel {
   private load(keep: boolean, stamp?: string): void {
     clearTimeout(this.timer);
     const root = this.on.root();
-    for (const b of this.scopes) b.classList.toggle("on", this.all === (b.dataset.all === "1"));
+    const { of } = this;
+    for (const b of this.scopes) {
+      b.classList.toggle("on", this.all === (b.dataset.all === "1"));
+      b.disabled = !!of?.lines && b.dataset.all === "1";
+      b.title = b.disabled ? "La cronologia di una selezione vale per il branch corrente" : "";
+    }
     const file = el("history-file");
-    file.hidden = !this.of;
-    file.title = file.querySelector("span")!.textContent = this.of ? `${this.of.folder ? "Cartella" : "File"}: ${this.of.path}` : "";
+    file.hidden = !of;
+    const what = !of ? "" : of.label ?? (of.paths.length > 1 ? `${of.paths.length} elementi` : of.folder ? "Cartella" : "File");
+    file.querySelector("span")!.textContent = of ? `${what}: ${of.paths.join(", ")}` : "";
+    file.title = of ? `${what}:${of.paths.length > 1 ? "\n" : " "}${of.paths.join("\n")}` : "";
     if (!root) return this.commits.close();
     // Letta prima dell'elenco: un commit arrivato nel mezzo lo farà rileggere.
     const request = ++this.stampRequest;
     if (stamp !== undefined) this.stamp = stamp;
     else void historyStamp(root).then((s) => { if (request === this.stampRequest && root === this.on.root()) this.stamp = s; }, () => {});
-    this.commits.open(root, { all: this.all, path: this.of?.path ?? null, folder: !!this.of?.folder, text: this.find.value }, keep);
+    this.commits.open(root, { all: this.all, paths: of?.paths ?? [], folder: !!of?.folder, lines: of?.lines ?? null, text: this.find.value }, keep);
   }
 
   private async chosen(c?: CommitRow): Promise<void> {
@@ -154,7 +168,7 @@ export class HistoryPanel {
     const shown = await this.showDetails(c.hash);
     // REQ-268: nella cronologia di un file si vede subito il suo confronto.
     const i = shown && c.path ? shown.files.findIndex((f) => f.path === c.path) : -1;
-    if (i >= 0) this.detail.choose(i, true);
+    if (i >= 0) this.detail.choose(i, true, c.line ?? undefined);
   }
 
   private async showDetails(hash: string) {
@@ -162,11 +176,11 @@ export class HistoryPanel {
     return root ? this.detail.show(root, hash) : undefined;
   }
 
-  private async diff(d: Details, c: Change, disk = false): Promise<void> {
+  private async diff(d: Details, c: Change, disk = false, line?: number): Promise<void> {
     const root = this.on.root();
     if (!root) return;
     if (c.added === null) return this.on.status(`${c.path}: file binario`);
-    await this.on.openDiff(root, c, { hash: d.hash, parent: d.parents[0] ?? "", disk });
+    await this.on.openDiff(root, c, { hash: d.hash, parent: d.parents[0] ?? "", disk }, line);
   }
 
   private copy(text: string, what: string): void {
@@ -176,12 +190,52 @@ export class HistoryPanel {
   /** «Mostra cronologia» nei menu dei file e delle cartelle (REQ-268, REQ-269). */
   item(path: string, folder: boolean): MenuItem {
     const root = this.on.root();
-    // Un file rinominato e non ancora committato ha la cronologia del vecchio nome.
-    const old = this.on.changes().find((c) => c.path === path)?.oldPath ?? path;
+    const old = this.committedName(path);
     return {
-      label: "Mostra cronologia", disabled: !root, run: () => this.restrict({ path: old, folder }),
+      label: "Mostra cronologia", disabled: !root, run: () => this.restrict({ paths: [old], folder }),
       later: root ? historyKnown(root, old).then((yes) => (yes ? {} : { label: `Mostra cronologia (${folder ? "cartella" : "file"} non in Git)`, disabled: true })) : undefined,
     };
+  }
+
+  /** Un file rinominato e non ancora committato ha la cronologia del vecchio nome. */
+  private committedName(path: string): string {
+    return this.on.changes().find((c) => c.path === path)?.oldPath ?? path;
+  }
+
+  /** Più elementi scelti insieme nell'albero (REQ-427). */
+  several(paths: string[]): MenuItem {
+    const root = this.on.root();
+    const old = paths.map((p) => this.committedName(p));
+    return {
+      label: `Mostra cronologia di ${paths.length} elementi`, disabled: !root, run: () => this.restrict({ paths: old, folder: true }),
+      later: root ? Promise.all(old.map((p) => historyKnown(root, p))).then((known) => (known.includes(true) ? {} : { label: "Mostra cronologia (elementi non in Git)", disabled: true })) : undefined,
+    };
+  }
+
+  /** Voci del menu nel testo di un file: cronologia delle righe scelte, se ci sono, e del file (REQ-425). */
+  textItems(path: string, lines?: [number, number]): MenuItem[] {
+    const file = { ...this.item(path, false), separator: true };
+    if (!lines) return [file];
+    const label = "Mostra cronologia della selezione";
+    return [{
+      label, separator: true, disabled: file.disabled, run: () => void this.selection(path, lines),
+      later: file.later?.then((now) => (now.disabled ? { label: `${label} (file non in Git)`, disabled: true } : {})),
+    }, { ...file, separator: false }];
+  }
+
+  private async selection(path: string, [from, to]: [number, number]): Promise<void> {
+    const root = this.on.root();
+    if (!root) return;
+    const old = this.committedName(path);
+    try {
+      const problem = await this.on.save(path);
+      const lines = problem ? null : await historyLines(root, old, path, from, to);
+      if (root !== this.on.root()) return;
+      if (!lines) return this.on.status(problem ?? "Le righe scelte non sono ancora in nessun commit");
+      this.restrict({ paths: [old], folder: false, lines, label: from === to ? `Riga ${from}` : `Righe ${from}-${to}` });
+    } catch (e) {
+      this.on.status(String(e));
+    }
   }
 
   private keys(e: KeyboardEvent): void {
@@ -224,7 +278,7 @@ export class HistoryPanel {
       { label: "Confronta con il file attuale", disabled: change.kind === "deleted", title: change.kind === "deleted" ? `Il file non c'è nel commit ${short(details.hash)}` : undefined, later: there, run: () => void this.diff(details, change, true) },
       { label: "Apri il file", later: there, run: () => this.on.openFile(change.path) },
       // Il file può non essere più nell'ultimo commit: in questo c'era.
-      { label: "Mostra cronologia", separator: true, run: () => this.restrict({ path: change.path, folder: false }) },
+      { label: "Mostra cronologia", separator: true, run: () => this.restrict({ paths: [change.path], folder: false }) },
     ];
   }
 }

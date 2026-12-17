@@ -7,7 +7,7 @@ import { type Details, historyDetails, short } from "./api";
 
 export interface DetailEvents {
   /** Apre le differenze del file in quel commit. */
-  open: (d: Details, c: Change) => void;
+  open: (d: Details, c: Change, line?: number) => void;
   /** Sceglie un commit precedente. */
   parent: (hash: string) => void;
   copy: (text: string, what: string) => void;
@@ -102,14 +102,14 @@ export class Detail {
     return change && this.now ? { details: this.now, change } : undefined;
   }
 
-  /** Evidenzia il file `i` e, con `open`, ne apre le differenze. */
-  choose(i: number, open: boolean): void {
+  /** Evidenzia il file `i` e, con `open`, ne apre le differenze, alla riga `line` se c'è. */
+  choose(i: number, open: boolean, line?: number): void {
     const c = this.rows.item(i);
     if (!c || !this.now) return;
     this.at = i;
     this.rows.reveal(i, false);
     this.rows.redraw();
-    if (open) this.on.open(this.now, c);
+    if (open) this.on.open(this.now, c, line);
   }
 
   key(key: string): boolean {

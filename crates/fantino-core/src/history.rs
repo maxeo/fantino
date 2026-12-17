@@ -10,7 +10,7 @@ use std::{
     io::{BufRead, BufReader, Read},
     ops::Range,
     path::Path,
-    process::Child,
+    process::{Child, Command},
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     thread,
     time::{Duration, Instant},
@@ -25,11 +25,22 @@ const PACE: Duration = Duration::from_millis(120);
 pub struct Query {
     /// Tutti i branch, anche remoti, e i tag; altrimenti il branch corrente.
     pub all: bool,
-    /// File o cartella a cui restringere l'elenco.
-    pub path: Option<String>,
+    /// File e cartelle a cui restringere l'elenco; vuoto per il progetto intero.
+    pub paths: Vec<String>,
+    /// Falso se `paths` è un solo file: allora si segue tra i cambi di nome.
     pub folder: bool,
+    /// Righe di quel file a cui restringere l'elenco (REQ-425).
+    pub lines: Option<Lines>,
     /// Parole da trovare in messaggio, autore, email e codice (REQ-264).
     pub text: String,
+}
+
+/// Righe `from`-`to` di un file nel commit `rev`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct Lines {
+    pub rev: String,
+    pub from: usize,
+    pub to: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -55,6 +66,8 @@ pub struct Row {
     pub labels: Vec<Label>,
     /// Percorso del file in quel commit, nella cronologia di un file.
     pub path: Option<String>,
+    /// Prima riga cambiata, nella cronologia di una selezione.
+    pub line: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -76,7 +89,7 @@ struct List {
 
 impl List {
     /// Falso se l'elenco è troppo lungo per essere tenuto in memoria.
-    fn push(&mut self, fields: &[&[u8]; 6]) -> bool {
+    fn push(&mut self, fields: &[&[u8]; 7]) -> bool {
         for f in fields {
             self.bytes.extend(*f);
             self.bytes.push(0);
@@ -154,7 +167,7 @@ fn row(record: &[u8]) -> Row {
     let f: Vec<&str> = text.split('\0').collect();
     Row {
         hash: f[0].into(), time: f[1].parse().unwrap_or(0), author: f[2].into(), subject: f[3].into(), labels: labels(f[4]),
-        path: (!f[5].is_empty()).then(|| f[5].into()),
+        path: (!f[5].is_empty()).then(|| f[5].into()), line: f[6].parse().ok(),
     }
 }
 
@@ -172,7 +185,7 @@ fn labels(decoration: &str) -> Vec<Label> {
 }
 
 /// %s unisce le righe del primo paragrafo. Da %B teniamo solo la prima riga (REQ-263).
-const FORMAT: &str = "--format=%x01%H%x00%at%x00%an%x00%B%x00%D";
+const FORMAT: &str = "%x01%H%x00%at%x00%an%x00%B%x00%D";
 
 fn read(s: &Shared, env: &Env, root: &Path, q: &Query, on: &impl Fn(Progress)) -> Result<(), String> {
     let head = output(env, root, &["rev-parse", "-q", "--verify", "HEAD"]).is_some();
@@ -186,9 +199,23 @@ fn read(s: &Shared, env: &Env, root: &Path, q: &Query, on: &impl Fn(Progress)) -
     let mut c = process::command(root, env);
     c.args(["--no-optional-locks", "--literal-pathspecs", "-c", "log.follow=false", "-c", "core.quotePath=false", "log", "-z", "--no-color", "--no-show-signature", "--encoding=UTF-8"]);
     c.args(["--decorate=full", "--decorate-refs=refs/heads", "--decorate-refs=refs/remotes", "--decorate-refs=refs/tags"]);
-    c.arg(if words.is_empty() { FORMAT.to_string() } else { format!("{FORMAT}%x00%ae") });
-    let file = q.path.is_some() && !q.folder;
-    if file {
+    // Le differenze delle righe finiscono dove comincia il commit successivo: uno zero le separa.
+    let start = if q.lines.is_some() { "%x00" } else { "" };
+    c.arg(format!("--format={start}{FORMAT}{}", if words.is_empty() { "" } else { "%x00%ae" }));
+    if let (Some(l), Some(path)) = (&q.lines, q.paths.first()) {
+        let (rev, l) = match output(env, root, &["rev-parse", "HEAD"]).map(|h| h.trim().to_string()) {
+            // I numeri valgono per il commit in cui si sono scelte: dopo un altro commit si ritrovano in quello.
+            Some(now) if now != l.rev => {
+                let moved = diff(env, root, &format!("{now}:./{path}"), &format!("{}:./{path}", l.rev)).and_then(|d| old_lines(&d, l.from, l.to));
+                moved.map_or((l.rev.clone(), (l.from, l.to)), |m| (now, m))
+            }
+            _ => (l.rev.clone(), (l.from, l.to)),
+        };
+        let rev = crate::blame::checked(&rev)?;
+        c.args(["--relative", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", &format!("-L{},{}:{path}", l.0, l.1), rev, "--"]);
+        return run(s, c, words, true, on);
+    }
+    if q.paths.len() == 1 && !q.folder {
         c.args(["--follow", "--name-status", "--relative", "--no-ext-diff"]);
     }
     if q.all {
@@ -197,7 +224,12 @@ fn read(s: &Shared, env: &Env, root: &Path, q: &Query, on: &impl Fn(Progress)) -
     if head {
         c.arg("HEAD");
     }
-    c.arg("--").args(&q.path);
+    c.arg("--").args(&q.paths);
+    run(s, c, words, false, on)
+}
+
+/// Legge l'uscita di `git log` man mano che arriva.
+fn run(s: &Shared, mut c: Command, words: Vec<String>, patch: bool, on: &impl Fn(Progress)) -> Result<(), String> {
     let mut child = process::spawn(&mut c, None).map_err(|e| crate::document::message(&e))?;
     let (out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let errors = thread::spawn(move || {
@@ -213,7 +245,7 @@ fn read(s: &Shared, env: &Env, root: &Path, q: &Query, on: &impl Fn(Progress)) -
             let _ = slot.as_mut().unwrap().kill();
         }
     }
-    let mut parser = Parser { fields: vec![], count: if words.is_empty() { 5 } else { 6 }, path: vec![], paths_left: 0, words };
+    let mut parser = Parser { fields: vec![], count: if words.is_empty() { 5 } else { 6 }, path: vec![], paths_left: 0, line: None, patch, words };
     let mut reader = BufReader::with_capacity(1 << 16, out);
     let mut token = vec![];
     let (mut told, mut last) = (0, Instant::now());
@@ -254,6 +286,9 @@ struct Parser {
     /// Ultimo percorso scritto dopo i campi: quello del file in quel commit.
     path: Vec<u8>,
     paths_left: usize,
+    /// Prima riga cambiata, se dopo i campi ci sono le differenze di una selezione.
+    line: Option<usize>,
+    patch: bool,
     words: Vec<String>,
 }
 
@@ -264,8 +299,15 @@ impl Parser {
 
     fn add(&mut self, token: &[u8]) {
         if !self.full() {
+            if self.patch && self.fields.is_empty() && token.is_empty() {
+                return;
+            }
             let t = if self.fields.is_empty() { token.strip_prefix(b"\x01").unwrap_or(token) } else { token };
             self.fields.push(t.to_vec());
+        } else if self.patch {
+            if self.path.is_empty() {
+                (self.path, self.line) = changed(token);
+            }
         } else if self.paths_left > 0 {
             self.paths_left -= 1;
             self.path = token.to_vec();
@@ -287,12 +329,67 @@ impl Parser {
         let fit = !found || {
             let f = &self.fields;
             let subject = f[3].split(|b| matches!(b, b'\r' | b'\n')).next().unwrap();
-            list.push(&[&f[0], &f[1], &f[2], subject, &f[4], &self.path])
+            let line = self.line.map(|n| n.to_string()).unwrap_or_default();
+            list.push(&[&f[0], &f[1], &f[2], subject, &f[4], &self.path, line.as_bytes()])
         };
         self.fields.clear();
         self.path.clear();
+        self.line = None;
         fit
     }
+}
+
+/// Percorso e prima riga di differenze scritte da Git; un percorso tra virgolette, con caratteri speciali, non si usa.
+fn changed(patch: &[u8]) -> (Vec<u8>, Option<usize>) {
+    let mut lines = patch.split(|b| *b == b'\n');
+    // Un percorso con spazi è seguito da una tabulazione.
+    let path = lines.find_map(|l| l.strip_prefix(b"+++ b/")).map(|p| p.strip_suffix(b"\t").unwrap_or(p));
+    let line = lines.find_map(|l| hunk(&String::from_utf8_lossy(l))).map(|h| h.2.max(1));
+    path.map_or_else(Default::default, |p| (p.to_vec(), line))
+}
+
+/// `@@ -a,b +c,d @@`
+fn hunk(line: &str) -> Option<(usize, usize, usize, usize)> {
+    let mut parts = line.strip_prefix("@@ -")?.split(' ');
+    let mut pair = |prefix: &str| {
+        let t = parts.next()?.strip_prefix(prefix)?;
+        let (at, n) = t.split_once(',').unwrap_or((t, "1"));
+        Some((at.parse().ok()?, n.parse().ok()?))
+    };
+    let (a, b) = pair("")?;
+    let (c, d) = pair("+")?;
+    Some((a, b, c, d))
+}
+
+fn diff(env: &Env, root: &Path, old: &str, new: &str) -> Option<String> {
+    output(env, root, &["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", old, new])
+}
+
+/// Righe del testo di prima che corrispondono a `from`-`to` di quello di dopo; niente se sono tutte nuove.
+fn old_lines(diff: &str, from: usize, to: usize) -> Option<(usize, usize)> {
+    let hunks: Vec<_> = diff.lines().filter_map(hunk).collect();
+    let place = |n: usize, start: bool| {
+        let (mut added, mut removed) = (0, 0);
+        for &(a, b, c, d) in &hunks {
+            if d > 0 && (c..c + d).contains(&n) {
+                // Di una parte cambiata valgono tutte le righe di prima; una solo aggiunta sta dopo la riga `a`.
+                return if start { a + usize::from(b == 0) } else { (a + b).saturating_sub(usize::from(b > 0)) };
+            }
+            if if d > 0 { c + d <= n } else { c < n } {
+                (added, removed) = (added + d, removed + b);
+            }
+        }
+        n + removed - added
+    };
+    let (first, last) = (place(from, true), place(to, false));
+    (first <= last && last > 0).then_some((first, last))
+}
+
+/// Righe dell'ultimo commit che corrispondono a quelle scelte nel file su disco (REQ-425); `old` è il nome nel commit.
+pub fn lines(env: &Env, root: &Path, old: &str, path: &str, from: usize, to: usize) -> Result<Option<Lines>, String> {
+    let rev = output(env, root, &["rev-parse", "-q", "--verify", "HEAD"]).ok_or("Nessun commit")?.trim().to_string();
+    let d = diff(env, root, &format!("{rev}:./{old}"), path).ok_or("Impossibile confrontare il file con l'ultimo commit")?;
+    Ok(old_lines(&d, from, to).map(|(from, to)| Lines { rev, from, to }))
 }
 
 pub fn details(env: &Env, root: &Path, hash: &str) -> Result<Details, String> {

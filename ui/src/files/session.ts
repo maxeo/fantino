@@ -123,7 +123,7 @@ export class Files {
   }
 
   /** Confronto con l'ultimo commit, o di `commit`: c'è al massimo una scheda «(modifiche)» per progetto. */
-  async openDiff(root: string, change: Change, project?: string, commit?: CommitRef): Promise<void> {
+  async openDiff(root: string, change: Change, project?: string, commit?: CommitRef, line?: number): Promise<void> {
     const s = this.s;
     if (!s || this.missing) return;
     let t = s.tabs.find((x): x is DiffTab => x.kind === "diff");
@@ -134,6 +134,7 @@ export class Files {
     if (this.mounted === t && !same) this.mounted = undefined;
     await this.activate(t);
     if (same) await this.showDiff(t, true);
+    if (line && this.mounted === t && t.change === change) this.editor.goTo(line);
     if (this.mounted === t && t.change === change && t.commit === commit) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
   }
 

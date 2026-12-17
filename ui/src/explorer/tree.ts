@@ -6,6 +6,7 @@ import { type Move, movedPath } from "./entryapi";
 import { icon } from "./icons";
 import { parentOf } from "./names";
 import { type Node, Nodes } from "./nodes";
+import { Picks } from "./picks";
 import { Rows } from "./rows";
 
 /** Altezza di una riga, come in style.css. */
@@ -35,6 +36,8 @@ export interface TreeEvents {
   open: (path: string) => void;
   /** Voci del menu per creare, rinominare, spostare ed eliminare. */
   items: (e: Entry) => MenuItem[];
+  /** Voci per più elementi scelti insieme (REQ-426). */
+  several: (paths: string[]) => MenuItem[];
   status: (text: string) => void;
 }
 
@@ -50,8 +53,7 @@ export class Tree {
   private nodes!: Nodes;
   private view = "solution";
   private all = false;
-  /** Chiave del nodo scelto: resta anche se il nodo non è visibile. */
-  private selected = "";
+  private picks = new Picks();
   private expanded = new Set<string>();
   /** Modifiche dei file, già lette per la vista Modifiche: colori e righe cambiate. */
   private changes = new Map<string, Change>();
@@ -72,10 +74,14 @@ export class Tree {
     host.addEventListener("click", (e) => this.clicked(e));
     host.addEventListener("dblclick", (e) => {
       const l = this.lineAt(e.target);
-      if (l?.node.path && !(e.target as Element).closest("i")) this.on.open(l.node.path);
+      if (l?.node.path && !e.ctrlKey && !e.metaKey && !e.shiftKey && !(e.target as Element).closest("i")) this.on.open(l.node.path);
     });
     addMenu((target) => this.menu(target));
   }
+
+  /** Chiave del nodo scelto: resta anche se il nodo non è visibile. */
+  private get selected(): string { return this.picks.active; }
+  private set selected(key: string) { this.picks.active = key; }
 
   /** Cambia elenco dei file; `fresh` se è un altro progetto. */
   load(repo: Repo, fresh: boolean): void {
@@ -148,9 +154,9 @@ export class Tree {
     return this.nodes.folders;
   }
 
-  /** Elemento della riga attiva. */
+  /** Elemento della riga attiva, se è l'unica scelta. */
   entry(): Entry | undefined {
-    const l = this.rows.attached ? this.rows.item(this.index(this.selected)) : undefined;
+    const l = this.rows.attached && !this.picks.many ? this.rows.item(this.index(this.selected)) : undefined;
     return l && entryOf(l.node);
   }
 
@@ -250,10 +256,14 @@ export class Tree {
   }
 
   /** Tastiera nell'albero; vero se il tasto è stato usato. */
-  key(key: string): boolean {
+  key(key: string, shift = false): boolean {
     if (!this.rows.attached) return false;
     const n = this.rows.length;
     const i = this.index(this.selected);
+    if (shift && i >= 0 && (key === "ArrowDown" || key === "ArrowUp")) {
+      this.extend(Math.max(0, Math.min(i + (key === "ArrowDown" ? 1 : -1), n - 1)));
+      return true;
+    }
     const l = this.rows.item(i);
     if (key === "ArrowDown") this.select(i < 0 ? 0 : Math.min(i + 1, n - 1));
     else if (key === "ArrowUp") this.select(i < 0 ? 0 : Math.max(i - 1, 0));
@@ -346,9 +356,19 @@ export class Tree {
     this.paintSelection();
   }
 
-  /** Segna la riga scelta senza ricreare le righe, così il doppio clic trova la stessa riga. */
+  /** Maiusc+clic e Maiusc+frecce: le righe da quella di partenza a `to`. */
+  private extend(to: number): void {
+    const from = Math.max(0, this.index(this.picks.anchor));
+    const keys = [];
+    for (let i = Math.min(from, to); i <= Math.max(from, to); i++) keys.push(this.rows.item(i)!.node.key);
+    this.picks.range(keys, this.rows.item(to)!.node.key);
+    this.rows.reveal(to, false);
+    this.paintSelection();
+  }
+
+  /** Segna le righe scelte senza ricrearle, così il doppio clic trova la stessa riga. */
   private paintSelection(): void {
-    for (const row of this.host.querySelectorAll(".rows > .row")) row.classList.toggle("sel", this.lineOf.get(row)?.node.key === this.selected);
+    for (const row of this.host.querySelectorAll(".rows > .row")) row.classList.toggle("sel", this.picks.has(this.lineOf.get(row)?.node.key ?? ""));
   }
 
   private toggle(l: Line): void {
@@ -372,6 +392,11 @@ export class Tree {
     this.host.focus({ preventScroll: true });
     const row = (e.target as Element).closest(".row")!;
     const arrow = (e.target as Element).closest("i");
+    if (!arrow && e.shiftKey) return this.extend(this.index(l.node.key));
+    if (!arrow && (e.ctrlKey || e.metaKey)) {
+      this.picks.toggle(l.node.key);
+      return this.paintSelection();
+    }
     // Su un file con altri collegati la freccia apre il gruppo, il nome seleziona il file.
     if (l.node.children && (arrow || !l.node.path)) {
       if (!arrow) this.selected = l.node.key;
@@ -386,7 +411,7 @@ export class Tree {
   private row(l: Line): HTMLElement {
     const { node, depth } = l;
     const row = document.createElement("div");
-    row.className = `row${node.off ? " off" : ""}${node.key === this.selected ? " sel" : ""}`;
+    row.className = `row${node.off ? " off" : ""}${this.picks.has(node.key) ? " sel" : ""}`;
     row.style.paddingLeft = `${6 + depth * 16}px`;
     const arrow = document.createElement("i");
     if (node.children) arrow.className = l.open ? "open" : "closed";
@@ -436,6 +461,8 @@ export class Tree {
     const l = this.host.contains(target) ? this.lineAt(target) : undefined;
     const rel = l?.node.target;
     if (rel === undefined) return undefined;
+    const several = this.picks.paths(l!.node.key);
+    if (several) return this.on.several(several);
     const root = this.nodes.repo.project.root;
     // Il doppio clic apre e chiude il nodo: il suo file si apre da qui.
     const file = { project: "Apri file di progetto", solution: "Apri file della soluzione" }[l!.node.icon as string];

@@ -74,7 +74,7 @@ fn searches_commits() {
 
 #[test]
 fn preserves_control_characters_in_paths() {
-    let mut parser = Parser { fields: vec![], count: 5, path: vec![], paths_left: 0, words: vec![] };
+    let mut parser = Parser { fields: vec![], count: 5, path: vec![], paths_left: 0, line: None, patch: false, words: vec![] };
     for token in [b"\x01hash".as_slice(), b"1", b"name", b"title", b"", b"\nR100", b"\x01old", b"\nnew"] {
         parser.add(token);
     }
@@ -95,12 +95,12 @@ fn follows_a_renamed_file() {
     commit(&r, "rinominato");
     r.write("src/due.txt", "a\nb\nc\nd\ne\n");
     commit(&r, "cambiato");
-    let file = |root: &Path, path: &str| list(&r, root, Query { path: Some(path.into()), ..Query::default() }).1;
+    let file = |root: &Path, path: &str| list(&r, root, Query { paths: vec![path.into()], ..Query::default() }).1;
     let rows = file(&r.dir, "src/due.txt");
     assert_eq!(rows.iter().map(|x| (x.subject.as_str(), x.path.as_deref().unwrap())).collect::<Vec<_>>(),
         [("cambiato", "src/due.txt"), ("rinominato", "src/due.txt"), ("nasce", "src/uno [x].txt")]);
     assert_eq!(file(&r.dir.join("src"), "due.txt")[2].path.as_deref(), Some("uno [x].txt"));
-    let dir = list(&r, &r.dir, Query { path: Some("src".into()), folder: true, text: "a".into(), ..Query::default() }).1;
+    let dir = list(&r, &r.dir, Query { paths: vec!["src".into()], folder: true, text: "a".into(), ..Query::default() }).1;
     assert_eq!(dir.len(), 4);
     for (path, yes) in [("src/due.txt", true), ("src", true), ("src/uno [x].txt", false), ("manca", false)] {
         assert_eq!(committed(&r.env, &r.dir, path), yes, "{path}");
@@ -136,4 +136,62 @@ fn stops_when_closed() {
     let (tx, rx) = mpsc::channel();
     drop(History::start(&r.env, &r.dir, Query::default(), move |p| { let _ = tx.send(p); }));
     assert!(rx.iter().all(|p| !p.done || p.count <= 5));
+}
+
+/// REQ-425: righe scelte nel file su disco, con modifiche non committate e cambi di nome.
+#[test]
+fn follows_selected_lines() {
+    let r = repo("storia-righe");
+    let write = |path: &str, lines: &[&str]| r.write(path, &(lines.join("\n") + "\n"));
+    write("src/a b.txt", &["a", "b", "c", "d", "e"]);
+    commit(&r, "nasce");
+    write("src/a b.txt", &["a", "b", "C", "d", "e"]);
+    commit(&r, "cambia c");
+    r.git(&["mv", "src/a b.txt", "src/due.txt"]);
+    commit(&r, "rinominato");
+    write("src/due.txt", &["A", "b", "C", "d", "e"]);
+    commit(&r, "cambia a");
+    write("src/due.txt", &["A", "b", "CC", "d", "e"]);
+    commit(&r, "cambia ancora c");
+    // Su disco due righe in più all'inizio e una in fondo.
+    write("src/due.txt", &["x", "y", "A", "b", "CC", "d", "e", "z"]);
+    let at = |from, to| lines(&r.env, &r.dir, "src/due.txt", "src/due.txt", from, to).unwrap();
+    let range = |from, to| at(from, to).map(|l| (l.from, l.to));
+    assert_eq!([range(5, 5), range(1, 3), range(1, 2), range(8, 8), range(7, 8)], [Some((3, 3)), Some((1, 1)), None, None, Some((5, 5))]);
+    let query = |l: Option<Lines>, text: &str| Query { paths: vec!["src/due.txt".into()], lines: l, text: text.into(), ..Query::default() };
+    let chosen = at(5, 5);
+    let rows = list(&r, &r.dir, query(chosen.clone(), "")).1;
+    assert_eq!(rows.iter().map(|x| (x.subject.as_str(), x.path.as_deref().unwrap(), x.line.unwrap())).collect::<Vec<_>>(),
+        [("cambia ancora c", "src/due.txt", 3), ("cambia c", "src/a b.txt", 3), ("nasce", "src/a b.txt", 3)]);
+    assert_eq!(subjects(&list(&r, &r.dir, query(chosen.clone(), "ancora anna@")).1), ["cambia ancora c"]);
+    // Dopo un commit che sposta le righe la stessa scelta le segue.
+    commit(&r, "righe nuove");
+    write("src/due.txt", &["x", "y", "A", "b", "ccc", "d", "e", "z"]);
+    commit(&r, "terza volta");
+    assert_eq!(subjects(&list(&r, &r.dir, query(chosen, "")).1), ["terza volta", "cambia ancora c", "cambia c", "nasce"]);
+    // Da un progetto in una sottocartella.
+    let sub = r.dir.join("src");
+    let l = lines(&r.env, &sub, "due.txt", "due.txt", 5, 5).unwrap();
+    let rows = list(&r, &sub, Query { paths: vec!["due.txt".into()], lines: l, ..Query::default() }).1;
+    assert_eq!((rows.len(), rows[3].path.as_deref()), (4, Some("a b.txt")));
+}
+
+#[test]
+fn maps_lines_through_changes() {
+    let d = "@@ -2,2 +2 @@\n@@ -5,0 +5,2 @@\n@@ -8,3 +8,0 @@\n@@ -20 +18,3 @@";
+    let m = |from, to| old_lines(d, from, to);
+    assert_eq!([m(1, 1), m(2, 2), m(3, 4), m(5, 6), m(4, 7)], [Some((1, 1)), Some((2, 3)), Some((4, 5)), None, Some((5, 6))]);
+    assert_eq!([m(8, 8), m(9, 9), m(19, 19), m(21, 22)], [Some((7, 7)), Some((11, 11)), Some((20, 20)), Some((21, 22))]);
+}
+
+/// REQ-426.
+#[test]
+fn lists_commits_of_several_elements() {
+    let r = repo("storia-insieme");
+    for (path, message) in [("uno.txt", "uno"), ("due.txt", "due"), ("src/tre.txt", "tre")] {
+        r.write(path, "x\n");
+        commit(&r, message);
+    }
+    let rows = list(&r, &r.dir, Query { paths: vec!["uno.txt".into(), "src".into()], folder: true, ..Query::default() }).1;
+    assert_eq!(subjects(&rows), ["tre", "uno"]);
 }

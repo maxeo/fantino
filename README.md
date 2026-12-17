@@ -20,7 +20,7 @@ Nasce per chi trova troppo pesante un IDE completo quando deve solo consultare i
 - Colorazione di JavaScript, TypeScript, HTML, CSS, JSON, XML, Python, Rust, Go, C, C++, C#, Java, PHP, SQL, shell e molti altri linguaggi, ognuno caricato solo quando serve; tema scuro
 - Anteprima dei file Markdown
 - File modificati rispetto all'ultimo commit, raggruppati per cartella o in un elenco unico, con righe aggiunte e tolte, confronto unificato o affiancato e scarto delle modifiche di un file; stessi colori e numeri nell'albero
-- Cronologia dei commit (`Alt+9`), anche di un file o di una cartella, con ricerca e differenze di ogni commit
+- Cronologia dei commit (`Alt+9`), anche di un file, di più elementi o delle sole righe selezionate, con ricerca e differenze di ogni commit
 - Blame di Git accanto alle righe
 - Commit dei file scelti con le caselle nella vista Modifiche (`Ctrl+K`, `Ctrl+Invio`), senza toccare quanto preparato da altri programmi
 - Fetch e pull (`Ctrl+T`), con merge quando serve: mai un rebase, e se i commit ricevuti toccano file modificati o sono in conflitto non cambia nulla

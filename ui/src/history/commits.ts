@@ -65,7 +65,7 @@ export class Commits {
       if (this.id) void historyClose(this.id);
       this.id = id;
       this.words = words;
-      this.path = query.folder ? null : query.path;
+      this.path = query.folder ? null : query.paths[0] ?? null;
     };
     if (!keep || !this.count) {
       this.reset(0);

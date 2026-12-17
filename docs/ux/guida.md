@@ -408,7 +408,16 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
   cronologia».
 - Restano solo i commit che lo hanno cambiato. Scegliendone uno si apre subito il confronto di quel file.
 - Se il file aveva un altro nome, i commit di allora mostrano «(come <vecchio percorso>)».
+- Per più file o cartelle insieme sceglili nell'albero con Ctrl+clic, o con Maiusc+clic per un intervallo, poi clic
+  destro e «Mostra cronologia di ... elementi».
 - La × accanto a «File: ...» torna alla cronologia completa.
+
+### La storia di alcune righe
+
+- Seleziona le righe nel file, fai clic destro e scegli «Mostra cronologia della selezione».
+- Restano solo i commit che hanno cambiato quelle righe, anche se il file aveva un altro nome. Scegliendone uno il
+  confronto si apre proprio lì.
+- Vale per il branch corrente. Le righe mai committate non hanno una cronologia.
 
 ## Blame: chi ha scritto una riga
 

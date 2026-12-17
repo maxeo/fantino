@@ -7,7 +7,7 @@ Aggiornato il 17/12/2026. Serve a chi riprende il lavoro con un contesto nuovo. 
 Fantino è un IDE leggero per leggere, cercare e modificare codice in molti linguaggi, con Git e un supporto in più per .NET. È scritto in Rust, Tauri 2 e CodeMirror 6, per Windows e Linux.
 
 - Metodo spec-driven: prima i requisiti, poi il codice. Piano in `docs/piano.md`, requisiti in `docs/spec/srs.md` (fase 1) e `docs/spec/srs-fase2.md` ... `srs-fase6.md`, guida in `docs/ux/guida.md`.
-- Numeri dei requisiti: fase 1 1-189 (tutti usati); fase 2 190-309 (tutti usati); fase 3 310-429 (425-429 liberi); fase 4 da 430, fase 5 da 510, fase 6 da 610.
+- Numeri dei requisiti: fase 1 1-189 (tutti usati); fase 2 190-309 (tutti usati); fase 3 310-429 (425-427 usati dalla fase 2, 428-429 liberi); fase 4 da 430, fase 5 da 510, fase 6 da 610.
 - Ogni requisito non ancora realizzato porta la nota «(da fare)» e una riga nel registro delle modifiche del suo documento.
 
 ## Stato attuale
@@ -51,7 +51,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
 - Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (78 casi). I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (201 test). Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Test: `cargo test -p fantino-core` (205 test). Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Flusso per blocco, con autorizzazione permanente a commit e push:
@@ -81,7 +81,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 Si riprende solo quando lo dice l'utente.
 
 1. **Blocco 6 «Cronologia»:** misura di REQ-299 con commit, pull e push nella stessa sessione; se il genitore scelto dal dettaglio è escluso dai filtri, l'elenco tiene selezionato il commit di prima (REQ-265 non dice cosa fare). La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
-2. Cronologia per la selezione (REQ-425 - REQ-427), poi i requisiti «(da fare)» della fase 1.
+2. Requisiti «(da fare)» della fase 1.
 3. Motore della fase 3: riprendere dal worktree locale.
 4. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
 

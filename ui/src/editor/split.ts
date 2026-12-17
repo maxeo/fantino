@@ -103,6 +103,11 @@ export class Split {
     return this.last;
   }
 
+  /** Testo di dopo. */
+  get after(): EditorView | undefined {
+    return this.merge?.b;
+  }
+
   get top(): number {
     return this.merge?.dom.scrollTop ?? 0;
   }

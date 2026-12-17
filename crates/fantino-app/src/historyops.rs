@@ -1,7 +1,7 @@
 //! Comandi del pannello Git (REQ-260 - REQ-272). La finestra dà un numero a ogni elenco e lo chiude quando non serve più.
 use crate::App;
 use fantino_core::{
-    history::{self, Details, History, Progress, Query, Row},
+    history::{self, Details, History, Lines, Progress, Query, Row},
     process::Env,
 };
 use std::{collections::HashMap, path::PathBuf, sync::Mutex};
@@ -52,4 +52,10 @@ pub fn history_stamp(app: State<App>, root: PathBuf) -> Result<String, String> {
 #[tauri::command(async)]
 pub fn history_known(app: State<App>, root: PathBuf, path: &str) -> Result<bool, String> {
     Ok(history::committed(&Env::new(), &app.known(&root)?, path))
+}
+
+/// Righe dell'ultimo commit che corrispondono alla selezione nel file `path`, là chiamato `old` (REQ-425).
+#[tauri::command(async)]
+pub fn history_lines(app: State<App>, root: PathBuf, old: &str, path: &str, from: usize, to: usize) -> Result<Option<Lines>, String> {
+    history::lines(&Env::new(), &app.known(&root)?, old, path, from, to)
 }

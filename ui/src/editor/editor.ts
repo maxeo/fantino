@@ -142,7 +142,7 @@ export class Editor {
   }
 
   goTo(line: number, endLine = line): void {
-    goTo(this.view, line, endLine);
+    goTo(this.split.after ?? this.view, line, endLine);
   }
 
   find(replace: boolean): void {
