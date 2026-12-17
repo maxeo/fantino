@@ -4,6 +4,7 @@ pub mod commit;
 pub mod document;
 pub mod files;
 pub mod git;
+pub mod nav;
 pub mod preview;
 pub mod process;
 pub mod push;

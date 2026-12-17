@@ -1,0 +1,110 @@
+//! Prove della risoluzione nei file Razor (REQ-541 - REQ-546, REQ-573).
+use super::tests_util::{Progetto, progetto, punto};
+use std::collections::HashMap;
+
+const SCHEDA: &str = r#"<div>@Titolo</div>
+@ChildContent
+@code {
+    [Parameter] public string Titolo { get; set; }
+    [Parameter] public RenderFragment ChildContent { get; set; }
+    [Parameter] public RenderFragment Piede { get; set; }
+    [Parameter] public int Valore { get; set; }
+    [Parameter] public EventCallback<int> ValoreChanged { get; set; }
+}
+"#;
+
+const HOME: &str = r#"@page "/"
+@inject Carrello Carrello
+@inherits BasePagina
+<Scheda Titolo="Ciao" @bind-Valore="numero">
+    <Piede>fine</Piede>
+</Scheda>
+<p>@Carrello.Conta() @Comune</p>
+<button @onclick="@(() => Carrello.Svuota("x"))">Svuota</button>
+@code {
+    int numero;
+    Scheda scheda;
+    void Usa() { scheda.Apri(); }
+}
+"#;
+
+const PAGINA: &str = r#"@model Negozio.Modelli.Prodotto
+<input asp-for="Nome" />
+<p>@Model.Nome</p>
+"#;
+
+fn negozio() -> Progetto {
+    progetto(
+        "razor",
+        &[
+            ("App/App.csproj", r#"<Project Sdk="Microsoft.NET.Sdk.Razor"><PropertyGroup><RootNamespace>Negozio</RootNamespace></PropertyGroup></Project>"#),
+            ("App/_Imports.razor", "@using Negozio.Servizi\n"),
+            ("App/Componenti/Scheda.razor", SCHEDA),
+            ("App/Componenti/Scheda.razor.cs", "namespace Negozio.Componenti;\npublic partial class Scheda { public void Apri() { } }\n"),
+            ("App/Componenti/_Imports.razor", "@using Negozio.Pagine\n"),
+            ("App/Servizi/Carrello.cs", "namespace Negozio.Servizi;\npublic class Carrello { public int Conta() => 0; public void Svuota(string motivo) { } }\n"),
+            ("App/Pagine/Home.razor", HOME),
+            ("App/Pagine/_Imports.razor", "@using Negozio.Componenti\n"),
+            ("App/Pagine/BasePagina.cs", "namespace Negozio.Pagine;\npublic class BasePagina : Microsoft.AspNetCore.Components.ComponentBase { protected int Comune; }\n"),
+            ("App/Modelli/Prodotto.cs", "namespace Negozio.Modelli;\npublic class Prodotto { public string Nome { get; set; } }\n"),
+            ("App/Pages/Prodotto.cshtml", PAGINA),
+        ],
+    )
+}
+
+#[test]
+fn regole_di_risoluzione_razor() {
+    let p = negozio();
+    let h = "App/Pagine/Home.razor";
+    let casi: &[(&str, &str, &str)] = &[
+        // REQ-543, REQ-546: tag di un componente, nel namespace dato da `_Imports.razor` e dalle cartelle.
+        (h, "<|Scheda Titolo", "certo App/Componenti/Scheda.razor:1 Component"),
+        (h, "</|Scheda>", "certo App/Componenti/Scheda.razor:1 Component"),
+        // REQ-544: parametri come attributi, anche con `@bind-`.
+        (h, "Scheda |Titolo=", "certo App/Componenti/Scheda.razor:4 Property"),
+        (h, "@bind-|Valore", "certo App/Componenti/Scheda.razor:7 Property"),
+        // REQ-545: tag figlio che è un parametro `RenderFragment`.
+        (h, "<|Piede>", "certo App/Componenti/Scheda.razor:6 Property"),
+        // REQ-542: `@inject` dichiara una proprietà; il tipo viene dagli `@using` di `_Imports.razor`.
+        (h, "@inject |Carrello Carrello", "certo App/Servizi/Carrello.cs:2 Class"),
+        (h, "@|Carrello.Conta()", "certo App/Pagine/Home.razor:2 Property"),
+        (h, "@Carrello.|Conta()", "certo App/Servizi/Carrello.cs:2 Method"),
+        // REQ-541: espressione `@(...)` in un attributo, con una stringa dentro.
+        (h, "Carrello.|Svuota(", "certo App/Servizi/Carrello.cs:2 Method"),
+        // REQ-546: membro del code-behind `partial`.
+        (h, "scheda.|Apri()", "certo App/Componenti/Scheda.razor.cs:2 Method"),
+        // REQ-573: `@inherits` è la classe madre, con i suoi membri.
+        (h, "@inherits |BasePagina", "certo App/Pagine/BasePagina.cs:2 Class"),
+        (h, "@|Comune", "certo App/Pagine/BasePagina.cs:2 Field"),
+        // Membri del componente usati nel suo markup.
+        ("App/Componenti/Scheda.razor", "<div>@|Titolo", "certo App/Componenti/Scheda.razor:4 Property"),
+        // Pagine cshtml: `@model` e `asp-for`.
+        ("App/Pages/Prodotto.cshtml", "asp-for=\"|Nome\"", "certo App/Modelli/Prodotto.cs:2 Property"),
+        ("App/Pages/Prodotto.cshtml", "@Model.|Nome", "certo App/Modelli/Prodotto.cs:2 Property"),
+    ];
+    let mut errori = vec![];
+    for (file, segno, atteso) in casi {
+        let esito = p.vai(file, segno);
+        if esito != *atteso {
+            errori.push(format!("{segno}\n   atteso:  {atteso}\n   ottenuto: {esito}"));
+        }
+    }
+    assert!(errori.is_empty(), "{} casi sbagliati:\n{}", errori.len(), errori.join("\n"));
+}
+
+/// REQ-568, REQ-573: utilizzi nei tag e negli attributi; un componente con `@inherits` tra le derivate.
+#[test]
+fn utilizzi_e_derivate_razor() {
+    let p = negozio();
+    let vuoto = HashMap::new();
+    let (l, c) = punto(&p.dir, "App/Componenti/Scheda.razor", "public string |Titolo");
+    let u = p.idx.usages("App/Componenti/Scheda.razor", l, c, &vuoto, &|| false, &|_| {}).unwrap();
+    let righe: Vec<String> = u.targets.iter().map(|t| format!("{}:{}:{}", t.path, t.line, t.column)).collect();
+    assert_eq!(righe, ["App/Componenti/Scheda.razor:1:7", "App/Pagine/Home.razor:4:9"]);
+    let (l, c) = punto(&p.dir, "App/Componenti/Scheda.razor.cs", "partial class |Scheda");
+    let u = p.idx.usages("App/Componenti/Scheda.razor.cs", l, c, &vuoto, &|| false, &|_| {}).unwrap();
+    let righe: Vec<String> = u.targets.iter().map(|t| format!("{}:{}:{}", t.path, t.line, t.column)).collect();
+    assert_eq!(righe, ["App/Pagine/Home.razor:4:2", "App/Pagine/Home.razor:6:3", "App/Pagine/Home.razor:11:5"]);
+    let (l, c) = punto(&p.dir, "App/Pagine/BasePagina.cs", "class |BasePagina");
+    assert_eq!(super::tests_util::breve(&p.idx.derived("App/Pagine/BasePagina.cs", l, c, &vuoto, &|| false)), "certo App/Pagine/Home.razor:1 Component");
+}
