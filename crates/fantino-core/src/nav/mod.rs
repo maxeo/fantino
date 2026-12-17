@@ -4,6 +4,7 @@ mod build;
 mod ctx;
 mod eval;
 mod file;
+mod hierarchy;
 mod index;
 mod intern;
 mod lex;
@@ -19,6 +20,7 @@ mod scope;
 mod store;
 mod syntax;
 mod typ;
+mod usages;
 
 pub use api::Unsaved;
 pub use build::{Cancel, Changes, Progress, Throttle};
@@ -26,11 +28,14 @@ pub use index::{Index, Stats};
 pub use result::{Lookup, Target};
 pub use store::{LoadError, prune, store_dir};
 pub use syntax::Kind;
+pub use usages::Usages;
 
 #[cfg(test)]
 mod tests_resolve;
 #[cfg(test)]
 mod tests_syntax;
+#[cfg(test)]
+mod tests_usages;
 #[cfg(test)]
 mod tests_util;
 

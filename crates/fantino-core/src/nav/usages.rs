@@ -1,0 +1,208 @@
+//! Utilizzi di un simbolo (REQ-567 - REQ-570): si parte dai file che usano il nome (hash dei nomi usati
+//! nell'indice) e ogni uso si risolve come Ctrl+clic; l'uso è certo, possibile o di un altro simbolo.
+use super::api::{NOT_CODE, Unsaved};
+use super::build::Cancel;
+use super::ctx::Ctx;
+use super::eval::Hit;
+use super::file::{self, Lang, State};
+use super::index::Index;
+use super::intern::hash;
+use super::lex::K;
+use super::lookup::{D, Resolver};
+use super::resolve::At;
+use super::result::{Lookup, Target, Texts, target};
+use super::syntax::{Kind, NONE};
+use serde::Serialize;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Esito della ricerca degli utilizzi.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usages {
+    pub name: String,
+    /// Prima i certi, poi i possibili; ognuno dei due per progetto .NET, percorso e riga (REQ-569).
+    pub targets: Vec<Target>,
+    pub certain: usize,
+    pub possible: usize,
+    /// Falso se la ricerca è stata fermata (REQ-570).
+    pub complete: bool,
+}
+
+impl Usages {
+    /// Titolo della tabella o messaggio della barra di stato (REQ-569).
+    pub fn title(&self) -> String {
+        match (self.certain, self.possible) {
+            (0, 0) => format!("Nessun utilizzo di {} nel progetto", self.name),
+            (n, 0) => format!("Utilizzi di {}: {n}", self.name),
+            (n, m) => format!("Utilizzi di {}: {n} + {m} possibili", self.name),
+        }
+    }
+}
+
+/// Punto di partenza: utilizzi già trovati (variabile locale), dichiarazioni da cercare, oppure un esito da mostrare.
+enum Start {
+    Done(Usages),
+    Search(Vec<D>, String),
+    Fail(Lookup),
+}
+
+impl From<Lookup> for Start {
+    fn from(l: Lookup) -> Self {
+        Start::Fail(l)
+    }
+}
+
+impl Index {
+    /// Utilizzi del simbolo in riga e colonna (REQ-567). Su un uso si cerca prima la dichiarazione: se non è certa
+    /// si restituisce `Err` con le dichiarazioni possibili, e la ricerca riparte da quella scelta.
+    /// `found` riceve le righe man mano, file per file (REQ-570); `cancel` ferma la ricerca.
+    pub fn usages(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Result<Usages, Lookup> {
+        let view = self.view(unsaved, path);
+        let start = view.with_file(path, line, column, unsaved, |cx, texts, off| cx.start(texts, off));
+        let (sym, name) = match start {
+            Start::Done(u) => {
+                found(&u.targets);
+                return Ok(u);
+            }
+            Start::Fail(l) => return Err(l),
+            Start::Search(sym, name) => (sym, name),
+        };
+        Ok(view.search(&sym, &name, unsaved, cancel, found))
+    }
+
+    fn search(&self, sym: &[D], name: &str, unsaved: &Unsaved, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Usages {
+        let r = Resolver::new(self);
+        let x = r.decl(sym[0]);
+        let mut names = vec![name.to_string()];
+        // Un attributo si usa anche senza il suffisso (REQ-547).
+        if x.kind.is_type() && let Some(short) = name.strip_suffix("Attribute").filter(|s| !s.is_empty()) {
+            names.push(short.to_string());
+        }
+        let hashes: Vec<u32> = names.iter().map(|n| hash(n)).collect();
+        let files: Vec<u32> = (0..self.files.len() as u32)
+            .filter(|&f| {
+                let fl = &self.files[f as usize];
+                fl.state == State::Ok && matches!(fl.lang, Lang::Cs | Lang::Razor | Lang::Cshtml) && hashes.iter().any(|h| fl.uses.binary_search(h).is_ok())
+            })
+            .collect();
+        let next = AtomicUsize::new(0);
+        let out = Mutex::new(vec![]);
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8).min(files.len().div_ceil(4)).max(1);
+        std::thread::scope(|sc| {
+            for _ in 0..threads {
+                sc.spawn(|| {
+                    let r = Resolver::new(self);
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= files.len() || cancel() {
+                            break;
+                        }
+                        let v = self.in_file(&r, files[i], sym, &names, unsaved);
+                        if !v.is_empty() {
+                            found(&v);
+                            out.lock().unwrap().extend(v);
+                        }
+                    }
+                });
+            }
+        });
+        let mut targets = out.into_inner().unwrap();
+        let complete = !cancel();
+        targets.sort_by(|a, b| (!a.certain, &a.project, &a.path, a.line, a.column).cmp(&(!b.certain, &b.project, &b.path, b.line, b.column)));
+        let certain = targets.iter().filter(|t| t.certain).count();
+        Usages { name: name.to_string(), possible: targets.len() - certain, certain, targets, complete }
+    }
+
+    /// Utilizzi in un file: ogni token o tag con il nome si risolve come Ctrl+clic.
+    fn in_file(&self, r: &Resolver, fi: u32, sym: &[D], names: &[String], unsaved: &Unsaved) -> Vec<Target> {
+        let f = &self.files[fi as usize];
+        let texts = Texts::new(self, unsaved);
+        let Some(text) = texts.get(&f.path) else { return vec![] };
+        let (syntax, info) = file::syntax(&f.path, f.lang, &text);
+        let cx = Ctx::new(r, fi, &text, &syntax, info.as_ref());
+        let is = |s: &str| names.iter().any(|n| n == s);
+        let mut offs: Vec<u32> = syntax.toks.iter().filter(|t| t.k == K::Ident && !t.synth() && is(t.t.trim_start_matches('@'))).map(|t| t.s).collect();
+        if let Some(info) = &info {
+            for tag in &info.tags {
+                let last = tag.name.rsplit('.').next().unwrap_or("");
+                if is(last) {
+                    let shift = (tag.name.len() - last.len()) as u32;
+                    offs.extend([tag.pos, tag.close].into_iter().filter(|&p| p != NONE).map(|p| p + shift));
+                }
+                offs.extend(tag.attrs.iter().filter(|a| is(&a.name)).map(|a| a.pos));
+            }
+        }
+        offs.sort_unstable();
+        offs.dedup();
+        let mut out = vec![];
+        for off in offs {
+            let Some((At::Hit(Hit::Decls(found)), name, start)) = cx.what(off) else { continue };
+            let Some(&hit) = found.cands.iter().find(|&&c| belongs(r, c, sym)) else { continue };
+            let reason = (!found.certain).then(|| found.reason.clone()).flatten();
+            let container = cx.container_at(start);
+            let kind = r.decl(hit).kind;
+            out.push(target(&texts, &f.path, start, name.len(), kind, found.certain, reason, r.project_name(fi), container));
+        }
+        out
+    }
+}
+
+/// Vero se il risultato `c` è il simbolo: una sua parte o, per un tipo, un suo costruttore (REQ-568).
+fn belongs(r: &Resolver, c: D, sym: &[D]) -> bool {
+    if sym.contains(&c) {
+        return true;
+    }
+    let x = r.decl(c);
+    x.kind == Kind::Constructor && r.decl(sym[0]).kind.is_type() && sym.contains(&(c.0, x.parent))
+}
+
+impl Ctx<'_, '_> {
+    /// Simbolo da cui partono gli utilizzi; per una variabile locale gli utilizzi sono già qui, nel file.
+    fn start(&self, texts: &Texts, off: u32) -> Start {
+        let r = self.r;
+        let Some((at, name, _)) = self.what(off) else { return Start::Fail(Lookup::none(NOT_CODE)) };
+        match at {
+            At::Decl(d) => Start::Search(r.symbol(d), name),
+            At::LocalDecl(tok) | At::Hit(Hit::Local(tok)) => Start::Done(self.local_usages(texts, tok, &name)),
+            At::Hit(Hit::Decls(f)) if f.certain && !f.cands.is_empty() => {
+                let sym = r.symbol(f.cands[0]);
+                if f.cands.iter().all(|c| sym.contains(c)) { Start::Search(sym, name) } else { Start::Fail(self.to_lookup(texts, At::Hit(Hit::Decls(f)), &name)) }
+            }
+            at => Start::Fail(self.to_lookup(texts, at, &name)),
+        }
+    }
+
+    /// Utilizzi di una variabile locale o di un parametro: solo nel file, sempre certi (REQ-563).
+    fn local_usages(&self, texts: &Texts, tok: u32, name: &str) -> Usages {
+        let mut targets = vec![];
+        for (i, t) in self.s.toks.iter().enumerate() {
+            if t.k != K::Ident || t.synth() || t.t.trim_start_matches('@') != name.trim_start_matches('@') || i as u32 == tok {
+                continue;
+            }
+            if let Some((At::Hit(Hit::Local(l)), n, start)) = self.what(t.s)
+                && l == tok
+            {
+                let path = &self.r.idx.files[self.file as usize].path;
+                let kind = self.locals.iter().find(|x| x.tok == tok).map_or(Kind::Local, |x| x.kind);
+                targets.push(target(texts, path, start, n.len(), kind, true, None, self.r.project_name(self.file), self.container_at(start)));
+            }
+        }
+        Usages { name: name.to_string(), certain: targets.len(), possible: 0, targets, complete: true }
+    }
+
+    /// Membro o tipo che contiene il byte `off`, in grigio nella tabella (REQ-564).
+    pub(crate) fn container_at(&self, off: u32) -> String {
+        let r = self.r;
+        let i = self.token_at(off as usize).unwrap_or_else(|| self.s.toks.partition_point(|t| t.s < off).saturating_sub(1));
+        let s = self.scope_at(i);
+        s.member.or(s.chain.first().copied()).map(|d| r.name(d).to_string()).unwrap_or_default()
+    }
+}
+
+impl Resolver<'_> {
+    /// Dichiarazioni di un simbolo: tutte le parti di un tipo o di un metodo `partial` (REQ-549, REQ-568).
+    pub fn symbol(&self, d: D) -> Vec<D> {
+        self.parts(d)
+    }
+}

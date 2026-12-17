@@ -200,6 +200,8 @@ impl Index {
         }
         by_name.sort_unstable();
         self.by_name = by_name;
+        // Le stringhe crescono a blocchi durante la lettura: la capacità in più è memoria persa.
+        self.strs.shrink();
         let mut names: Vec<String> = vec![];
         let mut seen = std::collections::HashSet::new();
         for f in &self.files {

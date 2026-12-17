@@ -142,7 +142,7 @@ class Indizi
 }
 "#;
 
-fn base() -> Progetto {
+pub(crate) fn base() -> Progetto {
     progetto(
         "regole",
         &[

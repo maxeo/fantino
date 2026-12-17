@@ -245,7 +245,7 @@ impl Ctx<'_, '_> {
         // Argomento con nome: `Calcola(totale: 1)` (parametro) o `[Attributo(Nome = 1)]` (proprietà, REQ-547).
         if self.is(i + 1, ":") && prev.is_some_and(|p| p.is("(") || p.is(",")) {
             if let Some(o) = self.enclosing(i, "(", ")") {
-                if let Some(at) = self.named_argument(o, name, &scope) {
+                if let Some(at) = self.named_argument(o, name) {
                     return at;
                 }
             }
@@ -331,6 +331,10 @@ impl Ctx<'_, '_> {
             if g.cands.is_empty() {
                 return Hit::Decls(f);
             }
+            if g.cands.len() == 1 {
+                g.certain = true;
+                g.reason = None;
+            }
         }
         if !f.certain {
             g.certain = false;
@@ -362,7 +366,7 @@ impl Ctx<'_, '_> {
     }
 
     /// Argomento con nome nella chiamata con `(` in `o`.
-    fn named_argument(&self, o: usize, name: &str, scope: &super::lookup::Scope) -> Option<At> {
+    fn named_argument(&self, o: usize, name: &str) -> Option<At> {
         let callee = o.checked_sub(1)?;
         let callee = if self.is(callee, ">") { self.chain_start(callee + 1).max(0) } else { callee };
         if !self.ident(callee) {

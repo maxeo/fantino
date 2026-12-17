@@ -1,6 +1,6 @@
 //! Risultati pronti per l'interfaccia: posizione con riga e colonna, testo della riga, genere, certo o possibile,
 //! progetto e tipo contenitore (REQ-559 - REQ-564), ordinati come in REQ-561.
-use super::file::{self, Lang};
+use super::file;
 use super::index::Index;
 use super::lookup::{D, Resolver};
 use super::syntax::{Kind, NONE};
@@ -169,11 +169,6 @@ impl Resolver<'_> {
             (!t.certain, place, suffix, t.path.clone(), t.line)
         };
         targets.sort_by_cached_key(rank);
-    }
-
-    /// Vero per i file Razor.
-    pub fn is_razor(&self, file: u32) -> bool {
-        matches!(self.idx.files[file as usize].lang, Lang::Razor | Lang::Cshtml)
     }
 }
 
