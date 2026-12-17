@@ -186,11 +186,20 @@ REQ-406: dopo l'installazione su Windows il comando `fantino` funziona in un ter
 REQ-407: per Linux ci sono i pacchetti `.deb` e `.rpm` per x86_64, con le dipendenze dichiarate, tra cui WebKitGTK 4.1. Installano il comando `fantino` in `/usr/bin` e una voce nel menu delle applicazioni con l'icona di Fantino.
 REQ-408: installando una versione nuova sopra una vecchia restano progetti recenti, schede, configurazioni e ogni altro dato dell'utente. Su Windows, se Fantino è aperto, il programma di installazione chiede di chiuderlo. La disinstallazione lascia i dati dell'utente nella cartella dei dati di Fantino.
 REQ-409: Fantino non include il .NET SDK né Git e usa quelli installati: se manca Git valgono REQ-167 e REQ-200, se manca il .NET SDK vale REQ-312.
-REQ-410: i pacchetti non sono firmati. La guida spiega l'avviso di Windows per i programmi non riconosciuti e come proseguire. Fantino non si aggiorna da solo e non si collega a Internet per cercare aggiornamenti.
+REQ-410: i pacchetti non sono firmati. La guida spiega l'avviso di Windows per i programmi non riconosciuti e come proseguire. Fantino si collega a Internet solo per cercare e scaricare gli aggiornamenti (REQ-421), e anche questo si può disattivare (REQ-420).
 REQ-411: i pacchetti includono `netcoredbg` della versione indicata nel repository di Fantino, nella sua cartella, e il programma lo trova senza impostazioni. Includono anche il file della licenza di Fantino e un file con le licenze di `netcoredbg` e dei componenti che contiene.
 REQ-412: su un PC Windows appena installato e su un Ubuntu appena installato, con il solo .NET SDK e Git, dopo aver installato Fantino dal suo pacchetto e aperto una soluzione reale, «Avvia con debugger» avvia l'app con `Debugger.IsAttached` uguale a `true`, senza installare altro.
 
-Fuori da questa funzione: firma del codice, aggiornamento automatico, Microsoft Store, MSI, AppImage, Flatpak, Snap, Mac, processori ARM, installazione per tutti gli utenti del computer.
+Fuori da questa funzione: firma del codice, Microsoft Store, MSI, AppImage, Flatpak, Snap, Mac, processori ARM, installazione per tutti gli utenti del computer.
+
+## Impostazioni e aggiornamenti
+
+REQ-419: nel menu «File» ci sono «Impostazioni...» (Ctrl+Alt+S, come in Rider) e «Cerca aggiornamenti». «Impostazioni...» apre la finestra «Impostazioni», con a sinistra l'elenco delle sezioni e a destra le scelte della sezione; per ora c'è solo la sezione «Aggiornamenti». Ogni scelta vale subito, per tutti i progetti, e resta riaprendo Fantino, anche dopo un aggiornamento. Esc o «Chiudi» chiudono la finestra.
+REQ-420: la sezione «Aggiornamenti» mostra la versione installata, quando si è controllato l'ultima volta e il pulsante «Cerca ora», con tre scelte. «Controlla gli aggiornamenti»: «Ogni 24 ore», scelta iniziale, «A ogni avvio», «Ogni settimana» o «Solo a mano». «Canale»: «Stabile», solo le versioni senza suffisso, o «Alpha», anche le alpha; la scelta iniziale è il canale della versione installata. «Quando c'è una versione nuova»: «Avvisa e chiedi», scelta iniziale, «Scarica e chiedi prima di installare» o «Scarica e installa alla chiusura di Fantino».
+REQ-421: il controllo avviene in secondo piano, dopo che la finestra è utilizzabile (REQ-174), e chiede solo l'elenco delle release del repository di Fantino su GitHub, senza mandare altri dati. Una versione è nuova se è più recente di quella installata secondo le regole delle versioni (`0.0.2` viene dopo `0.0.2-alpha.3`, che viene dopo `0.0.2-alpha.2`) e appartiene al canale scelto; una versione stabile più recente si propone anche nel canale «Alpha». Senza connessione, o se GitHub non risponde, il controllo automatico non dice nulla e riprova al giro successivo; «Cerca ora» e «Cerca aggiornamenti» dicono l'esito: «Fantino è aggiornato», la versione nuova o «Impossibile controllare: <motivo>».
+REQ-422: quando c'è una versione nuova compare un'icona discreta a destra nella riga in alto, prima dei pulsanti della finestra, con il suggerimento «Fantino <versione> disponibile»; nient'altro interrompe il lavoro. Un clic apre un riquadro con versione, data, note della release mostrate come l'anteprima Markdown (REQ-122) e i pulsanti «Installa e riavvia», «Più tardi», che nasconde l'icona fino al prossimo avvio, e «Salta questa versione», che non la propone più. Con «Scarica e chiedi prima di installare» l'icona compare a download finito; con «Scarica e installa alla chiusura di Fantino» l'icona dice «Fantino <versione> si installerà alla chiusura».
+REQ-423: per la versione installata con il programma di installazione di Windows (REQ-405) «Installa e riavvia» scarica il pacchetto mostrando l'avanzamento nel riquadro, ne controlla la firma di REQ-424, poi chiude Fantino passando dalle stesse conferme della chiusura della finestra (REQ-31, REQ-201, REQ-319), installa senza diritti di amministratore e riapre Fantino con i progetti e le schede di prima. Se il download o il controllo della firma non riescono, il riquadro dice il motivo e nulla cambia. Con «Scarica e installa alla chiusura di Fantino» l'installazione avviene alla chiusura, senza riaprire Fantino. Per la versione portatile e per i pacchetti di Linux Fantino non installa nulla: l'icona e il riquadro compaiono lo stesso, con «Apri la pagina della release» al posto di «Installa e riavvia».
+REQ-424: la versione scritta nel programma è quella completa della release, per esempio `0.0.2-alpha.3`, la stessa del nome dei pacchetti e del tag. Ogni release pubblica anche il file che descrive l'aggiornamento e la firma del programma di installazione di Windows, fatta con una chiave di aggiornamento tenuta nei segreti del repository e mai nel codice; senza la chiave la release non si pubblica. Fantino installa solo pacchetti con una firma valida per la sua chiave pubblica.
 
 ## Prestazioni
 
@@ -219,6 +228,8 @@ REQ-418: con Fantino aperto, `fantino apri` mostra il file entro 0,5 secondi dal
 | REQ-72, REQ-260 | In fondo alla striscia, sopra «Git (Alt+9)», si aggiungono «Compilazione» e «Avvio (Alt+4)»; il pannello Git condivide lo spazio in basso con gli altri due (REQ-326). |
 | REQ-261 | Altezza e stato aperto o chiuso valgono per tutti i pannelli in basso (REQ-326). |
 | REQ-90 | La scheda del confronto mostra anche i confronti chiesti dagli agenti, con i nomi «<file> (<rif>)» e «<file> (proposta)» (REQ-389, REQ-390). |
+| REQ-7, REQ-180 | Ctrl+Alt+S apre le impostazioni; il menu «File» ha «Impostazioni...» e «Cerca aggiornamenti» (REQ-419). |
+| REQ-2 | Nella riga in alto, prima dei pulsanti della finestra, può comparire l'icona degli aggiornamenti (REQ-422). |
 | REQ-173, REQ-299 | La misura della memoria comprende anche le attività di REQ-417, senza contare app avviata, debugger e processi del .NET SDK. |
 | REQ-180, REQ-302 | La barra dei menu ha il menu «Esegui» dopo «Git» (REQ-325); «File» ha «Collega un agente...» (REQ-386); «Visualizza» ha «Compilazione» e «Avvio» (Alt+4). |
 
@@ -269,7 +280,7 @@ blocco aggiorna nei documenti delle fasi 1 e 2 i requisiti che tocca.
 | 3. Debugger attaccato | Avvio sotto `netcoredbg`, messaggi per il debugger, eccezioni non gestite, `Debugger.Break()`, casi non supportati. | REQ-365 - REQ-371; fase 1: REQ-7 (Maiusc+F9, Alt+Maiusc+F9) |
 | 4. Agenti: mostrare e leggere | Comandi dalla riga di comando e server MCP sul canale locale, `apri`, `evidenzia`, `diff`, `cerca`, `stato`, `leggi`, percorso a tappe, «Collega un agente...». | REQ-372 - REQ-398, REQ-418; fasi 1 e 2: REQ-7 (Ctrl+Alt+frecce), REQ-33, REQ-34, REQ-39, REQ-48, REQ-90, REQ-180 |
 | 5. Agenti: compilare e avviare | `compila`, `avvia`, `output`, app già aperta, valori chiesti all'utente. | REQ-399 - REQ-404 |
-| 6. Installazione | Programma di installazione per Windows, pacchetti per Linux, `netcoredbg` incluso con le licenze, PATH, prova su PC appena installati, misura finale della memoria. | REQ-405 - REQ-412, REQ-417; fasi 1 e 2: REQ-173, REQ-299 |
+| 6. Installazione | Programma di installazione per Windows, pacchetti per Linux, `netcoredbg` incluso con le licenze, PATH, prova su PC appena installati, misura finale della memoria. | REQ-405 - REQ-412, REQ-417, REQ-419 - REQ-424 (impostazioni e aggiornamenti); fasi 1 e 2: REQ-173, REQ-299 |
 
 L'ordine segue le dipendenze: l'avvio usa la compilazione, il debugger usa l'avvio, i comandi `compila` e `avvia`
 usano i blocchi 1 - 4, e l'installazione chiude la fase con la prova di REQ-412. Il blocco 4 non dipende dai primi tre
@@ -283,8 +294,8 @@ NuGet (fase 4); navigazione nel codice (fase 5); breakpoint, passo passo, stack,
 configurazioni insieme, input alla console dell'app, hot reload e `dotnet watch`, Docker, IIS Express e WSL, app Blazor
 WebAssembly autonome, aggancio a un processo, errori mostrati nel testo dei file. Per gli agenti restano fuori: modifiche
 ai file, applicazione delle proposte, operazioni Git, arresto di app e compilazioni, accesso da altri computer, MCP via
-HTTP, risorse e prompt MCP, permessi per agente. Per l'installazione restano fuori: firma, aggiornamento automatico,
-MSI, AppImage, Flatpak, Snap, Mac e ARM. Restano sempre esclusi refactoring, completamento, analisi in tempo reale,
+HTTP, risorse e prompt MCP, permessi per agente. Per l'installazione restano fuori: firma del codice, installazione automatica degli aggiornamenti per la versione
+portatile e per Linux, MSI, AppImage, Flatpak, Snap, Mac e ARM. Restano sempre esclusi refactoring, completamento, analisi in tempo reale,
 designer WinForms, database, plugin, test runner, navigazione nei sorgenti dei pacchetti NuGet.
 
 ## Registro delle modifiche
@@ -292,3 +303,4 @@ designer WinForms, database, plugin, test runner, navigazione nei sorgenti dei p
 | Data | Requisiti | Cosa cambia | Perché |
 |---|---|---|---|
 | 2026-12-16 | REQ-310 - REQ-418 | Prima stesura dei requisiti della fase 3: compilazione, configurazioni e avvio, debugger attaccato, comandi per gli agenti da riga di comando e MCP, percorso a tappe, installazione; elenco dei requisiti delle fasi 1 e 2 che cambiano e delle scelte fatte da rivedere | Avvio della fase 3 del piano |
+| 2026-12-17 | Cambiato REQ-410; aggiunti REQ-419 - REQ-424 | Finestra delle impostazioni e aggiornamenti: controllo, canale, avviso discreto e installazione scelti dall'utente; versione completa e firma degli aggiornamenti nella pipeline | Richiesta dell'utente |
