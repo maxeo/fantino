@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const PORT = Number(process.env.FANTINO_PORT ?? 9377);
+/** Limite di memoria in MB, sommando tutti i processi (REQ-173). */
+const LIMIT = 200;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const exe = () => resolve(process.env.FANTINO_EXE ?? "target/release/fantino.exe");
@@ -42,7 +44,15 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
     const ps = `$all = Get-CimInstance Win32_Process; $ids = @(${app.pid}); do { $n = $ids.Count; $ids = @($ids + ($all | Where-Object { $ids -contains $_.ParentProcessId }).ProcessId | Select-Object -Unique) } while ($ids.Count -gt $n);
     $m = @{}; Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $m[[int]$_.IDProcess] = $_.WorkingSetPrivate };
     @($all | Where-Object { $ids -contains $_.ProcessId } | ForEach-Object { $r = if ($_.CommandLine -match '--utility-sub-type=(\\S+)') { $Matches[1] } elseif ($_.CommandLine -match '--type=(\\S+)') { $Matches[1] } else { $_.Name }; @{ role = $r; mb = [math]::Round($m[[int]$_.ProcessId] / 1MB) } }) | ConvertTo-Json -Compress`;
-    return Object.fromEntries(JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" })).map((p) => [p.role, p.mb]));
+    return Object.fromEntries(JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" })).reduce((m, p) => m.set(p.role, (m.get(p.role) ?? 0) + p.mb), new Map()));
+  };
+  /** REQ-173: memoria privata in MB di tutti i processi insieme, con il dettaglio. */
+  const memory = () => {
+    const all = parts();
+    const page = all.renderer ?? 0;
+    const total = Object.values(all).reduce((a, b) => a + b, 0);
+    // Mentre Windows recupera memoria la pagina può risultare quasi vuota: quella misura non vale.
+    return { ok: page > 10 && total < LIMIT, text: `${total} MB (limite ${LIMIT}), pagina ${page} ${JSON.stringify(all)}` };
   };
   try {
     let page;
@@ -83,7 +93,7 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
     /** Testo scritto nell'elemento attivo, come digitato. */
     const type = (t) => cdp("Input.insertText", { text: t });
     const listen = (f) => listeners.push(f);
-    await steps({ js, until, shot, text, click, ram, parts, cpu, cdp, key, type, closes, listen, pid: app.pid });
+    await steps({ js, until, shot, text, click, ram, memory, cpu, cdp, key, type, closes, listen, pid: app.pid });
   } finally {
     closing = true;
     app.kill();

@@ -4,7 +4,7 @@
   "identifier": "net.maxeo.fantino",
   "build": { "frontendDist": "../../dist" },
   "app": {
-    "windows": [{ "create": false, "browserAcceleratorKeys": false, "title": "Fantino", "width": 1400, "height": 900, "theme": "Dark", "decorations": false, "shadow": true, "minWidth": 700, "minHeight": 400, "backgroundColor": "#252526" }],
+    "windows": [{ "create": false, "browserAcceleratorKeys": false, "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu-compositing --js-flags=--optimize-for-size", "title": "Fantino", "width": 1400, "height": 900, "theme": "Dark", "decorations": false, "shadow": true, "minWidth": 700, "minHeight": 400, "backgroundColor": "#252526" }],
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'" }
   },
   "bundle": {

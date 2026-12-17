@@ -406,6 +406,8 @@ select { font: inherit; color: inherit; background: var(--field); border: 1px so
 #history .rows { position: relative; }
 #history .rows > * { position: absolute; left: 0; right: 0; }
 .commit-line { display: flex; gap: 8px; align-items: center; height: 24px; padding: 0 10px; white-space: nowrap; }
+/* Testo non ancora letto: una traccia al posto del vuoto. */
+.commit-line.waiting { background: linear-gradient(#333336, #333336) no-repeat 10px 50% / 38% 7px; }
 .commit-line:hover { background: #2b2b2d; }
 .commit-line.sel { background: var(--sel); box-shadow: inset 2px 0 var(--line); }
 #history-list:focus .sel, #history .files:focus .sel { outline: 1px solid var(--line); outline-offset: -1px; }

@@ -130,6 +130,8 @@ async function steps({ js, until, cdp, type, closes }) {
     await sleep(120);
   };
   const rows = () => js(`c.rows()`);
+  /** Solo le righe in vista: quante ce ne sono fuori dipende da come ci si è arrivati. */
+  const seen = () => js(`(() => { const t = document.getElementById("tree").getBoundingClientRect(); return [...document.querySelectorAll("#tree .rows > *")].map((r) => [r.getBoundingClientRect(), r.textContent]).filter(([b]) => b.bottom > t.top && b.top < t.bottom).sort((a, b) => a[0].top - b[0].top).map(([b, n]) => Math.round(b.top) + n); })()`);
   const act = async (code, ms = 200) => { await js(code); await sleep(ms); };
   /** Apre un file dalla ricerca nei file, con Invio. */
   const openBySearch = async (text, name) => {
@@ -259,7 +261,7 @@ async function steps({ js, until, cdp, type, closes }) {
   await act(`document.getElementById("tree").scrollTop = 0`, 100);
   await js(`c.row("Riga004.cs").click()`);
   await act(`document.getElementById("tree").scrollTop = 220`, 200);
-  const before = JSON.stringify([await rows(), await js(`c.sel()`), await js(`document.getElementById("tree").scrollTop`)]);
+  const before = JSON.stringify([await seen(), await js(`c.sel()`), await js(`document.getElementById("tree").scrollTop`)]);
   await tool("btn-filter");
   check("REQ-62 campo del filtro con il cursore dentro, la scritta e la ×", (await js(`c.focused()`)) === "filter-text" && (await js(`document.getElementById("filter-text").placeholder`)) === "Filtra per nome" && (await js(`c.visible("filter-close")`)));
   check("REQ-57 «Filtra» evidenziato finché è attivo", await js(`document.getElementById("btn-filter").classList.contains("on")`));
@@ -283,7 +285,7 @@ async function steps({ js, until, cdp, type, closes }) {
   await view("solution");
   await act(`c.filter("riga01")`, 200);
   await act(`document.getElementById("filter-close").click()`, 300);
-  const after = JSON.stringify([await rows(), await js(`c.sel()`), await js(`document.getElementById("tree").scrollTop`)]);
+  const after = JSON.stringify([await seen(), await js(`c.sel()`), await js(`document.getElementById("tree").scrollTop`)]);
   check("REQ-65 la × riporta l'albero com'era: cartelle aperte, selezione, scorrimento", after === before, `${before.slice(0, 120)} / ${after.slice(0, 120)}`);
   await tool("btn-filter");
   await type("riga015");

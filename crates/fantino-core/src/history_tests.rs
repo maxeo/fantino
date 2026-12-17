@@ -65,9 +65,22 @@ fn lists_commits_with_labels() {
 fn searches_commits() {
     let r = repo("storia-cerca");
     let hash = commit(&r, "Corretta la CASSA\n\nArrotondamento à");
-    commit(&r, "Corretto il banco");
+    commit(&r, "Corretto il banco\nSeconda riga");
+    let rows = list(&r, &r.dir, Query { text: "seconda".into(), ..Query::default() }).1;
+    assert_eq!(subjects(&rows), ["Corretto il banco"]);
     let find = |text: &str| list(&r, &r.dir, Query { text: text.into(), ..Query::default() }).1.len();
     assert_eq!([find("corrett"), find("cassa rossi"), find("À arrot"), find("ANNA@example banco"), find(&hash[..9]), find("cassa banco")], [2, 1, 1, 1, 1, 0]);
+}
+
+#[test]
+fn preserves_control_characters_in_paths() {
+    let mut parser = Parser { fields: vec![], count: 5, path: vec![], paths_left: 0, words: vec![] };
+    for token in [b"\x01hash".as_slice(), b"1", b"name", b"title", b"", b"\nR100", b"\x01old", b"\nnew"] {
+        parser.add(token);
+    }
+    let mut list = List::default();
+    assert!(parser.finish(&mut list));
+    assert_eq!(row(list.record(0)).path.as_deref(), Some("\nnew"));
 }
 
 /// REQ-268: il file si segue tra i cambi di nome, anche da un progetto in una sottocartella.

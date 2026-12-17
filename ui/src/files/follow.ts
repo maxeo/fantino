@@ -15,8 +15,8 @@ export function deletionConsent(s: Session, saver: Saver) {
 
 /** REQ-225: `dirty` dice se il file ha testo non salvato; `done`, a modifiche scartate, aggiorna o chiude le schede. */
 export function prepareDiscard(s: Session, saver: Saver, c: Change, remove: (s: Session, t: Tab) => void) {
-  // Il confronto di un commit della cronologia non dipende dal file su disco.
-  const matches = (x: Tab) => x.root === s.project.root && x.path === c.path && !(x.kind === "diff" && x.commit);
+  // Solo il confronto fra due commit è indipendente dal file su disco.
+  const matches = (x: Tab) => x.root === s.project.root && x.path === c.path && !(x.kind === "diff" && x.commit && !x.commit.disk);
   const file = fileTabs(s).find(matches);
   const doc = file?.loaded && saver.dirty(file) ? saver.doc(file) : undefined;
   return { dirty: !!doc, done: async () => {
@@ -43,8 +43,13 @@ export function checkOpen(s: Session, moves: Move[]): void {
  * stesso, quindi non deve sembrare cambiato da un altro programma. */
 export function follow(t: Tab, moves: Move[], followed: Followed[]): boolean {
   const to = movedPath(t.path, moves);
-  // Un commit non cambia: il suo confronto resta com'è.
-  if (to === undefined || (t.kind === "diff" && t.commit)) return false;
+  if (to === undefined) return false;
+  // Il lato su disco segue il file, il percorso storico resta in change.
+  if (t.kind === "diff" && t.commit) {
+    if (!t.commit.disk) return false;
+    t.path = to;
+    return true;
+  }
   if (t.kind === "diff") {
     if (t.change.kind !== "added") t.change = { ...t.change, kind: "renamed", oldPath: t.change.oldPath ?? t.path };
   } else {

@@ -23,7 +23,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 | 3. Branch | pubblicato con revisione (`fc5f10c`) |
 | 4. Scarto e confronto affiancato | pubblicato con revisione (`ce6cf76`, `e3d6738`) |
 | 5. File dall'albero | pubblicato (`aae6965`), revisione pubblicata (`c97df6a`) |
-| 6. Cronologia | pubblicato su `main`, provato su Windows; revisione di Astra e prova su Ubuntu da fare |
+| 6. Cronologia | pubblicato su `main`, provato su Windows, con revisione; prova su Ubuntu da fare |
 | 7. Modifiche ad albero | solo requisiti (REQ-303, REQ-304) |
 | 8. Scrittura nel testo | solo requisiti (REQ-305 - REQ-309, REQ-273, REQ-274) |
 
@@ -53,7 +53,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
 - Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (78 casi). I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (194 test). Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Test: `cargo test -p fantino-core` (195 test). Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Flusso per blocco, con autorizzazione permanente a commit e push:
@@ -82,7 +82,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 Si riprende solo quando lo dice l'utente.
 
-1. **Blocco 6 «Cronologia»:** revisione di Astra, eventuali correzioni e prova su Ubuntu. La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
+1. **Blocco 6 «Cronologia»:** prova su Ubuntu; misura di REQ-299 con commit, pull e push nella stessa sessione; se il genitore scelto dal dettaglio è escluso dai filtri, l'elenco tiene selezionato il commit di prima (REQ-265 non dice cosa fare). La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
 2. Blocchi 7 e 8 della fase 2, poi i requisiti «(da fare)» della fase 1.
 3. Motore della fase 3: riprendere dal worktree locale.
 4. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
@@ -94,12 +94,11 @@ Si riprende solo quando lo dice l'utente.
 
 **Limiti noti:**
 - installer di Windows (`installer/setup.iss`, Inno Setup): provati installazione, aggiornamento, PATH, Fantino aperto e disinstallazione, e lo scaricamento di Git e WebView2; l'installazione vera di Git e WebView2 va ancora provata su un PC che non li ha. Si installa l'ultima versione di Git; in cima al file c'è quella di riserva, se GitHub non risponde;
-- `tools/e2e/languages.mjs` su un PC supera il limite di 200 MB (241 MB), con e senza la cronologia: causa da cercare;
-- con un repository di 130.000 commit la cronologia scorsa arriva a 183 MB, vicino al limite di 200;
+- memoria: 171 MB al massimo con la cronologia di 130.000 commit, 157 con 79 file di linguaggi diversi, sotto il limite di 200 ma sopra l'obiettivo di 150. Su Windows dipende anche da due opzioni di WebView2 in `tauri.conf.json`, spiegate in `docs/piano.md`;
+- trascinando in fretta la barra della cronologia, in circa un fotogramma su tre il testo non è ancora arrivato: al suo posto c'è una traccia grigia;
 - il rpm non è provato;
 - avviso del linker di Windows sui manifest multipli;
 - su Linux, senza `RENAME_NOREPLACE`, rinominare e spostare danno errore;
-- la memoria dopo l'uso è vicina all'obiettivo di 150 MB, sotto il limite di 200;
 - su Linux con XFCE il desktop intercetta Alt+trascinamento e Ctrl+F4.
 
 ## Regole di lavoro

@@ -171,8 +171,8 @@ fn labels(decoration: &str) -> Vec<Label> {
     }).collect()
 }
 
-/// Campi di ogni commit nel formato chiesto a Git; gli ultimi due solo per la ricerca.
-const FORMAT: &str = "--format=%x01%H%x00%at%x00%an%x00%s%x00%D";
+/// %s unisce le righe del primo paragrafo. Da %B teniamo solo la prima riga (REQ-263).
+const FORMAT: &str = "--format=%x01%H%x00%at%x00%an%x00%B%x00%D";
 
 fn read(s: &Shared, env: &Env, root: &Path, q: &Query, on: &impl Fn(Progress)) -> Result<(), String> {
     let head = output(env, root, &["rev-parse", "-q", "--verify", "HEAD"]).is_some();
@@ -186,7 +186,7 @@ fn read(s: &Shared, env: &Env, root: &Path, q: &Query, on: &impl Fn(Progress)) -
     let mut c = process::command(root, env);
     c.args(["--no-optional-locks", "--literal-pathspecs", "-c", "log.follow=false", "-c", "core.quotePath=false", "log", "-z", "--no-color", "--no-show-signature", "--encoding=UTF-8"]);
     c.args(["--decorate=full", "--decorate-refs=refs/heads", "--decorate-refs=refs/remotes", "--decorate-refs=refs/tags"]);
-    c.arg(if words.is_empty() { FORMAT.to_string() } else { format!("{FORMAT}%x00%ae%x00%B") });
+    c.arg(if words.is_empty() { FORMAT.to_string() } else { format!("{FORMAT}%x00%ae") });
     let file = q.path.is_some() && !q.folder;
     if file {
         c.args(["--follow", "--name-status", "--relative", "--no-ext-diff"]);
@@ -213,7 +213,7 @@ fn read(s: &Shared, env: &Env, root: &Path, q: &Query, on: &impl Fn(Progress)) -
             let _ = slot.as_mut().unwrap().kill();
         }
     }
-    let mut parser = Parser { fields: vec![], count: if words.is_empty() { 5 } else { 7 }, path: vec![], words };
+    let mut parser = Parser { fields: vec![], count: if words.is_empty() { 5 } else { 6 }, path: vec![], paths_left: 0, words };
     let mut reader = BufReader::with_capacity(1 << 16, out);
     let mut token = vec![];
     let (mut told, mut last) = (0, Instant::now());
@@ -225,7 +225,7 @@ fn read(s: &Shared, env: &Env, root: &Path, q: &Query, on: &impl Fn(Progress)) -
             token.pop();
         }
         // Un commit è completo quando comincia il successivo: dopo i campi può avere il percorso del file.
-        if n == 0 || (parser.full() && token.first() == Some(&1)) {
+        if n == 0 || (parser.full() && parser.paths_left == 0 && token.first() == Some(&1)) {
             complete &= parser.finish(&mut s.list.lock().unwrap());
             if n == 0 || !complete {
                 break;
@@ -253,6 +253,7 @@ struct Parser {
     count: usize,
     /// Ultimo percorso scritto dopo i campi: quello del file in quel commit.
     path: Vec<u8>,
+    paths_left: usize,
     words: Vec<String>,
 }
 
@@ -265,21 +266,28 @@ impl Parser {
         if !self.full() {
             let t = if self.fields.is_empty() { token.strip_prefix(b"\x01").unwrap_or(token) } else { token };
             self.fields.push(t.to_vec());
+        } else if self.paths_left > 0 {
+            self.paths_left -= 1;
+            self.path = token.to_vec();
         } else if !token.is_empty() {
-            // Stato e percorsi si alternano: per un file rinominato l'ultimo è quello nuovo.
-            self.path = token.strip_prefix(b"\n").unwrap_or(token).to_vec();
+            // Solo lo stato ha il prefisso di Git. Anche il nome può iniziare con un carattere di controllo.
+            self.paths_left = match token.strip_prefix(b"\n").unwrap_or(token).first() {
+                Some(b'R' | b'C') => 2,
+                _ => 1,
+            };
         }
     }
 
     /// Aggiunge il commit letto se contiene tutte le parole cercate.
     fn finish(&mut self, list: &mut List) -> bool {
         let found = self.full() && {
-            let has = |w: &String| [0, 2, 5, 6].iter().any(|i| String::from_utf8_lossy(&self.fields[*i]).to_lowercase().contains(w));
+            let has = |w: &String| [0, 2, 5, 3].iter().any(|i| String::from_utf8_lossy(&self.fields[*i]).to_lowercase().contains(w));
             self.words.iter().all(has)
         };
         let fit = !found || {
             let f = &self.fields;
-            list.push(&[&f[0], &f[1], &f[2], &f[3], &f[4], &self.path])
+            let subject = f[3].split(|b| matches!(b, b'\r' | b'\n')).next().unwrap();
+            list.push(&[&f[0], &f[1], &f[2], subject, &f[4], &self.path])
         };
         self.fields.clear();
         self.path.clear();

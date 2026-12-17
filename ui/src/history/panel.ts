@@ -32,6 +32,7 @@ export class HistoryPanel {
   private all = false;
   private of?: { path: string; folder: boolean };
   private stamp = "";
+  private stampRequest = 0;
   private timer = 0;
 
   constructor(private on: HistoryEvents) {
@@ -80,8 +81,9 @@ export class HistoryPanel {
   async changed(): Promise<void> {
     const root = this.on.root();
     if (!root || !this.open) return;
+    const request = ++this.stampRequest;
     const now = await historyStamp(root).catch(() => "");
-    if (root !== this.on.root() || !this.open || now === this.stamp) return;
+    if (request !== this.stampRequest || root !== this.on.root() || !this.open || now === this.stamp) return;
     this.load(true, now);
   }
 
@@ -141,8 +143,9 @@ export class HistoryPanel {
     file.title = file.querySelector("span")!.textContent = this.of ? `${this.of.folder ? "Cartella" : "File"}: ${this.of.path}` : "";
     if (!root) return this.commits.close();
     // Letta prima dell'elenco: un commit arrivato nel mezzo lo farà rileggere.
+    const request = ++this.stampRequest;
     if (stamp !== undefined) this.stamp = stamp;
-    else void historyStamp(root).then((s) => { if (root === this.on.root()) this.stamp = s; }, () => {});
+    else void historyStamp(root).then((s) => { if (request === this.stampRequest && root === this.on.root()) this.stamp = s; }, () => {});
     this.commits.open(root, { all: this.all, path: this.of?.path ?? null, folder: !!this.of?.folder, text: this.find.value }, keep);
   }
 

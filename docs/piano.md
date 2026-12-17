@@ -131,6 +131,8 @@ Strumenti: `tools/bench/general.mjs` per tempi e RAM, `tools/e2e/razor.mjs` per 
 
 Dopo l'ottimizzazione, nelle stesse prove: memoria privata tra 105 e 150 MB, cambio di progetto in 0,07-0,3 s, CPU da fermo circa 0,1 s al minuto dopo l'assestamento iniziale. Le opzioni sperimentali di WebView2 fanno risparmiare solo 5-10 MB e non vengono usate.
 
+Dal 17/12/2026 su Windows se ne usano due, in `tauri.conf.json`: `--disable-gpu-compositing` (la pagina si compone senza scheda grafica) e `--js-flags=--optimize-for-size`. Dopo file, ricerche e cronologia di 130.000 commit scorsa tutta, il picco passa da 243 a 164 MB; con una pagina grande come uno schermo 4K da circa 270 a 191 MB. Scorrimento e CPU restano uguali. Se una versione futura di WebView2 le ignorasse, cambierebbe solo la memoria.
+
 ## 6. Rischi
 
 | Rischio | Come lo gestiamo |

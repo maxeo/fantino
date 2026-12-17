@@ -131,7 +131,7 @@ export class Files {
     else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, commit, scroll: undefined }));
     if (this.mounted === t) this.mounted = undefined;
     await this.activate(t);
-    if (this.mounted === t) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
+    if (this.mounted === t && t.change === change && t.commit === commit) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
   }
 
   async activate(t: Tab, line?: number, endLine?: number, restoring = false): Promise<void> {

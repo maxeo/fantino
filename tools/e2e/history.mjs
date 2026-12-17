@@ -69,7 +69,7 @@ const HELPERS = `
   window.qs = (s) => document.querySelector(s);
   window.say = () => qs("#status").textContent;
   window.open9 = () => !qs("#history").hidden;
-  window.lines = () => [...document.querySelectorAll("#history-list .commit-line")].filter((l) => l.querySelector(".subject")).sort((a, b) => a.dataset.at - b.dataset.at);
+  window.lines = () => [...document.querySelectorAll("#history-list .commit-line")].filter((l) => !l.classList.contains("waiting")).sort((a, b) => a.dataset.at - b.dataset.at);
   window.subjects = () => lines().map((l) => l.querySelector(".subject").textContent);
   window.line = (s) => lines().find((l) => l.querySelector(".subject").textContent === s);
   window.selLine = () => qs("#history-list .sel .subject")?.textContent ?? "";
@@ -85,12 +85,12 @@ const HELPERS = `
   window.copied = ""; navigator.clipboard.writeText = (t) => { copied = t; return Promise.resolve(); };
 `;
 
-async function measure({ js, until, key, ram, parts }) {
+async function measure({ js, until, key, memory }) {
   const total = Number(git("rev-list", "--count", "HEAD"));
   const limit = (name, ms, max) => check(`REQ-298 ${name}: ${Math.round(ms)} ms (limite ${max})`, ms <= max);
   const timed = async (start, done) => Number(await js(`(async () => { const t = performance.now(); ${start}; while (!(${done})) await new Promise(requestAnimationFrame); return performance.now() - t; })()`));
   await until(`!!row("Changelog")`);
-  console.log("memoria all'avvio", JSON.stringify(ram()));
+  console.log("memoria all'avvio", memory().text);
   // Le attività di REQ-173: file in schede e ricerche.
   for (const f of ["Changelog", "Makefile", "README.md", "configure"]) {
     await js(`row("${f}").querySelector(".label").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
@@ -105,7 +105,7 @@ async function measure({ js, until, key, ram, parts }) {
     await sleep(1500);
     await key("Escape");
   }
-  console.log("memoria dopo file e ricerche", JSON.stringify(ram()));
+  console.log("memoria dopo file e ricerche", memory().text);
   limit("prime righe", await timed(`qs("#strip-history").click()`, `lines().length > 5`), 1000);
   const list = `qs("#history-list")`;
   // Altezza di tutto l'elenco: 24 pixel a riga.
@@ -122,14 +122,18 @@ async function measure({ js, until, key, ram, parts }) {
   limit("cronologia di un file", await timed(`pickMenu("Mostra cronologia")`, `lines().length > 5 && !document.querySelector("#history-list mark")`), 2000);
   await js(`qs("#history-file button").click()`);
   await until(`${list}.scrollHeight === ${total} * 24`);
-  await js(`(async () => { const l = ${list}; for (let y = 0; y < l.scrollHeight; y += 60000) { l.scrollTop = y; await new Promise((r) => setTimeout(r, 25)); } l.scrollTop = 1e9; })()`);
+  // Barra trascinata: un fotogramma è vuoto se nessuna riga in vista ha il testo.
+  const blank = await js(`(async () => { const l = ${list}; let seen = 0, empty = 0; for (let y = 0; y < l.scrollHeight; y += 20000) { l.scrollTop = y; await new Promise(requestAnimationFrame); seen++; const b = l.getBoundingClientRect(); if (!document.elementFromPoint(b.left + 60, b.top + b.height / 2)?.closest(".commit-line:not(.waiting)")) empty++; } l.scrollTop = 1e9; return Math.round((empty / seen) * 100); })()`);
+  console.log(`barra trascinata: ${blank}% dei fotogrammi senza testo`);
+  const peak = memory();
   await sleep(3000);
-  console.log("memoria con la cronologia scorsa", JSON.stringify(ram()), JSON.stringify(parts()));
-  const used = Number(/(\d+) MB privati/.exec(ram())[1]);
-  check(`REQ-299 memoria: ${used} MB (limite 200)`, used < 200);
+  const settled = memory();
+  console.log("memoria con la cronologia scorsa", settled.text);
+  check(`REQ-299 memoria appena scorsa: ${peak.text}`, peak.ok);
+  check("REQ-299 memoria dopo la pausa", settled.ok, settled.text);
   await js(`qs("#strip-history").click()`);
   await sleep(3000);
-  console.log("memoria a pannello chiuso", JSON.stringify(ram()));
+  console.log("memoria a pannello chiuso", memory().text);
 }
 
 const run = { out, recent: [], data: join(base, "dati") };

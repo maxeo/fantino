@@ -112,7 +112,6 @@ function check(name, ok, detail = "") {
   console.log(`${ok ? "OK  " : "NO  "} ${name}${ok || !detail ? "" : `: ${detail}`}`);
   if (!ok) failed++;
 }
-const mb = (s) => Number(/([\d.,]+) MB privati/.exec(s)?.[1].replace(/[.,]/g, "") ?? NaN);
 
 /** Aiuti nella pagina e apertura di un file dalla ricerca per nome. */
 async function prepare({ js, until, key, cdp }) {
@@ -170,7 +169,7 @@ async function prepare({ js, until, key, cdp }) {
 }
 
 await launchApp({ repo, out: shots, data: join(base, "dati") }, async (p) => {
-  const { js, until, key, cdp, shot, ram, text } = p;
+  const { js, until, key, cdp, shot, memory, text } = p;
   const open = await prepare(p);
 
   // REQ-187: all'avvio solo i pezzi della pagina, nessun linguaggio.
@@ -178,7 +177,7 @@ await launchApp({ repo, out: shots, data: join(base, "dati") }, async (p) => {
   await sleep(500);
   const early = (await js(`t.scripts()`)).filter((n) => !startup.includes(n));
   check("REQ-187 all'avvio nessun pezzo di linguaggio caricato", early.length === 0 && startup.length > 0, early.join(", "));
-  const before = await ram();
+  const before = memory().text;
   console.log("     memoria all'avvio:", before);
 
   const spanColor = (sel, word) => `[...document.querySelectorAll(${JSON.stringify(sel)})].some((s) => s.textContent === ${JSON.stringify(word)} && getComputedStyle(s).color === ${JSON.stringify(O)})`;
@@ -259,13 +258,13 @@ await launchApp({ repo, out: shots, data: join(base, "dati") }, async (p) => {
     if (name === "esempio.rs") await shot("linguaggi-rust");
     if (name === "esempio.toml") await shot("linguaggi-toml");
     if (name === "esempio.tsx") await shot("linguaggi-tsx");
-    if (i === 12) middle = await ram();
+    if (i === 12) middle = memory().text;
   }
   console.log("     tempi dei linguaggi scaricati al primo uso:\n       " + frames.join("\n       "));
-  const after = await ram();
+  const after = memory();
   console.log("     memoria dopo 13 file di linguaggi diversi:", middle);
-  console.log(`     memoria dopo ${SAMPLES.length} file:`, after);
-  check("REQ-173 memoria sotto 200 MB dopo aver aperto i linguaggi", mb(after) < 200, after);
+  console.log(`     memoria dopo ${SAMPLES.length} file:`, after.text);
+  check("REQ-173 memoria dopo aver aperto i linguaggi", after.ok, after.text);
   check("nessun errore nella pagina", (await js(`errors.length`)) === 0, await js(`errors.join()`));
   console.log("     barra di stato:", await text("#status"));
 });
