@@ -151,7 +151,7 @@ await launchApp({ repo, out, recent: [repo, other], data }, async ({ js, until, 
 
   // REQ-217, REQ-219: un hook rifiuta; messaggio e scelta restano, «Dettagli» ha il testo dell'hook.
   const hooks = join(repo, ".git", "hooks");
-  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\necho 'controllo: manca la licenza' >&2\nexit 1\n");
+  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\necho 'controllo: manca la licenza' >&2\nexit 1\n", { mode: 0o755 });
   write(repo, "c.txt", "c cambiato\n");
   write(repo, "d.txt", "d cambiato\n");
   await until(`!!rowOf("c.txt") && !!rowOf("d.txt")`);
@@ -170,7 +170,7 @@ await launchApp({ repo, out, recent: [repo, other], data }, async ({ js, until, 
   check("REQ-193 il riquadro si chiude con ×", await js(`qs("#alert").hidden`));
 
   // REQ-214: l'hook cambia il file durante il commit.
-  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\necho aggiunta >> c.txt\n");
+  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\necho aggiunta >> c.txt\n", { mode: 0o755 });
   await js(`qs("#status").textContent = ""; qs("#commit-run").click()`);
   await until(`say().includes("durante il commit")`);
   check("REQ-214 file cambiato durante il commit", (await js(`say()`)).includes("c.txt è cambiato durante il commit: controlla la cronologia"), await js(`say()`));
@@ -242,7 +242,7 @@ await launchApp({ repo, out, recent: [repo, other], data }, async ({ js, until, 
   rmSync(join(repo, ".git", "index.lock"));
 
   // REQ-297, REQ-192, REQ-216: hook lento; l'interfaccia resta utilizzabile, si cambia progetto.
-  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nsleep 6\n");
+  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nsleep 6\n", { mode: 0o755 });
   await js(`window.stop = lag()`);
   check("REQ-192 doppio clic bloccato già durante il salvataggio", await js(`(() => { qs("#commit-run").click(); return qs("#commit-run").disabled; })()`));
   await js(`qs("#status").textContent = ""; qs("#commit-run").click()`);
@@ -281,7 +281,7 @@ await launchApp({ repo, out, recent: [repo, other], data }, async ({ js, until, 
   check("nessun errore nella pagina", (await js(`errors.length`)) === 0, await js(`errors.join()`));
 
   // REQ-201: chiudendo durante un commit si attende la fine, poi la finestra si chiude da sola.
-  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nsleep 3\n");
+  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nsleep 3\n", { mode: 0o755 });
   await commitWith(js, type, "Prima della chiusura");
   await until(`!qs("#gitop").hidden`);
   await js(`qs("#win-close").click()`);
