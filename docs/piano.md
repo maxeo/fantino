@@ -18,8 +18,9 @@ Il codice è scritto in buona parte da agenti, quindi contano soprattutto la let
 | Piattaforme | Windows, Linux e, in seguito, Mac |
 | Tema | Darcula Solid, con i colori presi dal tema di Rider |
 | Aspetto | Scorciatoie e disposizione di Rider, interfaccia più essenziale, testi in italiano |
+| Lingua del codice | In inglese il codice e la sua struttura: nomi di cartelle e file, identificatori, nomi dei test, script e pipeline, anche negli strumenti di prova e nei progetti finti usati dalle prove. In italiano i testi dell'interfaccia, i commenti, i messaggi di commit e i documenti (requisiti, piano, guida, README) |
 | Albero file | Doppia vista come in Rider: soluzione e cartelle |
-| Scrittura | Poca: niente completamento né errori in tempo reale |
+| Scrittura | Poca: completamento delle sole parole chiave del linguaggio, niente errori in tempo reale |
 | Git | Stato, diff, commit, fetch, pull, push, branch, cronologia, blame |
 | NuGet | Cercare, installare, rimuovere, aggiornare, pre-release, più repo insieme |
 | Debug | Prima avvio con debugger attaccato, poi breakpoint |
