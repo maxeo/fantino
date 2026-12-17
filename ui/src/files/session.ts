@@ -127,10 +127,13 @@ export class Files {
     const s = this.s;
     if (!s || this.missing) return;
     let t = s.tabs.find((x): x is DiffTab => x.kind === "diff");
+    // Scegliendo di nuovo il confronto mostrato il testo resta dov'è e si aggiorna solo se è cambiato.
+    const same = !!t && this.mounted === t && t.root === root && t.path === change.path && t.commit?.hash === commit?.hash && t.commit?.parent === commit?.parent && t.commit?.disk === commit?.disk;
     if (t) Object.assign(t, { root, path: change.path, change, project, commit, scroll: undefined });
     else s.tabs.push((t = { kind: "diff", root, path: change.path, change, project, commit, scroll: undefined }));
-    if (this.mounted === t) this.mounted = undefined;
+    if (this.mounted === t && !same) this.mounted = undefined;
     await this.activate(t);
+    if (same) await this.showDiff(t, true);
     if (this.mounted === t && t.change === change && t.commit === commit) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
   }
 

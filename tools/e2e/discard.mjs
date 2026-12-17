@@ -104,6 +104,13 @@ await launchApp({ repo, out, recent: [repo], data }, async ({ js, until, key, ty
   await js(`row("Cassa.cs").click()`);
   await until(`!!qs("#editor .cm-deletedChunk")`);
   check("REQ-228 due pulsanti, all'inizio «Unificato»", await js(`!qs("#diffmodes").hidden && mode("Unificato").classList.contains("on") && !mode("Affiancato").classList.contains("on")`));
+  // REQ-90: il confronto già mostrato non si ricarica.
+  await sleep(300);
+  await js(`window.redraws = 0; window.watch = new MutationObserver((l) => (redraws += l.length)); watch.observe(qs("#content"), { childList: true, subtree: true }); qs("#status").textContent = ""; row("Cassa.cs").click()`);
+  await until(`say().startsWith("Differenze")`);
+  await sleep(200);
+  check("REQ-90 un altro clic sullo stesso file non ricarica il confronto unificato", (await js(`redraws`)) === 0, `${await js(`redraws`)} cambiamenti`);
+  await js(`watch.disconnect()`);
   await js(`mode("Affiancato").click()`);
   await until(`!!side("a") && !!side("b")`);
   await until(`!!side("b").querySelector(".cm-changedLine")`);
@@ -126,6 +133,13 @@ await launchApp({ repo, out, recent: [repo], data }, async ({ js, until, key, ty
   check("spostando un lato in orizzontale si sposta l'altro", await js(`side("b").querySelector(".cm-scroller").scrollLeft === 12`));
   await shot("scarto-affiancato");
   const before = await js(`side("b").querySelectorAll(".cm-collapsedLines").length`);
+  // REQ-90: il confronto già mostrato non si ricarica.
+  await sleep(300);
+  await js(`window.redraws = 0; window.watch = new MutationObserver((l) => (redraws += l.length)); watch.observe(qs("#content"), { childList: true, subtree: true }); qs("#status").textContent = ""; row("Cassa.cs").click()`);
+  await until(`say().startsWith("Differenze")`);
+  await sleep(200);
+  check("REQ-90 un altro clic sullo stesso file non ricarica il confronto affiancato", (await js(`redraws`)) === 0, `${await js(`redraws`)} cambiamenti`);
+  await js(`watch.disconnect()`);
   await js(`side("a").querySelector(".cm-collapsedLines").click()`);
   await sleep(150);
   check("REQ-229 le parti ripiegate si riaprono insieme", await js(`side("b").querySelectorAll(".cm-collapsedLines").length === ${before - 1} && side("a").querySelectorAll(".cm-collapsedLines").length === ${before - 1}`));
