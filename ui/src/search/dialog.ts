@@ -35,7 +35,8 @@ export class SearchDialog {
   private scopeButtons = [...this.dialog.querySelectorAll<HTMLButtonElement>("[data-scope]")];
 
   /** `scopes`: progetto .NET e cartella dell'elemento scelto nell'albero o della scheda attiva. */
-  constructor(private root: () => string, private open: (path: string, line: number, endLine: number) => void, private readScopes: () => Scopes) {
+  /** `tabText`: testo di una scheda aperta del file, che l'anteprima mostra al posto del disco (REQ-515). */
+  constructor(private root: () => string, private open: (path: string, line: number, endLine: number) => void, private readScopes: () => Scopes, private tabText: (path: string) => string | undefined) {
     this.rows.className = "rows";
     this.list.append(this.rows);
     this.list.addEventListener("scroll", () => this.draw());
@@ -260,7 +261,7 @@ export class SearchDialog {
     // Scorrendo in fretta si legge solo il file su cui ci si ferma.
     await new Promise((ok) => setTimeout(ok, PREVIEW));
     if (this.hits[this.current] !== h) return;
-    const text = await readFile(this.root(), h.path).catch(String);
+    const text = this.tabText(h.path) ?? await readFile(this.root(), h.path).catch(String);
     if (this.hits[this.current] === h) (this.preview ??= new Viewer($("preview"))).show(h.path, text, h.line, h.endLine, navigationExtension(h.path));
   }
 }

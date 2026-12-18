@@ -31,6 +31,12 @@ var d = $$"""Raw {{prezzo.Valore}} {Testo}""";
     assert_eq!(names(src), ["var", "a", "var", "b", "ordine", "Totale", "Calcola", "var", "c", "cliente", "Nome", "cliente", "Cognome", "var", "d", "prezzo", "Valore"]);
 }
 
+/// REQ-520: `@"""` apre una stringa verbatim che comincia con `"`, non una raw.
+#[test]
+fn verbatim_string_starting_with_a_quote() {
+    assert_eq!(names(r#"var a = @"""Uno" + Due; var b = @"" + Tre;"#), ["var", "a", "Due", "var", "b", "Tre"]);
+}
+
 /// REQ-522: il codice di tutti i rami di `#if` è codice; le righe delle direttive no.
 #[test]
 fn reads_all_if_branches() {

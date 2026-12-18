@@ -215,9 +215,9 @@ export class Files {
     return this.mounted && !this.editor.current.dom.closest("[hidden]") ? this.editor.current : undefined;
   }
 
-  navigationTexts(): [string, string][] {
-    return this.s ? this.textsOf(this.s).filter((t) => /\.cs$/i.test(t.path) && (this.saver.dirty(t) || t === this.mounted && t.live))
-      .map((t) => [t.path, this.saver.doc(t).toString()]) : [];
+  /** Testo delle schede non salvate o mostrate, come lo vede l'utente (REQ-515); escluse quelle con una nota (REQ-535). */
+  tabTexts(): Map<string, string> {
+    return new Map(this.s ? this.textsOf(this.s).filter((t) => !t.note && (this.saver.dirty(t) || t === this.mounted && t.live)).map((t) => [t.path, this.saver.doc(t).toString()]) : []);
   }
 
   get reopenable(): boolean {

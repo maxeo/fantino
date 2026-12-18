@@ -24,6 +24,15 @@ export class VisitedPositions {
     if (project) this.remember(project.path, position(view, path, head));
   }
 
+  /** Aggiorna la posizione corrente senza cancellare le successive, prima di Indietro e Avanti (REQ-575, REQ-576). */
+  update(path: string, view: EditorView): void {
+    const project = this.project();
+    const trail = project && this.trails.get(project.path);
+    const current = trail?.places[trail.at];
+    if (current?.path === path) Object.assign(current, position(view, path));
+    else this.record(path, view);
+  }
+
   forget(project: string): void {
     this.trails.delete(project);
   }

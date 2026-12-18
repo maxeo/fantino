@@ -23,19 +23,24 @@ const CONTEXTUAL: &[&str] = &[
 ];
 
 impl Index {
-    /// Indice con i file non salvati al posto di quelli su disco; senza differenze è l'indice stesso.
+    /// Indice con i file non salvati al posto di quelli su disco; senza differenze è l'indice stesso. Un testo oltre il
+    /// limite di REQ-535 resta fuori anche se arriva da una scheda.
     pub(crate) fn view<'a>(&'a self, unsaved: &Unsaved, current: &str) -> Cow<'a, Index> {
         let navigable = |p: &str| matches!(Lang::of(p), Some(Lang::Cs | Lang::Razor | Lang::Cshtml));
-        let mut need: Vec<(String, String)> = vec![];
-        for (p, t) in unsaved {
-            let same = self.file(p).is_some_and(|i| self.files[i as usize].hash == file::text_hash(t));
-            if navigable(p) && !same {
-                need.push((p.clone(), t.clone()));
+        let mut need: Vec<(String, Option<String>)> = vec![];
+        for (p, t) in unsaved.iter().filter(|(p, _)| navigable(p)) {
+            let t = file::unsaved(t);
+            let same = self.file(p).is_some_and(|i| {
+                let f = &self.files[i as usize];
+                t.as_ref().map_or(f.state == State::TooBig, |t| f.state == State::Ok && f.hash == file::text_hash(t))
+            });
+            if !same {
+                need.push((p.clone(), t));
             }
         }
         if navigable(current) && self.file(current).is_none() && !unsaved.contains_key(current) {
             if let Some(t) = std::fs::read(self.root.join(current)).ok().and_then(|b| file::decode(&b).ok()) {
-                need.push((current.to_string(), t));
+                need.push((current.to_string(), Some(t)));
             }
         }
         if need.is_empty() {
@@ -44,8 +49,10 @@ impl Index {
         let mut v = self.clone();
         for (p, t) in need {
             let lang = Lang::of(&p).unwrap_or(Lang::Cs);
-            let parsed = file::parse(&p, lang, &t);
-            v.insert(&p, (t.len() as u64, 0, file::text_hash(&t)), lang, State::Ok, parsed);
+            match t {
+                Some(t) => v.insert(&p, (t.len() as u64, 0, file::text_hash(&t)), lang, State::Ok, file::parse(&p, lang, &t)),
+                None => v.insert(&p, (file::MAX_SIZE + 1, 0, 0), lang, State::TooBig, file::Parsed::default()),
+            }
         }
         v.link();
         Cow::Owned(v)
@@ -122,7 +129,7 @@ impl Ctx<'_, '_> {
 
     pub(crate) fn lookup(&self, texts: &Texts, off: u32) -> Lookup {
         let Some((at, name, _)) = self.what(off) else { return Lookup::none(NOT_CODE) };
-        let found = self.to_lookup(texts, at, &name);
+        let found = self.to_lookup(texts, at, &name).checked(|| self.absent_message(&name));
         // Una parola chiave contestuale senza dichiarazione è usata come parola chiave, quindi non è un nome (REQ-523).
         match &found {
             Lookup::None { message } if CONTEXTUAL.contains(&name.as_str()) && message.starts_with("Nessuna dichiarazione di ") => Lookup::none(NOT_CODE),

@@ -361,8 +361,8 @@ impl Ctx<'_, '_> {
         if !ext.is_empty() {
             let exact = ext.iter().all(|&(_, ok)| ok) && ext.len() == 1;
             let list: Vec<D> = ext.into_iter().map(|(d, _)| d).collect();
-            let (list, distinct) = self.filter_call(list, open, true);
-            if exact && !distinct && list.len() == 1 {
+            let (list, doubt) = self.filter_call(list, open, true);
+            if exact && doubt.is_none() && list.len() == 1 {
                 return Hit::Decls(Found::certain(list));
             }
             return Hit::Decls(Found::possible(list, R_EXT));

@@ -2,6 +2,7 @@
 use fantino_core::{files, nav::{self, Index, Lookup, Throttle, Unsaved}};
 use serde::{Deserialize, Serialize};
 use std::{
+    panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}, mpsc},
     thread,
@@ -10,7 +11,13 @@ use std::{
 use tauri::{AppHandle, Emitter, State};
 
 const SETTLE: Duration = Duration::from_millis(300);
+/// Una scansione completa chiesta di continuo, per esempio da un agente che crea file, parte comunque entro 2 s.
+const SCAN_LIMIT: Duration = Duration::from_secs(2);
+/// Una richiesta aspetta gli aggiornamenti dei file in corso al massimo 1 s (REQ-531, REQ-593).
+const WAIT_LIMIT: Duration = Duration::from_secs(1);
 const SAVE_DELAY: Duration = Duration::from_secs(1);
+const CANCELLED: &str = "Richiesta annullata";
+const FAILED: &str = "Errore interno della navigazione: riprova dopo aver salvato il file";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +47,7 @@ enum Work {
     Changed(u64, PathBuf, Vec<String>, bool, bool),
     Saved(u64, PathBuf, String),
     Query(u64, PathBuf, Query),
+    Cancel,
 }
 
 pub struct Navigation {
@@ -93,6 +101,7 @@ pub fn indexed_path(path: &str) -> bool {
 #[tauri::command]
 pub fn nav_cancel(nav: State<Navigation>, id: u64) {
     nav.latest.fetch_max(id, Relaxed);
+    let _ = nav.work.send(Work::Cancel);
 }
 
 #[tauri::command]
@@ -117,10 +126,13 @@ struct Project {
     listed: Vec<String>,
     changes: Throttle,
     scan_at: Option<Instant>,
+    /// Prima richiesta della scansione in attesa, per il limite di `SCAN_LIMIT`.
+    scan_from: Option<Instant>,
     save_at: Option<Instant>,
     saved: Vec<String>,
     warned: bool,
-    queries: Vec<Query>,
+    /// Solo l'ultima richiesta, con l'ora di arrivo: le precedenti ricevono subito «annullata».
+    query: Option<(Query, Instant)>,
 }
 
 impl Project {
@@ -155,14 +167,25 @@ impl Project {
             }
         };
         Some(Self {
-            epoch, root, dir, index, listed, changes: Throttle::default(), scan_at: None, save_at,
-            saved: vec![], warned: false, queries: vec![],
+            epoch, root, dir, index, listed, changes: Throttle::default(), scan_at: None, scan_from: None, save_at,
+            saved: vec![], warned: false, query: None,
         })
     }
 
     fn deadline(&self) -> Option<Instant> {
-        let update = self.scan_at.or_else(|| self.changes.next());
-        [update, self.save_at].into_iter().flatten().min()
+        let waiting = self.query.as_ref().map(|(_, since)| *since + WAIT_LIMIT);
+        [self.scan_at, self.changes.next(), self.save_at, waiting].into_iter().flatten().min()
+    }
+
+    fn scan_later(&mut self, now: Instant) {
+        let first = *self.scan_from.get_or_insert(now);
+        self.scan_at = Some((now + SETTLE).min(first + SCAN_LIMIT));
+    }
+
+    fn replace_query(&mut self, query: Option<Query>) {
+        if let Some((old, _)) = std::mem::replace(&mut self.query, query.map(|q| (q, Instant::now()))) {
+            let _ = old.reply.send(Lookup::none(CANCELLED));
+        }
     }
 
     fn matches(&self, epoch: u64, root: &Path) -> bool {
@@ -179,24 +202,24 @@ impl Project {
         self.listed.get(first).is_some_and(|p| p.starts_with(&prefix)) && !self.root.join(path).is_dir()
     }
 
+    /// Scansione completa quando scade; altrimenti i file cambiati, anche mentre la scansione aspetta.
     fn update(&mut self, current: &AtomicU64) {
         let now = Instant::now();
         let cancel = || current.load(Relaxed) != self.epoch;
         let changed = if self.scan_at.is_some_and(|at| at <= now) {
             self.scan_at = None;
+            self.scan_from = None;
             self.changes = Throttle::default();
             self.saved.clear();
             self.listed = files::list(&self.root);
             self.index.refresh(&self.listed, &cancel)
-        } else if self.scan_at.is_none() {
+        } else {
             let paths = self.changes.due(now);
             self.saved.extend(paths);
             self.saved.sort_unstable();
             self.saved.dedup();
             let paths = std::mem::take(&mut self.saved);
             if paths.is_empty() { None } else { self.index.update(&paths, &cancel) }
-        } else {
-            None
         };
         if changed.is_some_and(|n| n > 0) {
             self.save_at = Some(now + SAVE_DELAY);
@@ -212,17 +235,22 @@ impl Project {
         }
     }
 
+    /// Risponde all'ultima richiesta quando i file in corso di aggiornamento sono letti, o dopo `WAIT_LIMIT`. Un errore
+    /// del motore risponde con un messaggio e non ferma il thread dell'indice.
     fn answer(&mut self, latest: &AtomicU64) {
-        if self.scan_at.is_some() || self.changes.next().is_some() {
+        let Some((_, since)) = &self.query else { return };
+        if self.changes.next().is_some() && since.elapsed() < WAIT_LIMIT {
             return;
         }
-        for Query { id, at, mut unsaved, reply } in self.queries.drain(..) {
-            if id != latest.load(Relaxed) {
-                continue;
-            }
-            unsaved.retain(|p, _| (p == &at.path || self.listed.binary_search(p).is_ok()) && indexed_path(p));
-            let _ = reply.send(self.index.declaration(&at.path, at.line, at.column, &unsaved));
+        let Some((Query { id, at, mut unsaved, reply }, _)) = self.query.take() else { return };
+        if id != latest.load(Relaxed) {
+            let _ = reply.send(Lookup::none(CANCELLED));
+            return;
         }
+        unsaved.retain(|p, _| (p == &at.path || self.listed.binary_search(p).is_ok()) && indexed_path(p));
+        let index = &self.index;
+        let found = panic::catch_unwind(AssertUnwindSafe(|| index.declaration(&at.path, at.line, at.column, &unsaved)));
+        let _ = reply.send(found.unwrap_or_else(|_| Lookup::none(FAILED)));
     }
 }
 
@@ -255,11 +283,10 @@ fn run(app: &AppHandle, data: &Path, rx: mpsc::Receiver<Work>, current: &AtomicU
                     if let Some(p) = active.as_mut().filter(|p| p.matches(epoch, &root)) {
                         let now = Instant::now();
                         let new_or_removed = structure && paths.iter().any(|path| p.file_list_changed(path));
-                        let mut known = paths.iter().filter(|path| indexed_path(path) && p.listed.binary_search(path).is_ok()).peekable();
-                        if full || new_or_removed || p.scan_at.is_some() && known.peek().is_some() {
-                            p.scan_at = Some(now + SETTLE);
+                        if full || new_or_removed {
+                            p.scan_later(now);
                         }
-                        for path in known {
+                        for path in paths.iter().filter(|path| indexed_path(path) && p.listed.binary_search(path).is_ok()) {
                             p.changes.touch(path, now);
                         }
                     }
@@ -271,14 +298,21 @@ fn run(app: &AppHandle, data: &Path, rx: mpsc::Receiver<Work>, current: &AtomicU
                 }
                 Work::Query(epoch, root, query) => {
                     if let Some(p) = active.as_mut().filter(|p| p.matches(epoch, &root)) {
-                        p.queries.push(query);
+                        p.replace_query(Some(query));
+                    }
+                }
+                Work::Cancel => {
+                    if let Some(p) = active.as_mut().filter(|p| p.query.as_ref().is_some_and(|(q, _)| q.id < latest.load(Relaxed))) {
+                        p.replace_query(None);
                     }
                 }
                 Work::Open(..) => {}
             }
         }
         if let Some(p) = active.as_mut().filter(|p| p.epoch == current.load(Relaxed)) {
-            p.update(current);
+            if panic::catch_unwind(AssertUnwindSafe(|| p.update(current))).is_err() {
+                let _ = app.emit("nav-index", Notice { root: &p.root, progress: None, message: Some(FAILED) });
+            }
             p.answer(latest);
             if p.save_at.is_some_and(|at| at <= Instant::now()) {
                 p.save(app);

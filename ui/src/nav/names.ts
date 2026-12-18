@@ -3,6 +3,8 @@ import type { Text } from "@codemirror/state";
 type Name = { from: number; to: number };
 type Cursor = { at: number };
 const reserved = new Set("abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while".split(" "));
+// Parentesi dopo `new`, `this` o `base`, anche con un commento in mezzo come `new /* c */ (`.
+const paren = /(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*\(/y;
 const close = (text: string, from: number, end: string) => {
   const at = text.indexOf(end, from);
   return at < 0 ? text.length : at + end.length;
@@ -28,7 +30,8 @@ function* scan(text: string, cursor: Cursor, hole = 0): Generator<Name> {
     } else if (hole && "([{".includes(token)) depth++;
     else if (hole && ")]}".includes(token)) depth = Math.max(0, depth - 1);
     else if (/^[@\p{L}_]/u.test(token)) {
-      const constructor = /^(new|this|base)$/.test(token) && /^\s*\(/.test(text.slice(cursor.at))
+      paren.lastIndex = cursor.at;
+      const constructor = /^(new|this|base)$/.test(token) && paren.test(text)
         && (token === "new" || /:\s*$/.test(text.slice(0, m.index)));
       if (!reserved.has(token) || constructor) yield { from: m.index, to: cursor.at };
     }
@@ -36,6 +39,11 @@ function* scan(text: string, cursor: Cursor, hole = 0): Generator<Name> {
 }
 
 function* literal(text: string, cursor: Cursor, quote: string, verbatim: boolean, dollars: number): Generator<Name> {
+  // `@"""a"` è verbatim e comincia con una virgoletta raddoppiata: solo senza `@` tre virgolette aprono una raw.
+  if (verbatim && quote.length >= 3) {
+    cursor.at -= quote.length - 1;
+    quote = '"';
+  }
   const raw = quote.length >= 3;
   if (raw && !dollars) {
     cursor.at = close(text, cursor.at, quote);

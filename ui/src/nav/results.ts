@@ -70,11 +70,11 @@ export function showResults(host: HTMLElement, anchor: { left: number; top: numb
       const where = span("nav-location", `${fileName(t.path)} · ${t.line}`);
       const code = document.createElement("code");
       if (t.mark) {
+        // Indici in unità UTF-16, come le stringhe JavaScript.
         const [from, to] = t.mark;
         const mark = document.createElement("mark");
-        const chars = [...t.text];
-        mark.textContent = chars.slice(from, to).join("");
-        code.append(chars.slice(0, from).join(""), mark, chars.slice(to).join(""));
+        mark.textContent = t.text.slice(from, to);
+        code.append(t.text.slice(0, from), mark, t.text.slice(to));
       } else code.textContent = t.text;
       row.title = [kind, t.path, t.reason].filter(Boolean).join(" · ");
       row.append(icon, where, code, span("nav-container", [t.project, t.container].filter(Boolean).join(" · ")));

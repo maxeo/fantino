@@ -62,8 +62,8 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
   2. `CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --release --target-dir target/<nome>`.
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
-- Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (79 casi). I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (213 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (80 casi). I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
+- Test: `cargo test -p fantino-core` (216 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Prove su Ubuntu: si usa la build della CI (`fantino-linux`, versione portatile) e un driver diverso da `tools/driver.mjs`, basato su WebKitWebDriver; la sua copia stabile è `~/fantino-tools/driver-linux.mjs` in WSL. Non sovrascriverlo con quello del repository, che usa CDP e vale solo per Windows. Le prove `file`, `discard` e `search` usano `powershell` o `cmd` e non girano su Linux.

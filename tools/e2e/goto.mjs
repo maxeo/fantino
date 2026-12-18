@@ -1,6 +1,6 @@
 // Navigazione C# nella finestra reale, con progetto, dati e schermate temporanei.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launchApp, sleep } from "../driver.mjs";
@@ -29,6 +29,15 @@ function project(folder) {
   write("Second.cs", "namespace Sample;\nclass Second { public int Value; }\n");
   write("Other.txt", "Target Count\n");
   write("Long.cs", "namespace Sample;\n" + "// riga\n".repeat(60));
+  // Fine riga CRLF e lettere accentate: le posizioni del disco e della scheda devono coincidere.
+  write("Crlf.cs", "namespace Sample;\r\nclass Età { public static int Così; }\r\nclass Usa { int F() => Età.Così; }\r\n");
+  write("Lex.cs", [
+    "namespace Sample;",
+    "class Lex {",
+    '    string A() => @"""tra virgolette" + Target.Count;',
+    "    object B() => new /* c */ ();",
+    "}",
+  ].join("\n"));
   return write;
 }
 
@@ -199,6 +208,31 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await key("ArrowRight", { ctrl: true, alt: true });
   await until(`line() === "62"`);
   console.log("OK posizioni visitate dopo Ctrl+Fine");
+
+  // REQ-576: Indietro su un file accorciato fuori da Fantino porta all'ultima riga; Avanti non perde le successive.
+  await open("Other.txt");
+  write("Long.cs", "namespace Sample;\n// corto\n// corto\n// corto\n");
+  await sleep(400);
+  await key("ArrowLeft", { ctrl: true, alt: true });
+  await until(`active() === "Long.cs" && line() === "5"`);
+  await key("ArrowRight", { ctrl: true, alt: true });
+  await until(`active() === "Other.txt"`);
+  console.log("OK indietro e avanti dopo un file accorciato");
+
+  // REQ-515, REQ-516: file CRLF con lettere accentate, aperto nella scheda.
+  await open("Crlf.cs");
+  await mouse(await point("Così", 3), 2);
+  await until(`line() === "2" && q(".cm-nav-target")?.textContent === "Così"`);
+  await shot("09-crlf-accentate");
+  // REQ-520, REQ-556: `@"""` è verbatim, e `new /* c */ (` è un nome da sottolineare.
+  await open("Lex.cs");
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...await point("Count", 3), modifiers: 2 });
+  await until(`q(".cm-nav-link")?.textContent === "Count"`);
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...await point("new", 4), modifiers: 2 });
+  await until(`q(".cm-nav-link")?.textContent === "new"`);
+  await mouse(await point("Count", 3), 2);
+  await tab("Target.cs");
+  console.log("OK CRLF con lettere accentate, stringa verbatim e new con commento");
 });
 
 // REQ-533: un indice salvato rovinato si ricostruisce senza chiedere nulla. I file tornano quelli iniziali.
@@ -220,7 +254,7 @@ const slow = join(base, "initial-index");
 const writeSlow = project(slow);
 // Molto testo da leggere, con poche dichiarazioni per lasciare la memoria della prova prevedibile.
 mkdirSync(join(slow, "Extra"));
-for (let i = 0; i < 80; i++) {
+for (let i = 0; i < 480; i++) {
   writeSlow("Extra/Extra" + i + ".cs", "class Extra" + i + " { void Run() {\n" + "System.Console.WriteLine(1234);\n".repeat(22000) + "} }");
 }
 await launchApp({ repo: slow, out, data: join(process.env.FANTINO_DATA, "initial-index") }, async (app) => {
@@ -239,4 +273,6 @@ await launchApp({ repo: slow, out, data: join(process.env.FANTINO_DATA, "initial
   console.log("OK attesa dell'indice, annullamento e ripetizione del comando");
 });
 
+// Il progetto lento occupa qualche centinaio di MB.
+rmSync(slow, { recursive: true, force: true });
 console.log("Schermate: " + out);

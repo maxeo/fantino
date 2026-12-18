@@ -1,6 +1,6 @@
 //! Scelta tra overload e costruttori in base agli argomenti (REQ-540, REQ-556).
 use super::ctx::{Ctx, mismatch};
-use super::lookup::{D, Found, R_IF, R_MANY, R_OVERLOAD, Scope, Ty};
+use super::lookup::{D, Found, R_ARGS, R_IF, R_MANY, R_OVERLOAD, Scope, Ty};
 use super::syntax::{Kind, pf};
 
 impl Ctx<'_, '_> {
@@ -15,18 +15,22 @@ impl Ctx<'_, '_> {
         n >= required && (n <= ps.len() || params)
     }
 
-    /// Filtra i candidati per una chiamata con `(` in `open` (REQ-540).
-    pub fn filter_call(&self, cands: Vec<D>, open: Option<usize>, ext: bool) -> (Vec<D>, bool) {
-        let Some(open) = open else { return (cands, false) };
+    /// Filtra i candidati per una chiamata con `(` in `open` (REQ-540). Il motivo c'è quando il risultato non può essere
+    /// certo: overload non distinti, o nessun metodo che accetti quel numero di argomenti (allora restano tutti).
+    pub fn filter_call(&self, cands: Vec<D>, open: Option<usize>, ext: bool) -> (Vec<D>, Option<&'static str>) {
+        let Some(open) = open else { return (cands, None) };
         let args = self.args(open);
         let callable = |d: &D| matches!(self.r.decl(*d).kind, Kind::Method | Kind::Constructor | Kind::Delegate | Kind::LocalFunction);
         let methods: Vec<D> = cands.iter().copied().filter(callable).collect();
         if methods.is_empty() {
-            return (cands, false);
+            return (cands, None);
         }
         let by_count: Vec<D> = methods.iter().copied().filter(|&d| self.accepts(d, args.len(), ext)).collect();
-        if by_count.len() <= 1 {
-            return (if by_count.is_empty() { methods } else { by_count }, false);
+        if by_count.is_empty() {
+            return (methods, Some(R_ARGS));
+        }
+        if by_count.len() == 1 {
+            return (by_count, None);
         }
         let kinds: Vec<_> = args.iter().map(|&a| self.arg(a)).collect();
         let typed: Vec<D> = by_count
@@ -45,7 +49,7 @@ impl Ctx<'_, '_> {
             .collect();
         let out = if typed.is_empty() { by_count } else { typed };
         let distinct = out.len() > 1;
-        (out, distinct)
+        (out, distinct.then_some(R_OVERLOAD))
     }
 
     /// Un letterale non va in un parametro che è una classe, una struct o un record del progetto (REQ-540).
@@ -62,7 +66,7 @@ impl Ctx<'_, '_> {
 
     /// Candidati trovati tra i membri: certi se resta un solo simbolo (REQ-559), possibili con il motivo.
     pub fn conclude(&self, cands: Vec<D>, certain: bool, open: Option<usize>, ext: bool) -> Found {
-        let (cands, _) = self.filter_call(cands, open, ext);
+        let (cands, args) = self.filter_call(cands, open, ext);
         if cands.is_empty() {
             return Found::default();
         }
@@ -76,7 +80,10 @@ impl Ctx<'_, '_> {
         } else if !f.certain && f.cands.iter().all(|&d| self.r.decl(d).kind == Kind::Method) {
             f.reason = Some(R_OVERLOAD.into());
         }
-        if !certain && f.certain {
+        if args == Some(R_ARGS) {
+            f.certain = false;
+            f.reason = Some(R_ARGS.into());
+        } else if !certain && f.certain {
             f.certain = false;
             f.reason = Some(R_MANY.into());
         }

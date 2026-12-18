@@ -39,7 +39,7 @@ pub(crate) fn position(dir: &Path, path: &str, mark: &str) -> (u32, u32) {
     let clean = mark.replace('|', "");
     let start = text.find(&clean).unwrap_or_else(|| panic!("«{clean}» non trovato in {path}"));
     assert!(text[start + 1..].find(&clean).is_none(), "«{clean}» compare più volte in {path}");
-    let (l, c, _, _) = line_col(&text, start + at);
+    let (l, c, _, _) = line_col(&text, start + at).unwrap();
     (l, c)
 }
 
@@ -65,7 +65,7 @@ impl SampleProject {
         let text = &unsaved[path];
         let at = mark.find('|').unwrap();
         let start = text.find(&mark.replace('|', "")).unwrap();
-        let (l, c, _, _) = line_col(text, start + at);
+        let (l, c, _, _) = line_col(text, start + at).unwrap();
         brief(&self.idx.declaration(path, l, c, unsaved))
     }
 }

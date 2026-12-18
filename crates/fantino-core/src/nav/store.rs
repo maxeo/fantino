@@ -11,7 +11,7 @@ use std::time::UNIX_EPOCH;
 
 const MAGIC: &[u8; 8] = b"FNTNAV\0\x01";
 /// Cambia a ogni modifica del formato o delle regole di lettura: un indice di un'altra versione si ricostruisce.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const NAME: &str = "indice.bin";
 
 /// Perché un indice salvato non si è letto (REQ-533).

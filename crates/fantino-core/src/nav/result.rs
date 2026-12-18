@@ -47,6 +47,18 @@ impl Lookup {
     pub fn none(m: impl Into<String>) -> Lookup {
         Lookup::None { message: m.into() }
     }
+
+    /// Scarta i risultati che non si sono potuti collocare nel testo (riga 0); se non resta nulla l'esito è assente.
+    pub(crate) fn checked(self, absent: impl FnOnce() -> String) -> Lookup {
+        match self {
+            Lookup::Found { name, certain, reason, mut targets } => {
+                targets.retain(|t| t.line > 0);
+                if targets.is_empty() { Lookup::none(absent()) } else { Lookup::Found { name, certain, reason, targets } }
+            }
+            Lookup::Declaration { target, .. } if target.line == 0 => Lookup::none(absent()),
+            other => other,
+        }
+    }
 }
 
 /// Testi dei file con le righe, letti una volta per richiesta.
@@ -66,7 +78,7 @@ impl<'a> Texts<'a> {
             return t.clone();
         }
         let t = match self.unsaved.get(path) {
-            Some(t) => Some(t.clone()),
+            Some(t) => file::unsaved(t),
             None => std::fs::read(self.idx.root.join(path)).ok().and_then(|b| file::decode(&b).ok()),
         }
         .map(std::rc::Rc::new);
@@ -75,14 +87,18 @@ impl<'a> Texts<'a> {
     }
 }
 
-/// Riga (da 1), colonna UTF-16 (da 1) e testo della riga di un byte.
-pub(crate) fn line_col(text: &str, pos: usize) -> (u32, u32, &str, usize) {
+/// Riga (da 1), colonna UTF-16 (da 1) e testo della riga di un byte. `None` se il byte non è all'inizio di un carattere,
+/// per esempio con un indice letto da un testo diverso: allora il risultato è assente, non un panic.
+pub(crate) fn line_col(text: &str, pos: usize) -> Option<(u32, u32, &str, usize)> {
     let pos = pos.min(text.len());
+    if !text.is_char_boundary(pos) {
+        return None;
+    }
     let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
     let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
     let line = text[..start].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
     let col = text[start..pos].encode_utf16().count() as u32 + 1;
-    (line, col, text[start..end].trim_end_matches('\r'), pos - start)
+    Some((line, col, text[start..end].trim_end_matches('\r'), pos - start))
 }
 
 /// Byte di una posizione data come riga e colonna UTF-16, da 1.
@@ -101,15 +117,19 @@ pub(crate) fn offset(text: &str, line: u32, column: u32) -> Option<usize> {
     Some(text.len())
 }
 
+/// Risultato su un byte di `path`; con il byte fuori posto la riga è 0 e `Lookup::checked` lo scarta.
 pub(crate) fn target(texts: &Texts, path: &str, pos: u32, name_len: usize, kind: Kind, certain: bool, reason: Option<String>, project: &str, container: String) -> Target {
-    let (line, column, text, len) = match texts.get(path) {
-        Some(t) => {
-            let (l, c, line, at) = line_col(&t, pos as usize);
+    let text = texts.get(path);
+    let found = text.as_deref().map(|t| line_col(t, pos as usize));
+    let (line, column, text, len) = match found {
+        Some(Some((l, c, line, at))) => {
             let end = (at + name_len).min(line.len());
+            let end = if line.is_char_boundary(end) { end } else { at };
             let (ex, mark) = crate::search::excerpt(line, Some(at..end));
-            let len = line.get(at..end).map_or(0, |s| s.encode_utf16().count() as u32);
+            let len = line[at..end].encode_utf16().count() as u32;
             (l, c, (ex, mark), len)
         }
+        Some(None) => (0, 1, (String::new(), None), 0),
         None => (1, 1, (String::new(), None), 0),
     };
     Target { path: path.to_string(), line, column, len, text: text.0, mark: text.1, kind, certain, reason, project: project.to_string(), container }
@@ -157,14 +177,14 @@ impl Resolver<'_> {
             };
             let lower = t.path.to_ascii_lowercase();
             let suffix = if lower.ends_with(".razor") {
-                0
+                (0, 0)
             } else if lower.ends_with(".designer.cs") {
-                3
+                (3, 0)
             } else if lower.ends_with(".razor.cs") {
-                2
+                (2, 0)
             } else {
                 // Tra i file C# prima quello senza altri punti nel nome: `Ordine.cs` prima di `Ordine.Parte.cs`.
-                10 + lower.rsplit('/').next().unwrap_or("").matches('.').count()
+                (1, lower.rsplit('/').next().unwrap_or("").matches('.').count())
             };
             (!t.certain, place, suffix, t.path.clone(), t.line)
         };
@@ -180,7 +200,7 @@ mod tests {
     fn lines_and_columns_in_utf16() {
         let t = "uno\r\ndue è😀x\n";
         let p = t.find('x').unwrap();
-        let (l, c, line, at) = line_col(t, p);
+        let (l, c, line, at) = line_col(t, p).unwrap();
         assert_eq!((l, c, line, at), (2, 8, "due è😀x", p - 5));
         assert_eq!(offset(t, 2, 8), Some(p));
         assert_eq!(offset(t, 1, 1), Some(0));

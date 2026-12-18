@@ -172,3 +172,28 @@ fn nested_projects() {
     assert!(!d1.exists() && d2.exists());
     let _ = std::fs::remove_dir_all(data);
 }
+
+/// REQ-515, REQ-516: con `\r\n` e caratteri di più byte le posizioni sono le stesse dal disco e dal testo `\n` di una
+/// scheda, e un byte fuori posto dà un risultato assente invece di un panic.
+#[test]
+fn crlf_and_multibyte_text() {
+    let src = "namespace N;\r\nclass Èta { public int Età; }\r\nclass Uso { int F(Èta x) => x.Età; }\r\n";
+    let p = sample_project("crlf", &[("N.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />"), ("Uso.cs", src)]);
+    let lf = src.replace("\r\n", "\n");
+    let use_line = lf.lines().nth(2).unwrap();
+    let column = use_line[..use_line.find("x.Età").unwrap() + 2].encode_utf16().count() as u32 + 1;
+    let decl_line = lf.lines().nth(1).unwrap();
+    let decl_column = decl_line[..decl_line.find("Età;").unwrap()].encode_utf16().count() as u32 + 1;
+    let tab = HashMap::from([("Uso.cs".to_string(), lf.clone())]);
+    let crlf_tab = HashMap::from([("Uso.cs".to_string(), src.to_string())]);
+    for unsaved in [HashMap::new(), tab, crlf_tab] {
+        match p.idx.declaration("Uso.cs", 3, column, &unsaved) {
+            super::Lookup::Found { targets, certain: true, .. } => {
+                let t = &targets[0];
+                assert_eq!((t.line, t.column, t.len, t.text.as_str()), (2, decl_column, 3, "class Èta { public int Età; }"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(super::result::line_col("aÈb", 2), None);
+}

@@ -112,7 +112,7 @@ const list = new ChangesList(el("tree"), {
 });
 /** File della scheda attiva, se è del progetto attivo. */
 const activePath = () => (files.active?.root === repo.project.root ? files.active.path : undefined);
-const search = new SearchDialog(() => repo.project.root, openFile, () => scopesOf(repo, view === "changes" ? list.selection : tree.selection, activePath()));
+const search = new SearchDialog(() => repo.project.root, openFile, () => scopesOf(repo, view === "changes" ? list.selection : tree.selection, activePath()), (path) => files.tabTexts().get(path));
 const navigation = await setupNavigation(files, status, () => search.close());
 const names = new NameSearch(() => repo?.files ?? [], openFile, () => files.focus());
 /** Ctrl+Shift+F e «Cerca nei file»: senza progetto non c'è nulla da cercare. */

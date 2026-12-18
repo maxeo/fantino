@@ -8,4 +8,6 @@ public partial class Order
     int Count2() => Unknown().Value; // vai Value: possibile Data/Other.cs:32, Data/Other.cs:33
     int Count3() => Factory().Value; // vai Value: nessuno: Value appartiene a object, che non è nel progetto
     object Isolated() => new Isolated.OnlyHere(); // vai OnlyHere: possibile Isolated/OnlyHere.cs:3
+    int RunOne(int x) => x;
+    int CallRunOne() => RunOne(); // vai RunOne: possibile Data/NotCompiled/Order.Generated.cs:11
 }

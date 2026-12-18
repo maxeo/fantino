@@ -278,3 +278,17 @@ fn uses_unsaved_text() {
     // Su disco il metodo non c'è.
     assert!(p.go("Web/Servizio.cs", "Calcola(|totale: 2)").starts_with("certo"));
 }
+
+/// REQ-561: tra le parti di un tipo il file `.cs` senza suffisso viene prima di `.razor.cs` e `.Designer.cs`.
+#[test]
+fn orders_partial_parts() {
+    let part = "namespace N;\npartial class Scheda { }\n";
+    let p = super::tests_util::sample_project("parti", &[
+        ("N.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />"),
+        ("Scheda.Designer.cs", part),
+        ("Scheda.razor.cs", part),
+        ("Scheda.cs", part),
+        ("Uso.cs", "namespace N;\nclass Uso { Scheda s; }\n"),
+    ]);
+    assert_eq!(p.go("Uso.cs", "{ |Scheda s"), "certo Scheda.cs:2 Class, Scheda.razor.cs:2 Class, Scheda.Designer.cs:2 Class");
+}

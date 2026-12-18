@@ -125,8 +125,9 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     const row = doc.lineAt(name.from);
     const id = ++serial;
     const fromRoot = root;
-    const unsaved = Object.fromEntries(files.navigationTexts());
-    unsaved[path] = doc.toString();
+    // Il testo delle schede vale anche per l'anteprima, che lo mostra: non si sostituisce mai con il suo (REQ-515).
+    const unsaved = Object.fromEntries([...files.tabTexts()].filter(([p]) => isCsharp(p)));
+    if (!preview) unsaved[path] = doc.toString();
     pending = true;
     if (notices.get(root)?.progress) status(WAITING);
     else timer = window.setTimeout(() => status(WAITING), 90);
@@ -166,7 +167,7 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     cancel();
     if (!files.visited.canMove(direction)) return;
     const tab = files.active;
-    if (tab?.kind === "file" && files.view) files.visited.record(tab.path, files.view);
+    if (tab?.kind === "file" && files.view) files.visited.update(tab.path, files.view);
     void files.visited.move(direction, (p) => files.open(p.path, p, undefined, undefined, true)).catch((e) => status(String(e)));
   };
 
