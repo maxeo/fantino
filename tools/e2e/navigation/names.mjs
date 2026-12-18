@@ -106,10 +106,36 @@ assert.equal(R("@code { int @class; int F() => @class; }", "class", 2), "@class"
 assert.equal(R('<input @bind:culture="@cultura" @bind:format="yyyy" />', "cultura"), "cultura");
 assert.equal(R('<input @bind:culture="@cultura" @bind:format="yyyy" />', "yyyy"), undefined);
 
+// La fine del valore di un attributo si trova una volta sola, saltando le stringhe C# e i commenti che ci sono dentro.
+assert.equal(R('<Card Title="@* "Value" *@" />', "Value"), undefined);
+assert.equal(R('<Card Title="@Format(" /> <Grid />', "Grid"), "Grid");
+assert.equal(R('<Card Title="@await Format("abc", count)" Value="x" />', "count"), "count");
+assert.equal(R('<Card Title="@await Format("abc", count)" Value="x" />', "Value"), "Value");
+assert.equal(R('<Card Title="ID@(Format("abc", count))" Value="x" />', "count"), "count");
+assert.equal(R('<Card Title="ID@(Format("abc", count))" Value="x" />', "Value"), "Value");
+assert.equal(R('<Card Title="@Format(@* count *@ 0)" />', "count"), undefined);
+assert.equal(R('<Card Title="a > b" Value="x" />', "Value"), undefined, "senza chiusura prima del primo > il tag finisce lì");
+
+// I due generatori della revisione: transizioni dentro i valori e commenti non chiusi, migliore di tre giri sotto 50 ms.
+const generators = {
+  "blocchi annidati nei valori": "@{<p a=".repeat(256) + "@count" + " /> }".repeat(256) + " <Fine />",
+  "commenti non chiusi in @(": '<p title="ID@(@*">'.repeat(4000) + " <Fine />",
+};
+for (const [label, src] of Object.entries(generators)) {
+  let took = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const started = performance.now();
+    nameAt({ toString: () => src }, src.length - 3, false, "razor");
+    took = Math.min(took, performance.now() - started);
+  }
+  assert(took < 50, `${label}: ${took.toFixed(1)} ms`);
+}
+
 // 32.000 elementi patologici, ognuno sotto i 50 ms: commenti e stringhe non chiusi negli attributi, file di `$`. Vale il
 // migliore di tre giri, per togliere compilazione e pulizia della memoria: un errore quadratico costerebbe secondi.
 const elements = {
-  "@* non chiuso in un attributo": ['<p title="@*">'.repeat(32000) + "<Fine />", "razor"],
+  // Il commento non si chiude: il valore arriva alla fine della riga, cioè del testo, e `<Fine />` ne fa parte.
+  "@* non chiuso in un attributo": ['<p title="@*">'.repeat(32000) + "<Fine />", "razor", undefined],
   "/* non chiuso in un attributo": ['<Card A="/*" />'.repeat(32000) + "<Fine />", "razor"],
   "stringa non chiusa in un attributo": ["<Card A='\"x' />".repeat(32000) + "<Fine />", "razor"],
   "new e commento in un attributo": ['<Card A="new /*" />'.repeat(32000) + "<Fine />", "razor"],
@@ -118,11 +144,12 @@ const elements = {
   "sequenza di $ in @code": ["@code { " + "$".repeat(32000) + " Fine }", "razor"],
 };
 let slowest = 0;
-for (const [label, [src, kind]] of Object.entries(elements)) {
+for (const [label, [src, kind, ...rest]] of Object.entries(elements)) {
+  const expected = rest.length ? rest[0] : "Fine";
   let took = Infinity;
   for (let i = 0; i < 3; i++) {
     const started = performance.now();
-    assert.equal(at(src, "Fine", 1, kind), "Fine", label);
+    assert.equal(at(src, "Fine", 1, kind), expected, label);
     took = Math.min(took, performance.now() - started);
   }
   assert(took < 50, `${label}: ${took.toFixed(1)} ms`);
@@ -137,7 +164,7 @@ const heavy = [
   "<Card " + "<Card ".repeat(20000),
   '<Card A="@(' + "(".repeat(20000),
   "@code { " + "<p> ".repeat(20000),
-  "</Card ".repeat(20000),
+  "</Card> ".repeat(20000),
 ].join("\n") + "\n<Fine />";
 // Annidamenti di migliaia di livelli non bloccano: i nomi oltre la pila non si riconoscono, senza errori.
 assert.equal(at("@{ <p>".repeat(20000) + " Fine", "Fine", 1, "razor"), undefined);

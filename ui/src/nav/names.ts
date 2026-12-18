@@ -196,11 +196,11 @@ function* markup(text: string, cursor: Cursor, inner: boolean, kind: Kind): Gene
   }
 }
 
-/** Dopo una `@`: direttive e blocchi sono ammessi solo nel markup (`inMarkup`); un commento finisce entro `limit`. */
-function* transition(text: string, cursor: Cursor, inMarkup: boolean, kind: Kind, limit = text.length): Generator<Name> {
+/** Dopo una `@`: direttive e blocchi sono ammessi solo nel markup (`inMarkup`). */
+function* transition(text: string, cursor: Cursor, inMarkup: boolean, kind: Kind): Generator<Name> {
   const c = text[cursor.at];
   if (c === "@") cursor.at++;
-  else if (c === "*") cursor.at = close(text, cursor.at + 1, "*@", limit);
+  else if (c === "*") cursor.at = close(text, cursor.at + 1, "*@");
   else if (c === ":" && inMarkup) cursor.at = lineEnd(text, cursor.at);
   else if (c === "{") yield* scan(text, cursor, part(text, "block"), kind);
   else if (c === "(") yield* scan(text, cursor, part(text, "expr"), kind);
@@ -353,16 +353,8 @@ function value(text: string, cursor: Cursor, kind: Kind): [number, number] {
   const q = text[cursor.at];
   if (q === '"' || q === "'") {
     const start = cursor.at + 1;
-    // `"@(f("x"))"` e `"@Formato("x", n)"`: le virgolette dentro l'espressione non chiudono il valore.
-    let from = start;
-    if (text[start] === "@" && (text[start + 1] === "(" || identStart(text[start + 1]))) {
-      const inside = { at: start + 1 };
-      for (const _ of transition(text, inside, false, kind));
-      from = inside.at;
-    }
-    const end = text.indexOf(q, from);
-    const stop = end < 0 ? text.length : end;
-    cursor.at = Math.min(stop + 1, text.length);
+    const [stop, next] = valueEnd(text, start, q);
+    cursor.at = next;
     return [start, stop];
   }
   const start = cursor.at;
@@ -373,15 +365,95 @@ function value(text: string, cursor: Cursor, kind: Kind): [number, number] {
   return [start, end];
 }
 
+/** Ultimo `*@` dei testi letti di recente: un `@*` dopo non si chiude, senza cercarlo ogni volta. */
+const lastCloses = new Map<string, number>();
+const lastClose = (text: string) => lastCloses.get(text) ?? (lastCloses.size > 8 && lastCloses.clear(), lastCloses.set(text, text.lastIndexOf("*@")).get(text)!);
+
+/** Fine del valore di un attributo tra virgolette `q` da `start`, in una scansione sola: regole di `value_end` in `razor_attr.rs`. */
+function valueEnd(text: string, start: number, q: string): [number, number] {
+  const n = text.length;
+  const tagAt = (p: number) => text[p] === "<" && (letter(text.charCodeAt(p + 1)) || text[p + 1] === "/");
+  let depth = 0, i = start, str = "", gt = -1, nl = -1, stringGt = -1, lineStart = false, newLine = false;
+  while (i < n) {
+    const c = text[i];
+    if (c === "\n") {
+      if (nl < 0) nl = i;
+      if (str === '"' || str === "'") break;
+      newLine ||= depth === 0 && !str;
+      lineStart = true;
+      i++;
+      continue;
+    }
+    if (lineStart && (c === " " || c === "\t" || c === "\r")) { i++; continue; }
+    const atLine = lineStart;
+    lineStart = false;
+    // Una riga che comincia con un tag, o un tag dopo un a capo fuori dalle espressioni: il valore non si è chiuso.
+    if (!str && (atLine || depth === 0 && newLine) && tagAt(i)) break;
+    if (str) {
+      if (c === ">" && stringGt < 0) stringGt = i;
+      if (str !== "@" && c === "\\") { i += 2; continue; }
+      if (str === "@" && text.startsWith('""', i)) { i += 2; continue; }
+      if (c === (str === "'" ? "'" : '"')) { str = ""; stringGt = -1; }
+      i++;
+      continue;
+    }
+    if (c === "@" && text[i + 1] === "*") {
+      const end = lastClose(text) >= i + 2 ? text.indexOf("*@", i + 2) : -1;
+      if (end >= 0) { i = end + 2; continue; }
+      // Commento senza chiusura: il valore va alla fine della riga.
+      if (nl < 0) nl = lineEnd(text, i);
+      break;
+    }
+    if (depth > 0) {
+      if (c === "(" || c === "[") depth++;
+      else if (c === ")" || c === "]") depth--;
+      else if (c === '"') str = text[i - 1] === "@" ? "@" : '"';
+      else if (c === "'") str = "'";
+      else if (c === ">" && gt < 0) gt = i;
+      i++;
+      continue;
+    }
+    if (c === q) return [i, i + 1];
+    if (c === ">") { gt = i; break; }
+    if (c === "@" && text[i + 1] === "@") { i += 2; continue; }
+    if (c === "@" && text[i + 1] === "(") { depth = 1; i += 2; continue; }
+    if (c === "@") {
+      // `@nome.membro(...)` e `@await nome(...)`: la chiamata si segue come `@(...)`.
+      let p = i + 1;
+      if (text.startsWith("await", p) && !identChar(text[p + 5])) {
+        p += 5;
+        while (text[p] === " " || text[p] === "\t") p++;
+      }
+      if (identStart(text[p])) {
+        do {
+          p += text[p] === "." ? 1 : text[p] === "?" || text[p] === "!" ? 2 : 0;
+          while (identChar(text[p])) p++;
+        } while ((text[p] === "." || (text[p] === "?" || text[p] === "!") && text[p + 1] === ".") && identStart(text[p + (text[p] === "." ? 1 : 2)]));
+        const open = text.startsWith("?[", p) ? 1 : 0;
+        if (text[p + open] === "(" || text[p + open] === "[") { depth = 1; p += open + 1; }
+        i = p;
+        continue;
+      }
+    }
+    i++;
+  }
+  // Una stringa senza chiusura non è una stringa: i suoi `>` contano.
+  const found = [gt, nl, str ? stringGt : -1].filter((x) => x >= 0);
+  const end = found.length ? Math.min(...found) : Math.min(i, n);
+  return [end, end];
+}
+
 /** Testo con eventuali `@espressione`; `@@` è una `@` scritta e un commento `@*` finisce con il testo. */
 function* textValue(text: string, from: number, to: number, kind: Kind): Generator<Name> {
+  // Le transizioni non superano la fine del valore: il testo dopo si legge una volta sola.
+  const bounded = text.slice(0, to);
   for (let at = from; at < to; at++) {
     if (text[at] !== "@") continue;
     if (text[at + 1] === "@") { at++; continue; }
     if (text[at + 1] === "*") { at = close(text, at + 2, "*@", to) - 1; continue; }
     if (alnum(text[at - 1]) && text[at + 1] !== "(") continue;
     const c = { at: at + 1 };
-    yield* transition(text, c, false, kind, to);
+    yield* transition(bounded, c, false, kind);
     at = Math.max(c.at, at + 1) - 1;
   }
 }
