@@ -465,8 +465,8 @@ Nei progetti con .NET, cioè le soluzioni e le cartelle con un file `.csproj`, `
 c'è la barra di esecuzione con «Compila» (il martello) e «Ferma» (il quadrato rosso). Gli stessi comandi sono nel menu
 «Esegui». Negli altri progetti la barra non c'è e le voci sono disattivate.
 
-- **Ctrl+F9** compila la soluzione nella configurazione Debug. In una cartella senza soluzione compila l'unico progetto
-  .NET che contiene; se i progetti sono più di uno, «Compila» è disattivato.
+- **Ctrl+F9** compila la soluzione nella configurazione Debug. In una cartella senza soluzione compila il progetto .NET
+  della configurazione scelta (vedi «Avviare»).
 - Prima di compilare Fantino salva il testo non salvato delle schede del progetto. Se un file non si può salvare, la
   compilazione non parte e un riquadro in basso a destra elenca i file con il motivo.
 - Durante la compilazione la barra di stato dice «Compilazione in corso...» con i secondi, e la scheda del progetto ha
@@ -504,6 +504,52 @@ viceversa. L'altezza è la stessa per tutti e due. Esc torna al file senza chiud
 - Ogni progetto ha la sua compilazione: cambiando progetto il pannello mostra quella del progetto attivo, che resta fino
   alla compilazione successiva.
 - Chiudendo un progetto o la finestra con una compilazione in corso, Fantino chiede se fermarla.
+
+## Avviare
+
+Nella barra di esecuzione, prima di «Compila», c'è il selettore con il nome della configurazione da avviare; dopo c'è
+«Avvia» (il triangolo verde).
+
+### Le configurazioni
+
+- Fantino crea da solo una configurazione per ogni progetto .NET che produce un programma (non le librerie e non i
+  progetti di test), con il nome del progetto. Se il progetto ha `Properties/launchSettings.json`, crea invece una
+  configurazione per ogni profilo di tipo `Project`, per esempio «Officina.Web: https». Gli altri profili, come IIS
+  Express, non compaiono.
+- Dal profilo prende argomenti, cartella di lavoro, variabili d'ambiente, `applicationUrl` (come variabile
+  `ASPNETCORE_URLS`) e l'apertura del browser. Se cambi il file, anche fuori da Fantino, le configurazioni si
+  aggiornano; se il file non è valido, la barra di stato lo dice e resta la configurazione con il nome del progetto.
+- Un clic sul selettore apre l'elenco: scegli la configurazione da avviare. Fantino la ricorda per ogni progetto, anche
+  riaprendolo.
+- «Modifica configurazioni...», in fondo all'elenco o nel menu «Esegui», apre la finestra delle configurazioni. «Dai
+  progetti» sono quelle create da Fantino: si leggono ma non si cambiano, e il collegamento apre il file da cui
+  vengono. «Duplica» ne fa una copia modificabile in «Mie configurazioni»; «Nuova» ne crea una vuota.
+- Per le tue configurazioni scegli progetto, framework (se il progetto ne ha più di uno), argomenti (tra virgolette
+  quelli con spazi), cartella di lavoro (vuota per la cartella del progetto) e variabili d'ambiente. Con «Chiedi a ogni
+  avvio» il valore non si salva: Fantino lo chiede ogni volta, prima di compilare, e lo dimentica subito dopo.
+- Le tue configurazioni stanno nei dati di Fantino, non nel repository.
+
+### Avvia e Ferma
+
+- **Maiusc+F10** o «Avvia» compila il progetto della configurazione e i progetti da cui dipende, poi avvia il programma
+  e apre il pannello «Avvio». Se la compilazione non riesce, il programma non parte.
+- **Alt+Maiusc+F10** apre l'elenco delle configurazioni: scegli con le frecce, Invio avvia.
+- Mentre l'app è avviata la scheda del progetto ha un triangolo verde, anche se passi a un altro progetto.
+- **Ctrl+F2** o «Ferma» chiude subito l'app e i programmi che ha avviato. Fantino non chiude mai programmi avviati fuori
+  da Fantino. Se Fantino si chiude all'improvviso, si chiudono anche le app che ha avviato.
+- Con l'app avviata, «Avvia» chiede se fermarla e riavviarla; «Compila» chiede se fermarla per compilare.
+- Per le app web con «Apri il browser» Fantino apre il browser quando l'app scrive «Now listening on:».
+- L'app non riceve testo dalla tastiera: chi legge dalla console trova subito la fine. Le app per console non aprono una
+  finestra nera; le app con finestre mostrano le loro.
+- Su Linux le app per Windows Forms, WPF o .NET Framework non si avviano: «Avvia» è disattivato e il suggerimento dice
+  perché. Su Windows le app .NET Framework si avviano direttamente.
+
+### Il pannello Avvio
+
+Si apre con **Alt+4**, con l'icona «Avvio» nella striscia di sinistra o con «Visualizza > Avvio». La prima riga dice la
+configurazione, l'ora e il PID; seguono le righe dell'app, quelle dell'uscita degli errori in rosso. Alla fine compare
+«Processo terminato con codice <n>» o «Processo fermato». Collegamenti, ricerca, «Pulisci» e «Vai in fondo» funzionano
+come nel pannello Compilazione. Ogni avvio svuota il pannello.
 
 ## Aiuto e versione
 
@@ -550,7 +596,10 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+T | Pull |
 | Ctrl+Shift+K | Push |
 | Ctrl+F9 | Compila |
-| Ctrl+F2 | Ferma la compilazione |
+| Ctrl+F2 | Ferma la compilazione o l'app avviata |
+| Maiusc+F10 | Avvia la configurazione scelta |
+| Alt+Maiusc+F10 | Scegli la configurazione e avviala |
+| Alt+4 | Apri il pannello Avvio o torna al file |
 | Alt+trascinamento | Selezione a rettangolo |
 | Alt+Maiusc+frecce | Selezione a rettangolo da tastiera |
 | Alt+Maiusc+clic | Aggiungi un cursore |
@@ -569,7 +618,7 @@ Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 - Risolvere i conflitti di un merge.
 - Scartare solo alcune righe di un file, o più file insieme.
 - Sostituire testo in più file insieme.
-- Avviare le app e fare debug.
+- Avviare le app con il debugger.
 - Gestire i pacchetti NuGet.
 - Trovare gli utilizzi, la classe madre e le derivate, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
 - Trascinare o affiancare le schede.
