@@ -46,16 +46,27 @@ export class InfoView {
     const changed = !sameSides(sides, this.sides);
     this.sides = sides;
     if (changed) this.empty();
-    const cards = await Promise.all(sides.map((s) => this.card(s)));
-    if (request !== this.request) return;
+    // Le immagini appartengono a questa richiesta: se nel frattempo ne è partita un'altra si buttano.
+    const urls: string[] = [];
+    const cards = await Promise.all(sides.map((s) => this.card(s, urls)));
+    if (request !== this.request) {
+      for (const u of urls) URL.revokeObjectURL(u);
+      return;
+    }
     this.empty();
+    this.urls = urls;
     this.box.classList.toggle("pair", sides.length > 1);
     this.box.append(...cards);
   }
 
+  /** Se mostra la versione su disco di `path`. */
+  shows(root: string, path: string): boolean {
+    return this.sides.some((s) => !s.rev && s.root === root && s.path === path);
+  }
+
   /** Rilegge le versioni mostrate se c'è quella su disco di `path`. */
   refresh(root: string, path: string): void {
-    if (this.sides.some((s) => !s.rev && s.root === root && s.path === path)) void this.show(this.sides);
+    if (this.shows(root, path)) void this.show(this.sides);
   }
 
   clear(): void {
@@ -69,7 +80,7 @@ export class InfoView {
     this.box.replaceChildren();
   }
 
-  private async card(s: InfoSide): Promise<HTMLElement> {
+  private async card(s: InfoSide, urls: string[]): Promise<HTMLElement> {
     const card = document.createElement("div");
     card.className = "info-card";
     if (s.title) card.append(span("info-title", s.title));
@@ -86,7 +97,7 @@ export class InfoView {
       if (bytes?.byteLength) {
         const img = document.createElement("img");
         const url = URL.createObjectURL(new Blob([bytes], { type: info.picture }));
-        this.urls.push(url);
+        urls.push(url);
         img.src = url;
         img.alt = "";
         card.append(img);

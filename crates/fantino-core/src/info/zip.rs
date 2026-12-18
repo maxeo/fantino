@@ -17,8 +17,10 @@ struct Entry {
 pub(super) fn rows(src: &mut dyn Source, len: u64, nupkg: bool) -> Vec<Row> {
     let Some(entries) = entries(src, len) else { return vec![] };
     let files: Vec<&Entry> = entries.iter().filter(|e| !e.name.ends_with('/')).collect();
-    let total: u64 = files.iter().map(|e| e.size).sum();
-    let mut rows = vec![row("Contenuto", format!("{} file, {} non compressi", thousands(files.len() as u64), size_text(total)))];
+    // Le dimensioni dichiarate possono essere qualsiasi: se la somma non sta in 64 bit non si scrive.
+    let total = files.iter().try_fold(0u64, |a, e| a.checked_add(e.size));
+    let count = format!("{} file", thousands(files.len() as u64));
+    let mut rows = vec![row("Contenuto", total.map_or(count.clone(), |t| format!("{count}, {} non compressi", size_text(t))))];
     if nupkg {
         if let Some(spec) = files.iter().find(|e| e.name.ends_with(".nuspec") && !e.name.contains('/')).and_then(|e| content(src, e)) {
             rows.extend(nuspec(&spec));

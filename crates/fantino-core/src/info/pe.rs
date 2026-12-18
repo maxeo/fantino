@@ -75,16 +75,16 @@ impl Pe {
             .collect()
     }
 
-    /// Contenuti delle risorse del tipo `kind`, con il loro identificativo, nella prima lingua di ognuna.
-    fn resources(&self, src: &mut dyn Source, kind: u32) -> Vec<(Option<u32>, Vec<u8>)> {
-        let Some((rva, _)) = self.dir(2) else { return vec![] };
-        let Some(base) = self.offset(rva) else { return vec![] };
+    /// Contenuto di una sola risorsa del tipo `kind`, nella sua prima lingua: quella con identificativo `id` o, senza,
+    /// la prima che si riesce a leggere. Si legge solo quella, entro il limite.
+    fn resource(&self, src: &mut dyn Source, kind: u32, id: Option<u32>) -> Option<Vec<u8>> {
+        let base = self.offset(self.dir(2)?.0)?;
         let sub = |v: u32| (v & 0x8000_0000 != 0).then_some(v & 0x7fff_ffff);
-        let Some(of_kind) = self.entries(src, base, 0).into_iter().find(|e| e.0 == Some(kind)).and_then(|e| sub(e.1)) else {
-            return vec![];
-        };
-        let mut out = vec![];
-        for (id, next) in self.entries(src, base, of_kind).into_iter().take(512) {
+        let of_kind = self.entries(src, base, 0).into_iter().find(|e| e.0 == Some(kind)).and_then(|e| sub(e.1))?;
+        for (name, next) in self.entries(src, base, of_kind).into_iter().take(512) {
+            if id.is_some() && name != id {
+                continue;
+            }
             let Some(langs) = sub(next) else { continue };
             let Some(&(_, leaf)) = self.entries(src, base, langs).first() else { continue };
             if sub(leaf).is_some() {
@@ -92,21 +92,18 @@ impl Pe {
             }
             let Ok(d) = at(src, base + leaf as u64, 16) else { continue };
             let (Some(data_rva), Some(size)) = (u32le(&d, 0), u32le(&d, 4)) else { continue };
-            if let Some(off) = self.offset(data_rva).filter(|_| (size as usize) <= MAX_RESOURCE) {
-                if let Ok(bytes) = at(src, off, size as usize) {
-                    out.push((id, bytes));
-                }
+            if let Some(bytes) = self.offset(data_rva).filter(|_| (size as usize) <= MAX_RESOURCE).and_then(|off| at(src, off, size as usize).ok()) {
+                return Some(bytes);
             }
         }
-        out
+        None
     }
 }
 
 /// Icona principale: un PNG o un file `.ico` con l'immagine più grande del primo gruppo.
 pub(super) fn icon(src: &mut dyn Source, pe: &Pe) -> Option<(Vec<u8>, &'static str)> {
-    let groups = pe.resources(src, RT_GROUP_ICON);
-    let group = &groups.first()?.1;
-    let count = u16le(group, 4)? as usize;
+    let group = pe.resource(src, RT_GROUP_ICON, None)?;
+    let count = u16le(&group, 4)? as usize;
     let best = (0..count)
         .filter_map(|i| group.get(6 + i * 14..6 + i * 14 + 14))
         .max_by_key(|e| {
@@ -114,7 +111,7 @@ pub(super) fn icon(src: &mut dyn Source, pe: &Pe) -> Option<(Vec<u8>, &'static s
             (side, u16le(e, 6).unwrap_or(0))
         })?;
     let id = u16le(best, 12)? as u32;
-    let data = pe.resources(src, RT_ICON).into_iter().find(|r| r.0 == Some(id))?.1;
+    let data = pe.resource(src, RT_ICON, Some(id))?;
     if data.starts_with(b"\x89PNG") {
         return Some((data, "image/png"));
     }
@@ -128,7 +125,7 @@ pub(super) fn icon(src: &mut dyn Source, pe: &Pe) -> Option<(Vec<u8>, &'static s
 
 pub(super) fn rows(src: &mut dyn Source, pe: &Pe) -> Vec<Row> {
     let mut rows = vec![];
-    if let Some((_, data)) = pe.resources(src, RT_VERSION).into_iter().next() {
+    if let Some(data) = pe.resource(src, RT_VERSION, None) {
         rows.extend(version_rows(&data));
     }
     let clr = pe.dir(14).and_then(|(rva, _)| Some(at(src, pe.offset(rva)?, 72).ok()?));

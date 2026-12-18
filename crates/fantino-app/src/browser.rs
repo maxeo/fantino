@@ -4,16 +4,16 @@ use fantino_core::preview::check_url;
 /// Apre solo `http`, `https` e `mailto` (REQ-126); qualsiasi altro indirizzo viene rifiutato.
 pub fn open(url: &str) -> Result<(), String> {
     check_url(url)?;
-    system_open(url, "il browser non si è aperto")
+    system_open(url, "il browser non si è aperto", false)
 }
 
 /// Apre un file con il programma predefinito per il suo tipo (REQ-189).
 pub fn open_file(path: &std::path::Path) -> Result<(), String> {
-    system_open(&path.to_string_lossy(), "il file non si è aperto")
+    system_open(&path.to_string_lossy(), "il file non si è aperto", true)
 }
 
 #[cfg(windows)]
-fn system_open(url: &str, fail: &'static str) -> Result<(), String> {
+fn system_open(url: &str, fail: &'static str, _wait: bool) -> Result<(), String> {
     use std::ffi::c_void;
     #[link(name = "shell32")]
     unsafe extern "system" {
@@ -41,8 +41,17 @@ fn system_open(url: &str, fail: &'static str) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn system_open(url: &str, fail: &str) -> Result<(), String> {
+fn system_open(url: &str, fail: &str, wait: bool) -> Result<(), String> {
     let mut child = std::process::Command::new("xdg-open").arg(url).spawn().map_err(|e| format!("{fail}: {}", fantino_core::document::message(&e)))?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    // Per un file xdg-open esce subito dopo averlo passato al suo programma: se esce con un errore, nessuno lo ha aperto.
+    // Per un sito può restare aperto quanto il browser, quindi non si aspetta.
+    if !wait {
+        std::thread::spawn(move || child.wait());
+        return Ok(());
+    }
+    match child.wait() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{fail}: nessun programma associato (codice {})", s.code().unwrap_or(-1))),
+        Err(e) => Err(format!("{fail}: {}", fantino_core::document::message(&e))),
+    }
 }

@@ -48,10 +48,12 @@ export class DiffPane {
     const request = ++this.request;
     // Un file binario non ha testo da confrontare: al suo posto le informazioni delle due versioni (REQ-165).
     if (t.change.added === null) {
-      if (this.on.mounted() === t) {
+      // Già mostrate le informazioni: si rileggono. Se c'era il testo, il file è diventato binario e si cambia.
+      if (this.on.mounted() === t && this.editor.info.shown.length) {
         if (refresh) void this.editor.info.show(infoSides(t));
         return true;
       }
+      if (this.on.mounted() === t) this.on.capture();
       this.shown = undefined;
       t.file = undefined;
       this.editor.showInfo(infoSides(t));

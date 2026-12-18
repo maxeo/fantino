@@ -22,8 +22,24 @@ pub fn file_stamp(app: State<App>, root: PathBuf, path: &str) -> Result<Option<S
     info::stamp(&app.known(&root)?, path)
 }
 
+/// Tipi che aprendoli si eseguono: un file di un repository non si avvia con un clic.
+const RUNNABLE: &[&str] = &[
+    "exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi", "msp", "scr", "pif", "cpl", "lnk", "url",
+    "hta", "reg", "jar", "appref-ms", "application", "gadget", "msc", "scf", "inf", "sh", "desktop", "appimage", "run",
+];
+
 #[tauri::command(async)]
 pub fn open_with_default(app: State<App>, root: PathBuf, path: &str) -> Result<(), String> {
-    let target = files::resolve(&app.known(&root)?, path).map_err(|e| document::message(&e))?;
+    let root = app.known(&root)?;
+    let message = |e: std::io::Error| document::message(&e);
+    let target = files::resolve(&root, path).map_err(message)?.canonicalize().map_err(message)?;
+    // Un collegamento non porta fuori dal progetto.
+    if !target.starts_with(root.canonicalize().map_err(message)?) {
+        return Err("il file è fuori dal progetto".into());
+    }
+    let ext = target.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if RUNNABLE.contains(&ext.as_str()) {
+        return Err("Fantino non avvia i programmi: usa «Mostra nella cartella»".into());
+    }
     crate::browser::open_file(&target)
 }

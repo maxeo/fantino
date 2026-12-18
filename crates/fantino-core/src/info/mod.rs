@@ -169,6 +169,9 @@ pub fn picture(src: &mut dyn Source, name: &str, size: u64) -> Option<Vec<u8>> {
     }
 }
 
+/// Oltre questa dimensione la versione di un commit non si legge.
+const MAX_BLOB: u64 = 64 * 1024 * 1024;
+
 /// Versione di cui si chiedono le informazioni: il file su disco o quella di un commit.
 fn open(root: &Path, rel: &str, rev: Option<&str>) -> Result<(Box<dyn Source>, u64, Option<fs::Metadata>), String> {
     let path = crate::files::resolve(root, rel).map_err(|e| crate::document::message(&e))?;
@@ -183,7 +186,14 @@ fn open(root: &Path, rel: &str, rev: Option<&str>) -> Result<(Box<dyn Source>, u
             if rev != "HEAD" {
                 crate::blame::checked(rev.strip_suffix('^').unwrap_or(rev))?;
             }
-            let bytes = crate::git::git(root, &["show", "--no-textconv", &format!("{rev}:./{rel}")]).map_err(String::from)?;
+            let object = format!("{rev}:./{rel}");
+            let size = crate::git::git(root, &["cat-file", "-s", &object]).map_err(String::from)?;
+            let size: u64 = String::from_utf8_lossy(&size).trim().parse().map_err(|_| "dimensione non valida".to_string())?;
+            // Una versione di un commit si legge tutta in memoria: oltre il limite restano tipo e dimensione.
+            if size > MAX_BLOB {
+                return Ok((Box::new(io::Cursor::new(Vec::new())), size, None));
+            }
+            let bytes = crate::git::git(root, &["show", "--no-textconv", &object]).map_err(String::from)?;
             let size = bytes.len() as u64;
             Ok((Box::new(io::Cursor::new(bytes)), size, None))
         }

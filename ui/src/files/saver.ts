@@ -1,7 +1,8 @@
 // Salvataggio automatico e controllo del disco. Il core rifiuta di scrivere su una versione mai letta.
 import type { Text } from "@codemirror/state";
 import { fileStamp, fileVersion, readDoc, saveFile } from "../api";
-import type { Editor } from "../editor/editor";
+import { type Editor, toStash } from "../editor/editor";
+import { BINARY, mountFile } from "./load";
 import type { FileTab } from "./tab";
 
 /** Pausa nella digitazione dopo cui si salva. */
@@ -89,14 +90,7 @@ export class Saver {
       if (!tab.loaded) return;
       const now = await (tab.binary ? fileStamp : fileVersion)(tab.root, tab.path).catch(() => undefined);
       if (now === undefined) return;
-      if (tab.binary) {
-        if (now === null) this.gone(tab);
-        else if (now !== tab.version) {
-          tab.version = now;
-          this.editor.info.refresh(tab.root, tab.path);
-        }
-        return;
-      }
+      if (tab.binary) return this.recheck(tab, now);
       const p = tab.problem;
       if (now === null) {
         if (!this.dirty(tab)) this.gone(tab);
@@ -118,6 +112,23 @@ export class Saver {
       }
       await this.reload(tab);
     });
+  }
+
+  /** Scheda di un file che non si mostrava come testo: se è cambiato, o non si riusciva a leggere, si riprova; se ora è
+   * testo, la scheda mostra il testo. */
+  private async recheck(tab: FileTab, now: string | null): Promise<void> {
+    if (now === null) return this.gone(tab);
+    if (now === tab.version && tab.binary === BINARY) return;
+    tab.version = now;
+    const d = await readDoc(tab.root, tab.path).catch(() => undefined);
+    if (!d || !tab.binary) return this.editor.info.refresh(tab.root, tab.path);
+    // Mostrata proprio questa scheda, e non un confronto dello stesso file.
+    const [only, more] = this.editor.info.shown;
+    const shown = !more && !!only?.reason && this.editor.info.shows(tab.root, tab.path);
+    const stash = toStash(d.text);
+    Object.assign(tab, { binary: undefined, live: false, stash, saved: stash.doc, version: d.version, format: d.format, readonly: d.readonly, note: d.note ?? undefined });
+    if (shown) mountFile(this.editor, tab);
+    this.changed(tab);
   }
 
   /** «Ricarica dal disco»: il testo della scheda diventa quello del file. */

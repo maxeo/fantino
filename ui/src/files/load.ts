@@ -4,6 +4,9 @@ import { confirm } from "../dialogs/confirm";
 import { type Editor, toStash } from "../editor/editor";
 import { type FileTab, fileName } from "./tab";
 
+/** Motivo di una scheda con le informazioni di un file binario. */
+export const BINARY = "file binario";
+
 /** Falso se il file non si può mostrare: `say` riceve il motivo. Un file binario o che non si riesce a leggere si apre
  * comunque, con le sue informazioni al posto del testo (REQ-103). */
 export async function loadTab(t: FileTab, say: (text: string) => void, large = false): Promise<boolean> {
@@ -22,7 +25,7 @@ export async function loadTab(t: FileTab, say: (text: string) => void, large = f
     if (err.kind === "binary" || err.kind === "unreadable") {
       // La versione serve ad accorgersi che il file è cambiato su disco.
       const version = (await fileStamp(t.root, t.path).catch(() => null)) ?? "";
-      Object.assign(t, { loaded: true, readonly: true, version, binary: err.kind === "binary" ? "file binario" : err.message });
+      Object.assign(t, { loaded: true, readonly: true, version, binary: err.kind === "binary" ? BINARY : err.message });
       return true;
     }
     say(`${t.path}: ${err.kind === "io" ? err.message : String(e)}`);
