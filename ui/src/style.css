@@ -33,6 +33,8 @@ header { padding: 0 0 0 6px; height: 38px; gap: 4px; }
 .menus #menubar { display: flex; } .menus :is(#btn-menu, #tabs, #btn-project) { display: none; }
 #menubar button { padding: 4px 9px; border-radius: 4px; } #menubar button.on { background: var(--line); }
 #btn-menu { flex: none; display: grid; place-items: center; padding: 4px 6px; margin-right: 2px; color: var(--muted); }
+#btn-search, #search-close { flex: none; display: grid; place-items: center; padding: 4px 6px; color: var(--muted); }
+#btn-search { margin-right: 4px; }
 #window { display: flex; align-self: stretch; margin-left: 4px; }
 #window button { width: 46px; border: 0; border-radius: 0; display: grid; place-items: center; }
 #window button::before { content: ""; box-sizing: border-box; width: 10px; height: 10px; }

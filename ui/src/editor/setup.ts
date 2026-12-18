@@ -1,7 +1,7 @@
 // Parti comuni a tutti gli editor: linguaggi, colori e tema.
 import { ChangeSet, Compartment, EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, lineNumbers, rectangularSelection } from "@codemirror/view";
-import { HighlightStyle, type Language, foldGutter, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, type Language, foldGutter, forceParsing, language as parser, syntaxHighlighting, syntaxTreeAvailable } from "@codemirror/language";
 import { getChunks, getOriginalDoc, updateOriginalDoc } from "@codemirror/merge";
 import { tags as t } from "@lezer/highlight";
 import { boxSelection } from "./box";
@@ -41,6 +41,27 @@ function lazy(kind: string, loading: Promise<Language | undefined>): Extension {
     return { destroy: () => { alive = false; } };
   })];
 }
+
+/** Testo analizzato oltre la parte visibile perché scorrendo compaia già colorato. */
+const AHEAD = 30_000;
+
+/** Analisi del testo durante lo scorrimento: quella di CodeMirror aspetta che il programma sia libero, cioè la fine dello
+ * scorrimento, e intanto le righe nuove restano senza colori. */
+const parseAhead = ViewPlugin.define((view) => {
+  let frame = 0;
+  return {
+    update(u) {
+      if (!u.viewportChanged || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const { from, to } = view.viewport;
+        const upto = Math.min(view.state.doc.length, to + AHEAD + (to - from));
+        if (view.state.facet(parser) && !syntaxTreeAvailable(view.state, upto)) forceParsing(view, upto, 15);
+      });
+    },
+    destroy: () => cancelAnimationFrame(frame),
+  };
+});
 
 /** Linguaggio di un blocco di codice dal testo dopo i tre apici (REQ-115): subito se è pronto, altrimenti la promessa
  * del suo arrivo; `undefined` se non è riconosciuto. */
@@ -142,7 +163,7 @@ const phrases = EditorState.phrases.of({
 export function common(path: string): Extension {
   return [
     lineNumbers(), foldGutter(), highlightSpecialChars(), drawSelection({ cursorBlinkRate: 0 }), highlightActiveLine(), highlightActiveLineGutter(),
-    phrases, language(path), syntaxHighlighting(colors), theme, target,
+    phrases, language(path), parseAhead, syntaxHighlighting(colors), theme, target,
   ];
 }
 

@@ -4,7 +4,7 @@ import { closeBrackets, deleteBracketPair } from "@codemirror/autocomplete";
 import { deleteLine, moveLineDown, moveLineUp, toggleBlockComment, toggleComment } from "@codemirror/commands";
 import { bracketMatching } from "@codemirror/language";
 import { highlightSelectionMatches } from "@codemirror/search";
-import { type ChangeSpec, EditorSelection, EditorState, type Extension, type Line, Prec, type SelectionRange, type StateCommand, type Text } from "@codemirror/state";
+import { type ChangeSpec, Compartment, EditorSelection, EditorState, type Extension, type Line, Prec, type SelectionRange, type StateCommand, type Text } from "@codemirror/state";
 import { EditorView, type KeyBinding, keymap } from "@codemirror/view";
 import { fileKind } from "./languages";
 import { placeAt, textAt } from "./place";
@@ -232,6 +232,18 @@ const duplicate: StateCommand = ({ state, dispatch }) => {
   return true;
 };
 
+/** Le parole uguali a quella sotto il cursore si evidenziano solo dopo il primo clic o tasto: aprendo un file il
+ * cursore sta all'inizio senza che lo si sia messo lì. */
+function matches(): Extension {
+  const slot = new Compartment();
+  const on = highlightSelectionMatches({ highlightWordAroundCursor: true, wholeWords: true, maxMatches: 10_000 });
+  const wake = (_: Event, view: EditorView) => {
+    if (slot.get(view.state) !== on) view.dispatch({ effects: slot.reconfigure(on) });
+  };
+  // Osservatori e non gestori: i tasti gestiti dalla tastiera dell'editor non arrivano ai gestori successivi.
+  return [slot.of([]), EditorView.domEventObservers({ mousedown: wake, keydown: wake })];
+}
+
 export function writing(path: string): Extension {
   const keys: KeyBinding[] = [
     { key: "Tab", run: shift(path, false), shift: shift(path, true), preventDefault: true },
@@ -246,7 +258,7 @@ export function writing(path: string): Extension {
   ];
   return [
     EditorState.tabSize.of(TAB), Prec.highest(data(path)), closeBrackets(), align(path), bracketMatching(),
-    highlightSelectionMatches({ highlightWordAroundCursor: true, wholeWords: true, maxMatches: 10_000 }),
+    matches(),
     // Sulla tastiera italiana «/» si scrive con Maiusc: per il commento a blocco c'è il tasto del tastierino.
     Prec.high(EditorView.domEventHandlers({
       keydown: (e, view) => e.code === "NumpadDivide" && e.ctrlKey && e.shiftKey && !e.altKey && toggleBlockComment(view),

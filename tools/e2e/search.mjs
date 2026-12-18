@@ -190,7 +190,15 @@ await launchApp({ repo: sln, out: process.env.FANTINO_SHOTS ?? base, data: join(
   await until(`!!qs('.change[title$="Test/OrdiniTest.cs"]')`);
   await js(`qs('.change[title$="Test/OrdiniTest.cs"]').click(); qs("#btn-search").click()`);
   check("REQ-143 file della vista Modifiche", (await text("#scope-path")) === "Mercato/Test");
-  await key("Escape");
+  const click = async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); };
+  const r = await js(`(() => { const r = qs("#search").getBoundingClientRect(); return { x: r.left + 40, y: r.bottom - 20, left: r.left }; })()`);
+  await click(r.x, r.y);
+  check("REQ-137 un clic dentro la ricerca non la chiude", await js(`qs("#search").open`));
+  await click(r.left / 2, r.y);
+  check("REQ-137 un clic fuori chiude la ricerca", !(await js(`qs("#search").open`)));
+  await js(`qs("#btn-search").click()`);
+  await js(`qs("#search-close").click()`);
+  check("REQ-137 la × chiude la ricerca", !(await js(`qs("#search").open`)));
 });
 await sleep(500);
 rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

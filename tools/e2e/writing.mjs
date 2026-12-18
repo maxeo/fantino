@@ -13,6 +13,7 @@ const FILES = {
   "a.cs": "class A\n{\n    void B()\n    {\n        C();\n    }\n}\n", "due.js": "function a() {\n  if (b) {\n    c();\n  }\n}\n", "tab.go": "package a\n\nfunc b() {\n\tc()\n}\n",
   "vuoto.go": "", "vuoto.txt": "", "Makefile": "", "a.py": "def a():\n    pass\n", "a.yml": "a:\n  b: 1\n", "a.json": "{}\n", "a.sql": "\n", "a.vb": "\n", "a.css": "a {}\n", "a.ts": "let a = 1;\n",
   "a.md": "Testo\n\n```python\nx = 1\n```\n", "a.html": "<p>ciao</p>\n<script>\nlet a = 1;\n</script>\n", "a.razor": "<p>ciao</p>\n@code {\n    int a;\n}\n", "a.xml": "<a>\n  <b/>\n</a>\n",
+  "parole.cs": "using A;\nusing B;\n" + "// riga\n".repeat(40_000) + "class C { }\n",
 };
 for (const [name, text] of Object.entries(FILES)) writeFileSync(join(repo, name), text);
 
@@ -228,8 +229,21 @@ await launchApp({ repo, out, data: join(base, "dati") }, async ({ js, until, cdp
   await has("REQ-308 CSS: le proprietà", "a { | }\n", "backg", "background");
 
   // REQ-309.
-  await open("a.cs");
   const same = () => js(`[...document.querySelectorAll("#editor .cm-selectionMatch:not(.cm-selectionMatch-main)")].map((e) => e.textContent)`);
+  await open("parole.cs");
+  check("REQ-309 aprendo un file le parole uguali non si evidenziano", (await same()).length === 0, JSON.stringify(await same()));
+  await js(`cm().focus()`);
+  await press("ArrowRight");
+  await sleep(250);
+  check("REQ-309 si evidenziano dopo il primo tasto", (await same()).length === 1, JSON.stringify(await same()));
+  // Scorrendo le righe nuove sono già colorate.
+  await js(`cm().scrollDOM.scrollTop = cm().scrollDOM.scrollHeight`);
+  await sleep(60);
+  const tinted = await js(`[...document.querySelectorAll("#editor .cm-line")].filter((l) => l.textContent.startsWith("//")).every((l) => !!l.querySelector("span"))`);
+  check("REQ-187 scorrendo il testo è già colorato", tinted);
+  await open("a.cs");
+  await js(`cm().focus()`);
+  await press("ArrowRight");
   await js(`put("cassa| Cassa cassa cassaforte cassa\\n")`);
   await sleep(250);
   check("REQ-309 parole uguali alla parola del cursore", JSON.stringify(await same()) === JSON.stringify(["cassa", "cassa"]), JSON.stringify(await same()));

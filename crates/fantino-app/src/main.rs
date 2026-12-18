@@ -5,6 +5,8 @@ mod browseops;
 mod browser;
 #[cfg(windows)]
 mod closing;
+#[cfg(windows)]
+mod unlock;
 mod entryops;
 mod gitops;
 mod historyops;
@@ -299,6 +301,8 @@ fn main() {
                 .build()?;
             #[cfg(windows)]
             closing::forward_requests(&w);
+            #[cfg(windows)]
+            unlock::redraw_on_unlock(&w);
             memory::release_when_unused(&w);
             icon::follow_theme(&w);
             instance::forward(app.handle().clone(), requests);

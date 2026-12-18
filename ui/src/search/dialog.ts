@@ -56,6 +56,17 @@ export class SearchDialog {
       this.preview?.destroy();
       this.preview = undefined;
     });
+    // Si chiude con la × o con un clic fuori, iniziato e finito fuori perché selezionando il testo si può uscire.
+    $("search-close").onclick = () => this.dialog.close();
+    const outside = (e: MouseEvent) => {
+      const r = this.dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressed = false;
+    this.dialog.addEventListener("mousedown", (e) => { pressed = outside(e); });
+    this.dialog.addEventListener("click", (e) => {
+      if (pressed && outside(e)) this.dialog.close();
+    });
     this.dialog.addEventListener("keydown", (e) => {
       // Con un testo su più righe le frecce muovono il cursore; Alt+frecce scorre sempre i risultati.
       const typing = this.box.value.includes("\n") && !e.altKey;

@@ -1,4 +1,5 @@
-//! A finestra ridotta a icona, o in secondo piano da un po', WebView2 libera la memoria che può ricreare.
+//! A finestra ridotta a icona, o in secondo piano da un po', WebView2 libera la memoria che può ricreare. Al ritorno la
+//! pagina si ridisegna.
 use std::{
     sync::{Arc, atomic::{AtomicBool, AtomicU32, Ordering}},
     time::Duration,
@@ -79,6 +80,9 @@ fn set_low(window: &WebviewWindow, low: bool) {
                 .and_then(|c| c.SetMemoryUsageTargetLevel(if low { LOW } else { NORMAL }))
         };
     });
+    if !low {
+        crate::unlock::redraw(window);
+    }
 }
 
 #[cfg(not(windows))]

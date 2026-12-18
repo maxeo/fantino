@@ -8,7 +8,7 @@
     <div id="tabs"></div>
     <button id="btn-project" title="Apri o cambia progetto">+</button>
     <span class="drag" data-tauri-drag-region></span>
-    <button id="btn-search" title="Ctrl+Shift+F">Cerca nei file</button>
+    <button id="btn-search" title="Cerca nei file (Ctrl+Shift+F)" aria-label="Cerca nei file"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="6.8" cy="6.8" r="4.6"/><path d="m10.2 10.2 4.3 4.3"/></svg></button>
     <div id="window"><button id="win-min" title="Riduci a icona"></button><button id="win-max" title="Ingrandisci"></button><button id="win-close" title="Chiudi"></button></div>
   </header>
   <main>
@@ -82,6 +82,7 @@
       <label title="Maiuscole/minuscole"><input type="checkbox" id="case">Cc</label>
       <label title="Parola intera"><input type="checkbox" id="word">W</label>
       <label title="Espressione regolare"><input type="checkbox" id="regex">.*</label>
+      <button id="search-close" title="Chiudi (Esc)" aria-label="Chiudi"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg></button>
     </div>
     <div class="scope">
       <div class="seg"><button data-scope="solution">Soluzione</button><button data-scope="project">Progetto</button><button data-scope="folder">Cartella</button></div>
