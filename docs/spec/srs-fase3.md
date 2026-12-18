@@ -51,7 +51,7 @@ REQ-321: nella riga in alto, a destra prima dei pulsanti della finestra, c'è la
 REQ-322: un clic sul selettore apre l'elenco delle configurazioni del progetto attivo, raggruppate come in REQ-345, con la configurazione scelta segnata da una spunta e in fondo «Modifica configurazioni...». Scegliendo una configurazione questa diventa quella scelta; la scelta resta per ogni progetto, anche riaprendo Fantino. Al primo uso è scelta la prima configurazione dell'elenco.
 REQ-323: se il progetto non ha configurazioni il selettore mostra «Nessuna configurazione»; «Avvia» e «Avvia con debugger» sono disattivati con il suggerimento «Nessun progetto da avviare: crea una configurazione»; «Compila» resta attivo.
 REQ-324: Alt+Maiusc+F10 apre l'elenco del selettore; freccia su e freccia giù scelgono, Invio sceglie la configurazione e la avvia, Esc chiude. Alt+Maiusc+F9 fa lo stesso con il debugger.
-REQ-325: nella barra dei menu di REQ-180, dopo «Git», c'è il menu «Esegui» con «Compila» (Ctrl+F9), «Avvia» (Maiusc+F10), «Avvia con debugger» (Maiusc+F9), «Ferma» (Ctrl+F2) e, separate, «Avvia...» (Alt+Maiusc+F10), «Avvia con debugger...» (Alt+Maiusc+F9) e «Modifica configurazioni...». In «Visualizza» si aggiungono «Compilazione» e «Avvio» (Alt+4). Maiusc+F10 non apre mai il menu del clic destro.
+REQ-325: nella barra dei menu di REQ-180, dopo «Git», c'è il menu «Esegui» con «Compila» (Ctrl+F9), «Avvia» (Maiusc+F10), «Avvia con debugger» (Maiusc+F9), «Ferma» (Ctrl+F2) e, separate, «Avvia...» (Alt+Maiusc+F10), «Avvia con debugger...» (Alt+Maiusc+F9) e «Modifica configurazioni...». In «Visualizza» si aggiungono «Compilazione» e «Avvio» (Alt+4). Maiusc+F10 non apre mai il menu del clic destro. Nella stessa barra «Vai» segue «Visualizza» (REQ-578 della fase 5).
 
 Fuori da questa funzione: menu «Build» e «Run» separati come in Rider, scelta tra Debug e Release, scelta della piattaforma.
 
@@ -302,6 +302,7 @@ designer WinForms, database, plugin, test runner, navigazione nei sorgenti dei p
 
 | Data | Requisiti | Cosa cambia | Perché |
 |---|---|---|---|
+| 2026-12-18 | REQ-325 | La posizione del menu «Vai» è definita da REQ-578. | Navigazione C# della fase 5. |
 | 2026-12-17 | REQ-405, REQ-408, REQ-409 | Programmi mancanti mostrati e installati per l'utente corrente, Git compreso; Fantino aperto non viene mai chiuso da solo | Richiesta dell'utente |
 | 2026-12-17 | Scelta 25 | Programma di installazione di Windows fatto con Inno Setup, al posto di NSIS | Richiesta dell'utente |
 | 2026-12-16 | REQ-310 - REQ-418 | Prima stesura dei requisiti della fase 3: compilazione, configurazioni e avvio, debugger attaccato, comandi per gli agenti da riga di comando e MCP, percorso a tappe, installazione; elenco dei requisiti delle fasi 1 e 2 che cambiano e delle scelte fatte da rivedere | Avvio della fase 3 del piano |

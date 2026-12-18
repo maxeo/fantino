@@ -1,0 +1,106 @@
+import { span } from "../api";
+import type { TextPosition } from "../editor/setup";
+import { fileName } from "../files/tab";
+import { openPanel } from "../menu/context";
+
+export interface Target extends TextPosition {
+  path: string;
+  text: string;
+  mark: [number, number] | null;
+  kind: string;
+  certain: boolean;
+  reason: string | null;
+  project: string;
+  container: string;
+}
+
+const kinds: Record<string, [string, string]> = {
+  class: ["C", "Classe"], struct: ["S", "Struct"], interface: ["I", "Interfaccia"], enum: ["E", "Enum"],
+  record: ["R", "Record"], delegate: ["D", "Delegato"], method: ["M", "Metodo"], constructor: ["N", "Costruttore"] as [string, string],
+  property: ["P", "Proprietà"], indexer: ["[]", "Indicizzatore"], field: ["F", "Campo"], event: ["E", "Evento"],
+  enumMember: ["V", "Valore dell'enum"], parameter: ["p", "Parametro"], typeParameter: ["T", "Parametro di tipo"],
+  extension: ["M", "Estensione"], local: ["v", "Variabile locale"], localFunction: ["f", "Funzione locale"],
+  component: ["C", "Componente"],
+};
+
+/** I risultati sono già ordinati dal motore. Il filtro considera anche quelli oltre il limite visibile. */
+export function showResults(host: HTMLElement, anchor: { left: number; top: number; bottom: number }, name: string, all: Target[], jump: (target: Target) => void): void {
+  const popup = document.createElement("section");
+  popup.id = "nav-results";
+  popup.popover = "manual";
+  const title = document.createElement("strong");
+  title.textContent = `Dichiarazioni di ${name}`;
+  const filter = document.createElement("input");
+  filter.placeholder = "Filtra i risultati";
+  filter.setAttribute("aria-label", filter.placeholder);
+  const list = document.createElement("div");
+  list.className = "nav-results-list";
+  popup.append(title, filter, list);
+  host.append(popup);
+
+  let visible: Target[] = [], rows: HTMLButtonElement[] = [], selected = 0;
+  const select = (i: number) => {
+    rows[selected]?.classList.remove("sel");
+    selected = Math.max(0, Math.min(i, rows.length - 1));
+    rows[selected]?.classList.add("sel");
+    rows[selected]?.scrollIntoView({ block: "nearest" });
+  };
+  const accept = (target: Target | undefined) => {
+    if (!target) return;
+    popup.hidePopover();
+    jump(target);
+  };
+  const draw = () => {
+    const needle = filter.value.toLocaleLowerCase();
+    visible = all.filter((t) => fileName(t.path).toLocaleLowerCase().includes(needle) || t.text.toLocaleLowerCase().includes(needle));
+    list.replaceChildren();
+    rows = [];
+    let possible = false;
+    for (const t of visible.slice(0, 500)) {
+      if (!t.certain && !possible) {
+        possible = true;
+        list.append(span("nav-group", "Possibili"));
+      }
+      const row = document.createElement("button");
+      row.type = "button";
+      row.tabIndex = -1;
+      const [letter, kind] = kinds[t.kind] ?? ["·", "Dichiarazione"];
+      const icon = span(`nav-kind ${t.kind}`, letter);
+      icon.setAttribute("aria-label", kind);
+      const where = span("nav-location", `${fileName(t.path)} · ${t.line}`);
+      const code = document.createElement("code");
+      if (t.mark) {
+        const [from, to] = t.mark;
+        const mark = document.createElement("mark");
+        const chars = [...t.text];
+        mark.textContent = chars.slice(from, to).join("");
+        code.append(chars.slice(0, from).join(""), mark, chars.slice(to).join(""));
+      } else code.textContent = t.text;
+      row.title = [kind, t.path, t.reason].filter(Boolean).join(" · ");
+      row.append(icon, where, code, span("nav-container", [t.project, t.container].filter(Boolean).join(" · ")));
+      row.onmousedown = (e) => e.preventDefault();
+      row.onclick = () => accept(t);
+      rows.push(row);
+      list.append(row);
+    }
+    if (!visible.length) list.append(span("nav-group", "Nessun risultato"));
+    if (visible.length > 500) list.append(span("nav-group", `Altri ${visible.length - 500} risultati: restringi scrivendo`));
+    list.scrollTop = 0;
+    select(0);
+  };
+  filter.oninput = draw;
+  popup.onkeydown = (e) => {
+    if (e.key === "Enter") accept(visible[selected]);
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") select(selected + (e.key === "ArrowUp" ? -1 : 1));
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  openPanel(popup);
+  popup.addEventListener("toggle", () => { if (!popup.matches(":popover-open")) popup.remove(); });
+  draw();
+  const { width, height } = popup.getBoundingClientRect();
+  popup.style.left = `${Math.max(4, Math.min(anchor.left, innerWidth - width - 4))}px`;
+  popup.style.top = `${Math.max(4, anchor.bottom + height <= innerHeight - 4 ? anchor.bottom : anchor.top - height)}px`;
+  filter.focus({ preventScroll: true });
+}

@@ -201,6 +201,18 @@ scrivi il percorso completo dell'eseguibile, oppure aggiungi la sua cartella al 
   sulla casella per leggere il motivo.
 - Esc chiude il pannello.
 
+### Vai alla dichiarazione in C#
+
+Tieni premuto Ctrl e passa il puntatore su un nome per vederlo sottolineato. Usa Ctrl+clic oppure posiziona il cursore sul nome e premi Ctrl+B. Puoi usare anche il menu «Vai» dopo «Visualizza» e «Vai alla dichiarazione» nel menu del clic destro. Funziona nelle schede C# in sola lettura e nell'anteprima della ricerca. Le modifiche ancora da salvare partecipano alla ricerca.
+
+Fantino apre il file e seleziona il nome della dichiarazione. Se rimane un solo candidato possibile, la barra di stato spiega il dubbio. Quando ci sono più candidati o parti di una dichiarazione, puoi filtrarli scrivendo, scegliere con le frecce e saltare con Invio o un clic. Esc chiude la tabella. Se la dichiarazione manca, leggi il motivo nella barra di stato.
+
+Finché l'indice del progetto si costruisce o si aggiorna, il comando resta in attesa. Premi Esc o fai un altro clic nel testo per annullarlo.
+
+### Tornare alle posizioni visitate
+
+Usa «Vai > Indietro» e «Vai > Avanti», i due tasti laterali del mouse oppure Ctrl+Alt+freccia sinistra e destra. Le posizioni si conservano separatamente per ogni progetto aperto. Su alcuni desktop Linux le combinazioni con Ctrl+Alt+frecce cambiano area di lavoro. In quel caso usa il menu o il mouse.
+
 ## Quando qualcosa cambia fuori da Fantino
 
 Fantino non sovrascrive mai da solo un file scritto da un altro programma o da un agente.

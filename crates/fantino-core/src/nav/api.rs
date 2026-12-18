@@ -14,6 +14,13 @@ use std::collections::HashMap;
 pub type Unsaved = HashMap<String, String>;
 
 pub(crate) const NOT_CODE: &str = "La navigazione vale solo per il codice C# e Razor";
+/// Parole chiave contestuali di C#: sono nomi solo dove qualcosa le dichiara (REQ-523).
+const CONTEXTUAL: &[&str] = &[
+    "add", "allows", "alias", "and", "args", "ascending", "async", "await", "by", "descending", "dynamic", "equals",
+    "extension", "field", "file", "from", "get", "global", "group", "init", "into", "join", "let", "managed", "nameof",
+    "nint", "not", "notnull", "nuint", "on", "or", "orderby", "partial", "record", "remove", "required", "scoped",
+    "select", "set", "unmanaged", "value", "var", "when", "where", "with", "yield",
+];
 
 impl Index {
     /// Indice con i file non salvati al posto di quelli su disco; senza differenze è l'indice stesso.
@@ -115,7 +122,12 @@ impl Ctx<'_, '_> {
 
     pub(crate) fn lookup(&self, texts: &Texts, off: u32) -> Lookup {
         let Some((at, name, _)) = self.what(off) else { return Lookup::none(NOT_CODE) };
-        self.to_lookup(texts, at, &name)
+        let found = self.to_lookup(texts, at, &name);
+        // Una parola chiave contestuale senza dichiarazione è usata come parola chiave, quindi non è un nome (REQ-523).
+        match &found {
+            Lookup::None { message } if CONTEXTUAL.contains(&name.as_str()) && message.starts_with("Nessuna dichiarazione di ") => Lookup::none(NOT_CODE),
+            _ => found,
+        }
     }
 
     pub(crate) fn local_target(&self, texts: &Texts, tok: u32, certain: bool) -> Target {

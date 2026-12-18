@@ -2,6 +2,8 @@
 // REQ-27, REQ-178), una sola con tutti i file che si perderebbero.
 import type { Recent } from "../api";
 import { confirm } from "../dialogs/confirm";
+import type { Saver } from "./saver";
+import { type Session, line, texts } from "./tab";
 
 export interface Unsaved { name: string; items: string[] }
 
@@ -17,6 +19,15 @@ export function leaveProjects(projects: Recent[], groups: Unsaved[]): Promise<bo
 
 export const leaveWindow = async (groups: Unsaved[]): Promise<boolean> =>
   !groups.length || confirm({ title: "Ci sono file non salvati", groups, ok: "Chiudi senza salvare" });
+
+export async function unsavedGroups(sessions: Iterable<Session | undefined>, saver: Saver): Promise<Unsaved[]> {
+  const groups = await Promise.all([...sessions].flatMap((s) => s ? [s] : []).map(async (s) => {
+    const tabs = texts(s);
+    await Promise.all(tabs.map((t) => saver.save(t)));
+    return { name: s.project.name, items: tabs.filter((t) => saver.dirty(t)).map(line) };
+  }));
+  return groups.filter((g) => g.items.length);
+}
 
 /** Esito di Ctrl+S: salvati `saved` file su `all`. */
 export function savedText(saved: number, all: number): string {

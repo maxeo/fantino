@@ -6,7 +6,7 @@ import { searchKeymap } from "@codemirror/search";
 import { unifiedMergeView } from "@codemirror/merge";
 import { el } from "../api";
 import { type InfoSide, InfoView } from "../files/info";
-import { common, goTo, multiCursor, theme } from "./setup";
+import { common, goTo, multiCursor, theme, type TextPosition } from "./setup";
 import { completion } from "./complete";
 import { find, openFind } from "./find";
 import { type Sides, Split, lf, patch } from "./split";
@@ -22,7 +22,7 @@ export function addFileExtension(make: (path: string) => Extension): void {
 }
 
 /** Cambio arrivato dal disco, non dalla tastiera. */
-const external = Annotation.define<boolean>();
+export const external = Annotation.define<boolean>();
 /** Scorciatoie di CodeMirror che in Rider fanno altro (REQ-7): per esempio Ctrl+Shift+K è Push, non cancella la riga.
  * Mod-g porta con sé Shift+Mod-g; Ctrl+F è della ricerca nel file di Fantino. */
 const FOREIGN = ["Mod-f", "Mod-d", "Mod-g", "Mod-Alt-g", "Shift-Mod-k", "Ctrl-m"];
@@ -166,7 +166,7 @@ export class Editor {
     this.view.setState(EditorState.create({ extensions: [theme, EditorView.editable.of(false), EditorState.readOnly.of(true)] }));
   }
 
-  goTo(line: number, endLine = line): void {
+  goTo(line: number | TextPosition, endLine?: number): void {
     goTo(this.split.after ?? this.view, line, endLine);
   }
 

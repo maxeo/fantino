@@ -56,6 +56,12 @@ function editor(view: EditorView): MenuItem[] {
 }
 
 let more: (view: EditorView) => MenuItem[] = () => [];
+let leading: (view: EditorView, e: MouseEvent) => MenuItem[] = () => [];
+
+export function setTextLeadingItems(items: typeof leading): void {
+  leading = items;
+}
+
 /** Altre voci, dopo quelle degli appunti, nel menu del testo di un file. */
 export function setTextItems(items: typeof more): void {
   more = items;
@@ -95,13 +101,17 @@ function preview(body: Element): MenuItem[] {
   return items({ selected: !!text, editable: false, copy: () => write(text), cut: () => {}, paste: () => {}, all: () => getSelection()?.selectAllChildren(body) });
 }
 
-addMenu((target) => {
+addMenu((target, e) => {
   const md = target.closest("#mdpreview");
   if (md) return preview(md.querySelector(".md-body") ?? md);
   const content = target.closest(".cm-content");
   if (content) {
     const view = EditorView.findFromDOM(content.closest<HTMLElement>(".cm-editor")!);
-    return view ? [...editor(view), ...more(view)] : undefined;
+    if (!view) return undefined;
+    const first = leading(view, e);
+    const clip = editor(view);
+    if (first.length) clip[0].separator = true;
+    return [...first, ...clip, ...more(view)];
   }
   const f = target.closest("textarea, input");
   if (f instanceof HTMLTextAreaElement || (f instanceof HTMLInputElement && !["checkbox", "radio", "button"].includes(f.type))) return field(f);

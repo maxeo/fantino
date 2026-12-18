@@ -13,7 +13,7 @@ public class Service
     {
         var o = new Order(); // vai Order: certo Data/Order.cs:13
         o.Total = 1; // vai Total: certo Data/Order.cs:5
-        var @class = 2;
+        var @class = 2; // vai var: nessuno: La navigazione vale solo per il codice C# e Razor
         var k = @class + 1; // vai class: certo Web/Service.cs:16
         var c = (Customer)something; // vai Customer: certo Data/Other.cs:5
         var name = c.Name; // vai Name: certo Data/Other.cs:7

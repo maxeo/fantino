@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { el as $, fullPath, readFile } from "../api";
 import { Viewer } from "../editor/viewer";
+import { navigationExtension } from "../nav/goto";
 import type { Scopes } from "./scope";
 
 /** `mark`: parte trovata dentro `text`, calcolata dal core anche con espressioni regolari e parola intera (REQ-145). */
@@ -99,9 +100,13 @@ export class SearchDialog {
 
   /** Dimentica il testo cercato, quando si cambia progetto. */
   reset(): void {
-    this.dialog.close();
+    this.close();
     this.box.value = "";
     $<HTMLInputElement>("offindex").checked = false;
+  }
+
+  close(): void {
+    this.dialog.close();
   }
 
   /** I risultati mostrati non valgono più: Invio non deve aprirli. */
@@ -256,6 +261,6 @@ export class SearchDialog {
     await new Promise((ok) => setTimeout(ok, PREVIEW));
     if (this.hits[this.current] !== h) return;
     const text = await readFile(this.root(), h.path).catch(String);
-    if (this.hits[this.current] === h) (this.preview ??= new Viewer($("preview"))).show(h.path, text, h.line, h.endLine);
+    if (this.hits[this.current] === h) (this.preview ??= new Viewer($("preview"))).show(h.path, text, h.line, h.endLine, navigationExtension(h.path));
   }
 }

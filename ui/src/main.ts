@@ -19,6 +19,7 @@ import { HistoryPanel } from "./history/panel";
 import { setupSelection } from "./history/selection";
 import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
+import { setupNavigation } from "./nav/goto";
 import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
 import { steps } from "./open/api";
 import { OpenDialog } from "./open/dialog";
@@ -112,6 +113,7 @@ const list = new ChangesList(el("tree"), {
 /** File della scheda attiva, se è del progetto attivo. */
 const activePath = () => (files.active?.root === repo.project.root ? files.active.path : undefined);
 const search = new SearchDialog(() => repo.project.root, openFile, () => scopesOf(repo, view === "changes" ? list.selection : tree.selection, activePath()));
+const navigation = await setupNavigation(files, status, () => search.close());
 const names = new NameSearch(() => repo?.files ?? [], openFile, () => files.focus());
 /** Ctrl+Shift+F e «Cerca nei file»: senza progetto non c'è nulla da cercare. */
 function openSearch(): void {
@@ -350,6 +352,7 @@ function enter(next: Opened): void {
   readingStatus = true;
   pending = undefined;
   missing = !!next.gone;
+  navigation.enter(missing ? undefined : repo.project.root);
   search.reset();
   tabs.activate(repo.project, missing);
   showPath([]);
@@ -422,10 +425,7 @@ el("file").onclick = () => {
   void draw(true);
 };
 el("btn-all").onclick = () => { all = !all; void draw(); };
-el("btn-locate").onclick = () => {
-  const path = activePath();
-  if (path) void tree.reveal(path, view, all);
-};
+el("btn-locate").onclick = () => { const path = activePath(); if (path) void tree.reveal(path, view, all); };
 function expand(open: boolean): void {
   if (view !== "changes") return void (open ? tree.expandAll() : tree.collapseAll());
   if (others.reading) expandOthers = { open, known: new Set(others.list.map((o) => o.project.path)) };
@@ -450,16 +450,14 @@ el("tree").addEventListener("keydown", (e) => {
   else if (!(view === "changes" ? list.key(e.key) : tree.key(e.key, e.shiftKey))) return;
   e.preventDefault();
 });
-function find(replace: boolean): void {
-  markdownFind();
-  files.find(replace);
-}
+const find = (replace: boolean) => { markdownFind(); files.find(replace); };
 const recentProjects = setupAppMenu({
   files, tabs, pick,
   recents: (at, bar, onClose) => void projects.show(at, bar, onClose),
   usable: () => !!repo && !missing,
   search: openSearch, names: () => names.show(), find,
   tree: () => void altKey(false), changes: () => void altKey(true), history: () => history.toggle(),
+  navigate: navigation.menu,
   git: () => [...gitView.items(), { label: "Mostra cronologia", keys: "Alt+9", separator: true, disabled: !repo || missing || !!gitProblem, run: () => history.show() }],
   exit: () => void getCurrentWindow().close(),
 });
