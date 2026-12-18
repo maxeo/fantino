@@ -3,11 +3,13 @@
 @if (shown)
 {
     <Unknown OnClick="(_) => Fai(1)" />
-    <Unknown OnClick=@(()=>Fai(2)) /> @* vai Fai: certo Web/Pages/Arrows.razor:12 *@
+    <Unknown OnClick=@(()=>Fai(2)) /> @* vai Fai: certo Web/Pages/Arrows.razor:14 *@
+    <Unknown OnClick=@(() => Fai(3)) /> @* vai Fai: certo Web/Pages/Arrows.razor:14 *@
+    <Unknown OnClick=@(()=> Fai(")")) Note=x /> @* vai Fai: certo Web/Pages/Arrows.razor:14 *@
 }
 </Frame>
 @code {
     bool shown;
     private List<int> items = new();
-    void Fai(int n) { shown = items.Count > n; } // vai items: certo Web/Pages/Arrows.razor:11
+    void Fai(object n) { shown = items.Count > 0; } // vai items: certo Web/Pages/Arrows.razor:13
 }

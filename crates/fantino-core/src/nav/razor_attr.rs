@@ -122,8 +122,9 @@ impl Scan<'_> {
     }
 
     /// Valore dell'attributo in `self.pos`: tra virgolette o fino a uno spazio o a un `>` che chiude il tag. Come tra
-    /// virgolette, il `>` di una freccia `=>` dentro il valore non lo chiude: `OnClick=@(()=>F())`. Restituisce il
-    /// testo interno.
+    /// virgolette, il `>` di una freccia `=>` dentro il valore non lo chiude: `OnClick=@(()=>F())`. Un valore che
+    /// comincia con `@(` arriva almeno alla parentesi che chiude l'espressione, letta come C# con stringhe e commenti,
+    /// anche con spazi dentro: `OnClick=@(() => F())`. Restituisce il testo interno.
     fn value_range(&mut self) -> (usize, usize) {
         let r = self.rest();
         if let Some(q) = r.bytes().next().filter(|c| *c == b'"' || *c == b'\'') {
@@ -134,10 +135,29 @@ impl Scan<'_> {
         }
         let start = self.pos;
         let b = r.as_bytes();
-        let n = r.char_indices().find(|&(i, c)| c.is_whitespace() || c == '>' && (i == 0 || b[i - 1] != b'=')).map_or(r.len(), |(i, _)| i);
+        let from = if r.starts_with("@(") { self.paren_end(start + 1) - start } else { 0 };
+        let n = r[from..].char_indices().map(|(i, c)| (from + i, c)).find(|&(i, c)| c.is_whitespace() || c == '>' && (i == 0 || b[i - 1] != b'='));
+        let n = n.map_or(r.len(), |(i, _)| i);
         let n = if r[..n].ends_with('/') && r[n..].starts_with('>') { n - 1 } else { n };
         self.pos += n;
         (start, start + n)
+    }
+
+    /// Byte dopo la parentesi che chiude quella in `open`, letta come C#; la fine del testo se manca.
+    fn paren_end(&self, open: usize) -> usize {
+        let mut l = Lexer::at(self.src, open);
+        let mut depth = 0;
+        while let Some(t) = l.next_tok() {
+            if t.k == K::Punct && t.t == "(" {
+                depth += 1;
+            } else if t.k == K::Punct && t.t == ")" {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        l.pos
     }
 
     /// Codice C# tra `from` e `to`, seguito da `;` sintetico. I commenti `@* *@` non sono codice.

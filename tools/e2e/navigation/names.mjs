@@ -123,6 +123,11 @@ assert.equal(R(arrow, "items", 2), "items");
 assert.equal(R('<Card OnClick=@(()=>F(count)) Value="x" />', "count"), "count");
 assert.equal(R('<Card OnClick=@(()=>F(count)) Value="x" />', "Value"), "Value");
 assert.equal(R('<Card Note=a>b Value="x" />', "Value"), undefined, "senza virgolette il tag finisce al primo > che non segue =");
+// Un valore senza virgolette che comincia con `@(` arriva alla parentesi che chiude l'espressione, anche con spazi.
+for (const v of ['@(() => F(count))', '@(()=> F(count))', '@(() => F(")", count))']) {
+  assert.equal(R(`<Card OnClick=${v} Value="x" />`, "count"), "count", v);
+  assert.equal(R(`<Card OnClick=${v} Value="x" />`, "Value"), "Value", v);
+}
 
 // I due generatori della revisione: transizioni dentro i valori e commenti non chiusi, migliore di tre giri sotto 50 ms.
 const generators = {
