@@ -19,6 +19,8 @@ export interface Row {
   /** La versione richiesta non si riconosce (REQ-455). */
   unknown: boolean;
   latest?: string;
+  /** Pre-release proposta dal .NET SDK quando «Pre-release» è spenta: non è un aggiornamento (REQ-447). */
+  prereleaseOnly?: string;
   /** «high» per gravità alta o critica, «low» per moderata o bassa (REQ-451). */
   severity?: "high" | "low";
   vulnerabilities: Vulnerability[];
@@ -54,6 +56,7 @@ const serious = (v: Vulnerability) => ["high", "critical"].includes(v.severity.t
 /** Aggiunge alla riga ciò che dicono i comandi del .NET SDK per un pacchetto di un framework. */
 function mark(row: Row, l: Listed): void {
   if (l.latest && (!row.latest || compare(l.latest, row.latest) > 0)) row.latest = l.latest;
+  if (l.prereleaseOnly && (!row.prereleaseOnly || compare(l.prereleaseOnly, row.prereleaseOnly) > 0)) row.prereleaseOnly = l.prereleaseOnly;
   for (const v of l.vulnerabilities) if (!row.vulnerabilities.some((x) => x.url === v.url)) row.vulnerabilities.push(v);
   if (l.deprecation && !row.deprecation) row.deprecation = l.deprecation;
   if (row.vulnerabilities.length) row.severity = row.vulnerabilities.some(serious) ? "high" : "low";
@@ -99,11 +102,15 @@ function index(listing: Listing | undefined): Map<string, Indexed> {
   return out;
 }
 
-/** Aggiunge l'uso transitivo del progetto `p` nel framework `framework`. */
-function transitiveUse(row: Row, p: ProjectPackages, framework: string, version: string): void {
-  const use = row.uses.find((u) => u.file === p.file && (row.kind === "transitive" || u.transitive));
-  if (use) use.resolved.push({ framework, version });
-  else row.uses.push({ project: p.name, file: p.file, shown: version, resolved: [{ framework, version }], transitive: row.kind === "direct" || undefined });
+/** Aggiunge l'uso transitivo del progetto `p` nel framework `framework`; `uses` trova l'uso già aggiunto per riga e
+ * progetto senza scorrere gli usi della riga (REQ-496). */
+function transitiveUse(uses: Map<string, Use>, row: Row, p: ProjectPackages, framework: string, version: string): void {
+  const key = `${row.key}\n${p.file}`;
+  const use = uses.get(key);
+  if (use) return void use.resolved.push({ framework, version });
+  const added: Use = { project: p.name, file: p.file, shown: version, resolved: [{ framework, version }], transitive: row.kind === "direct" || undefined };
+  row.uses.push(added);
+  uses.set(key, added);
 }
 
 /** Righe dei progetti .NET di `scope` (il file del progetto, o vuoto per tutti). */
@@ -139,6 +146,7 @@ export function rows(installed: ProjectPackages[], listing: Listing | undefined,
       row.uses.push({ project: p.name, file: p.file, shown: c.version, resolved: [] });
     }
   }
+  const uses = new Map<string, Use>();
   for (const p of projects) {
     for (const f of listed.get(p.file.toLowerCase())?.frameworks ?? []) {
       for (const t of f.transitive) {
@@ -147,7 +155,7 @@ export function rows(installed: ProjectPackages[], listing: Listing | undefined,
         const row = direct.get(key) ?? transitive.get(key) ?? blank("transitive", t.id);
         if (row.kind === "transitive") transitive.set(key, row);
         mark(row, t);
-        transitiveUse(row, p, f.name, t.resolved ?? "");
+        transitiveUse(uses, row, p, f.name, t.resolved ?? "");
       }
     }
   }

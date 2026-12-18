@@ -70,3 +70,33 @@ fn hides_credentials_in_addresses() {
     let json = serde_json::to_string(&feeds[0]).unwrap();
     assert!(!json.contains("segreto") && !json.contains("riservato") && json.contains("pkgs.example.org"), "{json}");
 }
+
+/// REQ-461: il segno da solo su una riga apre il messaggio; il resto ha la stessa rientranza ed è arrivato insieme al
+/// segno; un'altra riga arrivata insieme lo chiude senza entrarci.
+#[test]
+fn credential_messages_are_bounded() {
+    let t = Instant::now();
+    let ms = |n| t + Duration::from_millis(n);
+    let mut p = Prompts::default();
+    assert_eq!(p.line("    [CredentialProvider]", ms(0)), None);
+    assert_eq!(p.line("    Apri https://example.org/accesso e scrivi PROVA1234.", ms(5)), Some(PromptLine::Text("Apri https://example.org/accesso e scrivi PROVA1234.".into())));
+    assert_eq!(p.line("  Ripristino di App.csproj...", ms(100)), None);
+    // La finestra non si rinnova a ogni riga e, chiuso il messaggio, le righe uguali non entrano più.
+    assert_eq!(p.line("    altra riga", ms(250)), None);
+    assert_eq!(p.line("    dopo", ms(400)), Some(PromptLine::End));
+    let mut p = Prompts::default();
+    p.line("[CredentialProvider]Inizio", ms(0));
+    let texts = (0..40).filter(|i| p.line(&format!("riga {i}"), ms(1)).is_some()).count();
+    assert_eq!(texts, MESSAGE_LINES);
+}
+
+/// REQ-432, REQ-461: l'indirizzo di accesso resta apribile; si tolgono utente, password e i parametri che sembrano
+/// segreti.
+#[test]
+fn links_stay_usable() {
+    let text = "Apri https://utente:parola@example.org/devicelogin?otc=PROVA1234&access_token=riservato&lang=it#sig=x e continua.";
+    assert_eq!(redact_link(text), "Apri https://example.org/devicelogin?otc=PROVA1234&lang=it e continua.");
+    assert_eq!(redact_link("https://example.org/a?key=1"), "https://example.org/a");
+    let mut p = Prompts::default();
+    assert_eq!(p.line("[CredentialProvider]Vai su https://u:p@example.org/accesso?code=AB12&token=x", Instant::now()), Some(PromptLine::Text("Vai su https://example.org/accesso?code=AB12".into())));
+}

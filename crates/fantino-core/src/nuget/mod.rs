@@ -114,9 +114,9 @@ pub fn prepare(root: &Path, path: &Path, cancel: &Cancel) -> Result<Context, Nug
     Ok(Context { exe, root: root.to_path_buf(), dir, targets, files })
 }
 
-/// Restituisce i feed già descritti, per la vista «Feed» (REQ-459).
-pub fn describe_feeds(ctx: &Context) -> Result<Feeds, NugetError> {
-    ops::list_feeds(ctx, &Cancel::default())
+/// Restituisce i feed già descritti, per la vista «Feed» (REQ-459); `cancel` interrompe la lettura.
+pub fn describe_feeds(ctx: &Context, cancel: &Cancel) -> Result<Feeds, NugetError> {
+    ops::list_feeds(ctx, cancel)
 }
 
 #[cfg(test)]

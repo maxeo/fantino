@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 /// Feed che non risponde o che rifiuta l'accesso (REQ-460).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Problem {
+    /// Nome del feed com'è nella configurazione: alla finestra arriva senza credenziali (REQ-432).
+    #[serde(serialize_with = "hidden")]
     pub feed: String,
     pub denied: bool,
     pub reason: String,
@@ -111,15 +113,27 @@ pub fn problems(text: &str, feeds: &[Feed]) -> Vec<Problem> {
     }).collect()
 }
 
-/// Messaggio di un gestore delle credenziali per l'utente, senza il segno che lo precede.
-pub fn credential(line: &str) -> Option<&str> {
+/// Messaggio di un gestore delle credenziali per l'utente, senza il segno che lo precede: la rientranza della riga e
+/// il testo, vuoto se il segno è da solo sulla riga.
+fn marked(line: &str) -> Option<(&str, &str)> {
     let at = line.find(CREDENTIALS)?;
-    Some(line[at + CREDENTIALS.len()..].trim()).filter(|t| !t.is_empty())
+    Some((indent(line), line[at + CREDENTIALS.len()..].trim()))
 }
 
-/// Le righe che seguono il segno entro questo tempo sono il resto dello stesso messaggio: NuGet scrive un messaggio su
-/// più righe tutto insieme, e solo la prima ha il segno.
+/// Messaggio di un gestore delle credenziali per l'utente, senza il segno che lo precede.
+pub fn credential(line: &str) -> Option<&str> {
+    marked(line).map(|(_, t)| t).filter(|t| !t.is_empty())
+}
+
+fn indent(line: &str) -> &str {
+    &line[..line.len() - line.trim_start().len()]
+}
+
+/// Le righe che seguono il segno entro questo tempo, con la stessa rientranza, sono il resto dello stesso messaggio:
+/// NuGet scrive un messaggio su più righe tutto insieme, e solo la prima ha il segno.
 const SAME_MESSAGE: Duration = Duration::from_millis(300);
+/// Righe al massimo nel resto di un messaggio.
+const MESSAGE_LINES: usize = 30;
 
 /// Cosa cambia nella finestra «NuGet chiede di accedere» (REQ-461).
 #[derive(Debug, PartialEq)]
@@ -130,41 +144,90 @@ pub enum PromptLine {
     End,
 }
 
+/// Messaggio in corso: quando è arrivato il segno, con che rientranza, quante righe ha e se è già finito.
+struct Message {
+    start: Instant,
+    indent: String,
+    lines: usize,
+    closed: bool,
+}
+
 /// Richieste dei gestori delle credenziali nell'output di un comando, anche su più righe (REQ-461).
 #[derive(Default)]
 pub struct Prompts {
-    /// Ora dell'ultima riga del messaggio in corso.
-    last: Option<Instant>,
+    current: Option<Message>,
 }
 
 impl Prompts {
-    /// Una riga dell'output, arrivata in `now`.
+    /// Una riga dell'output, arrivata in `now`. Il testo mandato alla finestra non ha credenziali negli indirizzi, ma
+    /// gli indirizzi restano utilizzabili (`redact_link`).
     pub fn line(&mut self, line: &str, now: Instant) -> Option<PromptLine> {
-        if let Some(m) = credential(line) {
-            self.last = Some(now);
-            return Some(PromptLine::Text(m.to_string()));
+        if let Some((indent, text)) = marked(line) {
+            self.current = Some(Message { start: now, indent: indent.to_string(), lines: 0, closed: false });
+            return Some(text).filter(|t| !t.is_empty()).map(|t| PromptLine::Text(redact_link(t)));
         }
-        let last = self.last?;
-        if now.duration_since(last) <= SAME_MESSAGE {
-            self.last = Some(now);
-            return Some(line.trim()).filter(|l| !l.is_empty()).map(|l| PromptLine::Text(l.to_string()));
-        }
-        if line.trim().is_empty() {
+        let m = self.current.as_mut()?;
+        let text = line.trim();
+        if now.duration_since(m.start) <= SAME_MESSAGE {
+            // Righe vuote nel messaggio non contano; un'altra riga dell'output arrivata insieme non ne fa parte e lo
+            // chiude, ma non vuol dire che l'operazione sia andata avanti.
+            if text.is_empty() {
+                return None;
+            }
+            if !m.closed && indent(line) == m.indent && m.lines < MESSAGE_LINES {
+                m.lines += 1;
+                return Some(PromptLine::Text(redact_link(text)));
+            }
+            m.closed = true;
             return None;
         }
-        self.last = None;
+        if text.is_empty() {
+            return None;
+        }
+        self.current = None;
         Some(PromptLine::End)
     }
 
     /// Fine del comando: la richiesta, se c'è, non vale più.
     pub fn finish(&mut self) -> Option<PromptLine> {
-        self.last.take().map(|_| PromptLine::End)
+        self.current.take().map(|_| PromptLine::End)
     }
 }
 
 /// Testo senza le credenziali scritte negli indirizzi: nome utente e password prima di `@` e la parte dopo `?`, che
 /// può contenere un token (REQ-432).
 pub fn redact(text: &str) -> String {
+    clean(text, |_| String::new())
+}
+
+/// Come `redact`, ma per un indirizzo che l'utente deve poter aprire, come quello di una richiesta di accesso o di un
+/// avviso: della parte dopo `?` e dopo `#` si tolgono solo i parametri che sembrano segreti.
+pub fn redact_link(text: &str) -> String {
+    clean(text, |tail| {
+        let (query, fragment) = tail.split_once('#').map_or((tail, None), |(q, f)| (q, Some(f)));
+        let kept = |part: &str| part.split('&').filter(|p| !p.is_empty() && !secret(p.split('=').next().unwrap_or_default())).collect::<Vec<_>>().join("&");
+        let mut out = String::new();
+        let query = kept(query.strip_prefix('?').unwrap_or(query));
+        if !query.is_empty() {
+            out.push('?');
+            out.push_str(&query);
+        }
+        if let Some(f) = fragment.map(kept).filter(|f| !f.is_empty()) {
+            out.push('#');
+            out.push_str(&f);
+        }
+        out
+    })
+}
+
+/// Nome di un parametro che di solito porta un segreto.
+fn secret(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["token", "secret", "password", "passwd", "pwd", "key", "sig", "auth", "credential", "session", "ticket"].iter().any(|s| name.contains(s))
+}
+
+/// Toglie nome utente e password dagli indirizzi del testo e passa a `tail` la parte dall'eventuale `?` o `#`.
+fn clean(text: &str, tail: impl Fn(&str) -> String) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("://") {
@@ -177,11 +240,22 @@ pub fn redact(text: &str) -> String {
             Some(i) => &url[i + 1..],
             None => url,
         };
-        out.push_str(url.find('?').map_or(url, |q| &url[..q]));
+        match url.find(['?', '#']) {
+            Some(q) => {
+                out.push_str(&url[..q]);
+                out.push_str(&tail(&url[q..]));
+            }
+            None => out.push_str(url),
+        }
         rest = &rest[end..];
     }
     out.push_str(rest);
     out
+}
+
+/// Serializza un testo che arriva alla finestra senza credenziali negli indirizzi (REQ-432).
+pub fn hidden<S: serde::Serializer>(text: &str, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&redact(text))
 }
 
 #[cfg(test)]

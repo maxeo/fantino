@@ -100,3 +100,45 @@ fn drops_prerelease_updates() {
     let top = &l.projects[0].frameworks[0].top;
     assert_eq!((top[0].latest.as_deref(), top[1].latest.as_deref()), (None, Some("1.1.0")));
 }
+
+/// REQ-447: confronto delle versioni come NuGet; un `-` nei metadati di build non fa una pre-release.
+#[test]
+fn compares_versions() {
+    use std::cmp::Ordering::*;
+    assert_eq!(compare("1.5.0", "1.0.0-beta"), Greater);
+    assert_eq!(compare("1.0", "1.0.0.0"), Equal);
+    assert_eq!(compare("1.0.0-beta.2", "1.0.0-beta.10"), Less);
+    assert_eq!(compare("1.0.0-alpha", "1.0.0-alpha.1"), Less);
+    assert_eq!(compare("1.0.0-1", "1.0.0-alpha"), Less);
+    assert_eq!(compare("1.0.0+build-1", "1.0.0"), Equal);
+    assert_eq!(compare("2.0.0-rc", "1.9.9"), Greater);
+    assert!(!is_prerelease("1.0.0+build-1") && is_prerelease("1.0.0-rc+meta"));
+}
+
+/// REQ-447: senza «Pre-release», con installata 1.0-beta e proposta 2.0-beta, la pre-release non è un aggiornamento ma
+/// resta nota; una stabile con metadati che contengono `-` resta un aggiornamento; una versione più vecchia no.
+#[test]
+fn keeps_prerelease_only_updates() {
+    let outdated = r#"{ "version": 1, "projects": [ { "path": "C:/Prove/app/App.csproj", "frameworks": [ { "framework": "net10.0", "topLevelPackages": [
+        { "id": "Alfa", "requestedVersion": "1.0-beta", "resolvedVersion": "1.0.0-beta", "latestVersion": "2.0.0-beta" },
+        { "id": "Beta", "requestedVersion": "1.0.0", "resolvedVersion": "1.0.0", "latestVersion": "1.1.0+build-7" },
+        { "id": "Gamma", "requestedVersion": "2.0.0", "resolvedVersion": "2.0.0", "latestVersion": "1.9.0" } ] } ] } ] }"#;
+    let mut l = parse(outdated, root()).unwrap();
+    stable_only(&mut l);
+    let top = &l.projects[0].frameworks[0].top;
+    assert_eq!((top[0].latest.as_deref(), top[0].prerelease_only.as_deref()), (None, Some("2.0.0-beta")));
+    assert_eq!((top[1].latest.as_deref(), top[1].prerelease_only.as_deref()), (Some("1.1.0+build-7"), None));
+    assert_eq!(top[2].latest, None);
+}
+
+/// REQ-441: se non riesce nessun progetto restano gli errori di tutti; l'indirizzo dell'avviso perde i segreti.
+#[test]
+fn keeps_all_project_errors() {
+    let text = r#"{ "version": 1, "problems": [ { "project": "C:/Prove/app/App.csproj", "text": "primo", "level": "error" }, { "project": "C:/Prove/lib/Lib.csproj", "text": "secondo", "level": "error" } ], "projects": [] }"#;
+    let l = parse(text, root()).unwrap();
+    assert_eq!(l.problems.iter().map(|p| (p.file.as_str(), p.text.as_str())).collect::<Vec<_>>(), [("app/App.csproj", "primo"), ("lib/Lib.csproj", "secondo")]);
+    let vulnerable = r#"{ "version": 1, "projects": [ { "path": "C:/Prove/app/App.csproj", "frameworks": [ { "framework": "net10.0", "topLevelPackages": [
+        { "id": "Alfa", "resolvedVersion": "1.0.0", "vulnerabilities": [ { "severity": "High", "advisoryurl": "https://u:p@example.org/avviso/1?sig=riservato&id=1" } ] } ] } ] } ] }"#;
+    let l = parse(vulnerable, root()).unwrap();
+    assert_eq!(l.projects[0].frameworks[0].top[0].vulnerabilities[0].url, "https://example.org/avviso/1?id=1");
+}

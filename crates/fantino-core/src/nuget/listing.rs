@@ -1,8 +1,9 @@
 //! Risultati di `dotnet list package --format json`: versioni risolte e pacchetti transitivi (REQ-448, REQ-453), poi
 //! versioni nuove, vulnerabilità e deprecazioni dei comandi con `--outdated`, `--vulnerable` e `--deprecated`
 //! (REQ-450 - REQ-452), uniti in un solo elenco per progetto .NET e framework di destinazione.
+use super::messages::redact_link;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{cmp::Ordering, path::Path};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Vulnerability {
@@ -20,12 +21,16 @@ pub struct Deprecation {
 
 /// Un pacchetto di un framework di destinazione.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Listed {
     pub id: String,
     pub requested: Option<String>,
     pub resolved: Option<String>,
-    /// Versione più recente nei feed, se è diversa da quella risolta (REQ-450).
+    /// Versione più recente nei feed, se è più recente di quella risolta (REQ-450).
     pub latest: Option<String>,
+    /// Con «Pre-release» spenta e una versione risolta pre-release, il .NET SDK propone la versione più recente anche
+    /// se è una pre-release, e non dice quale sia la stabile più recente: qui resta quella pre-release (REQ-447).
+    pub prerelease_only: Option<String>,
     pub vulnerabilities: Vec<Vulnerability>,
     pub deprecation: Option<Deprecation>,
 }
@@ -133,10 +138,12 @@ fn listed(p: RawPackage) -> Option<Listed> {
         return None;
     }
     let resolved = version(p.resolved_version);
-    let latest = version(p.latest_version).filter(|l| Some(l) != resolved.as_ref());
+    let latest = version(p.latest_version).filter(|l| resolved.as_ref().is_none_or(|r| compare(l, r) == Ordering::Greater));
     let deprecation = (!p.deprecation_reasons.is_empty() || p.alternative_package.is_some())
         .then(|| Deprecation { reasons: p.deprecation_reasons, alternative: p.alternative_package.map(|a| a.id) });
-    Some(Listed { id: p.id, requested: p.requested_version, resolved, latest, vulnerabilities: p.vulnerabilities, deprecation })
+    // L'indirizzo dell'avviso si apre nel browser: restano solo i parametri che non sembrano segreti (REQ-432).
+    let vulnerabilities = p.vulnerabilities.into_iter().map(|v| Vulnerability { url: redact_link(&v.url), ..v }).collect();
+    Some(Listed { id: p.id, requested: p.requested_version, resolved, latest, prerelease_only: None, vulnerabilities, deprecation })
 }
 
 /// File del progetto come in `refs`: `dotnet` lo scrive assoluto, con `/`.
@@ -162,8 +169,8 @@ fn relative(root: &Path, path: &str) -> String {
 pub fn parse(text: &str, root: &Path) -> Result<Listing, String> {
     let start = text.find('{').ok_or_else(|| text.trim().to_string())?;
     let raw: RawReport = serde_json::from_str(&text[start..]).map_err(|_| text.trim().to_string())?;
-    let mut errors = raw.problems.iter().filter(|p| p.level.eq_ignore_ascii_case("error"));
-    if let Some(p) = errors.clone().find(|p| p.project.is_none()).or_else(|| errors.next().filter(|_| raw.projects.is_empty())) {
+    // Se non riesce nessun progetto restano gli errori di tutti, ciascuno con il suo progetto.
+    if let Some(p) = raw.problems.iter().filter(|p| p.level.eq_ignore_ascii_case("error")).find(|p| p.project.is_none()) {
         return Err(p.text.clone());
     }
     let problems = raw.problems.iter()
@@ -185,13 +192,60 @@ fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
-/// Toglie le versioni più recenti che sono pre-release: con `--outdated` senza `--include-prerelease` il .NET SDK le
-/// propone lo stesso se la versione risolta è una pre-release (REQ-447).
+/// Parti di una versione NuGet: numeri, etichette della pre-release; i metadati dopo `+` non contano.
+fn parts(v: &str) -> (Vec<u64>, Vec<&str>) {
+    let v = v.split_once('+').map_or(v, |(v, _)| v);
+    let (main, pre) = v.split_once('-').map_or((v, None), |(m, p)| (m, Some(p)));
+    let mut numbers: Vec<u64> = main.split('.').map(|n| n.trim().parse().unwrap_or(0)).collect();
+    while numbers.len() > 1 && numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    (numbers, pre.map(|p| p.split('.').collect()).unwrap_or_default())
+}
+
+/// La versione è una pre-release: ha un `-` prima degli eventuali metadati dopo `+`.
+pub fn is_prerelease(v: &str) -> bool {
+    v.split_once('+').map_or(v, |(v, _)| v).contains('-')
+}
+
+/// Confronto di due versioni NuGet come SemVer 2.0: i numeri (fino a quattro, gli zeri finali non contano), poi una
+/// stabile viene dopo le sue pre-release; le etichette numeriche si confrontano come numeri e vengono prima delle altre,
+/// le altre senza distinguere maiuscole e minuscole; i metadati dopo `+` non contano.
+pub fn compare(a: &str, b: &str) -> Ordering {
+    let ((x, xp), (y, yp)) = (parts(a), parts(b));
+    let n = x.len().max(y.len());
+    let at = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
+    if let Some(o) = (0..n).map(|i| at(&x, i).cmp(&at(&y, i))).find(|o| o.is_ne()) {
+        return o;
+    }
+    match (xp.is_empty(), yp.is_empty()) {
+        (true, true) => return Ordering::Equal,
+        (true, false) => return Ordering::Greater,
+        (false, true) => return Ordering::Less,
+        _ => {}
+    }
+    for (p, q) in xp.iter().zip(&yp) {
+        let o = match (p.parse::<u64>(), q.parse::<u64>()) {
+            (Ok(p), Ok(q)) => p.cmp(&q),
+            (Ok(_), Err(_)) => Ordering::Less,
+            (Err(_), Ok(_)) => Ordering::Greater,
+            _ => p.to_ascii_lowercase().cmp(&q.to_ascii_lowercase()),
+        };
+        if o.is_ne() {
+            return o;
+        }
+    }
+    xp.len().cmp(&yp.len())
+}
+
+/// Con «Pre-release» spenta una versione più recente pre-release non è un aggiornamento: il .NET SDK la propone lo
+/// stesso, con `--outdated` senza `--include-prerelease`, se la versione risolta è una pre-release, e in quel caso non
+/// dice quale sia la stabile più recente. La versione passa in `prerelease_only`, perché il dettaglio lo dica (REQ-447).
 pub fn stable_only(listing: &mut Listing) {
     for f in listing.projects.iter_mut().flat_map(|p| p.frameworks.iter_mut()) {
         for p in f.top.iter_mut().chain(f.transitive.iter_mut()) {
-            if p.latest.as_ref().is_some_and(|l| l.contains('-')) {
-                p.latest = None;
+            if p.latest.as_deref().is_some_and(is_prerelease) {
+                p.prerelease_only = p.latest.take();
             }
         }
     }
@@ -213,7 +267,7 @@ pub fn merge(base: &mut Listing, extra: Listing, kind: Kind) {
                 for p in from {
                     let Some(at) = list.iter_mut().find(|l| same(&l.id, &p.id)) else { continue };
                     match kind {
-                        Kind::Outdated => at.latest = p.latest,
+                        Kind::Outdated => (at.latest, at.prerelease_only) = (p.latest, p.prerelease_only),
                         Kind::Vulnerable => at.vulnerabilities = p.vulnerabilities,
                         Kind::Deprecated => at.deprecation = p.deprecation,
                     }

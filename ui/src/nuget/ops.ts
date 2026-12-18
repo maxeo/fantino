@@ -33,6 +33,42 @@ export function setupOps(events: typeof on): void {
   el("gitop").after(box);
 }
 
+/** Numero di una richiesta nuova, per interromperla con «Annulla». */
+export const nextRequest = (): number => ++requests;
+
+/** Progetti in chiusura, o tutti se si chiude la finestra: lì non parte più nessuna operazione (REQ-443). */
+const closing = new Map<string, number>();
+let closingAll = 0;
+
+/** La chiusura dei progetti `projects`, o della finestra, è cominciata: fino alla funzione restituita non partono
+ * operazioni NuGet in quei progetti. */
+function holdNuget(projects?: string[]): () => void {
+  if (!projects) closingAll++;
+  for (const p of projects ?? []) closing.set(p, (closing.get(p) ?? 0) + 1);
+  return () => {
+    if (!projects) closingAll--;
+    for (const p of projects ?? []) {
+      const n = (closing.get(p) ?? 1) - 1;
+      if (n) closing.set(p, n);
+      else closing.delete(p);
+    }
+  };
+}
+
+/** Esegue `close`, la chiusura dei progetti `projects` o della finestra, senza che nel frattempo partano operazioni
+ * NuGet in quei progetti (REQ-443). */
+export async function closingNuget<T>(projects: string[] | undefined, close: () => Promise<T>): Promise<T> {
+  const release = holdNuget(projects);
+  try {
+    return await close();
+  } finally {
+    release();
+  }
+}
+
+/** Il progetto aperto con `project` si sta chiudendo. */
+export const nugetClosing = (project: string): boolean => closingAll > 0 || closing.has(project);
+
 /** Nel progetto aperto con `project` è in corso un'operazione NuGet. */
 export const nugetBusy = (project: string | undefined): boolean => !!project && running.has(project);
 
@@ -62,7 +98,7 @@ export function cancelOp(project: string): void {
 export async function runOp(repo: Repo, kind: Kind, prerelease: boolean, step: (s: Step) => void): Promise<Done | NugetError> {
   const { path: project, root, name } = repo.project;
   let end = () => {};
-  const op: Op = { name: NAMES[kind], project: name, started: Date.now(), id: ++requests, done: new Promise((ok) => (end = ok)) };
+  const op: Op = { name: NAMES[kind], project: name, started: Date.now(), id: nextRequest(), done: new Promise((ok) => (end = ok)) };
   running.set(project, op);
   paintOps();
   on.changed();

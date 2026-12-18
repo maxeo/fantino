@@ -299,5 +299,8 @@ export async function runGuard(projects?: string[]): Promise<boolean> {
     void buildStop(project, r.id);
     await r.done;
   }
+  // Un'operazione partita mentre si aspettava, per esempio un controllo in attesa della fine della compilazione, si
+  // ferma anche lei prima di chiudere.
+  for (let more = nugetGuard(projects); more.length; more = nugetGuard(projects)) for (const n of more) await n.stop();
   return true;
 }

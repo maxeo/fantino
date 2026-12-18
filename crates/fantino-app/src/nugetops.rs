@@ -19,6 +19,8 @@ use tauri::{State, ipc::Channel};
 struct Running {
     /// Operazione in corso: numero della richiesta della finestra e interruzione.
     op: Option<(u64, Arc<Cancel>)>,
+    /// Lettura dei feed in corso (REQ-459): numero della richiesta e interruzione.
+    feeds: Option<(u64, Arc<Cancel>)>,
     /// «Annulla» arrivato prima della richiesta con questo numero.
     cancel_asked: Option<u64>,
 }
@@ -102,7 +104,8 @@ pub fn nuget_run(app: State<App>, nugets: State<Nugets>, project: PathBuf, root:
         let r = all.entry(project.clone()).or_default();
         r.op = Some((id, cancel.clone()));
         // «Annulla» è arrivato mentre la richiesta era in viaggio.
-        if r.cancel_asked.take() == Some(id) {
+        if r.cancel_asked == Some(id) {
+            r.cancel_asked = None;
             cancel.cancel();
         }
     }
@@ -124,23 +127,41 @@ pub fn nuget_run(app: State<App>, nugets: State<Nugets>, project: PathBuf, root:
     }
 }
 
-/// «Annulla» (REQ-435): interrompe l'operazione della richiesta `id` e i processi partiti per essa, anche se la
-/// richiesta non è ancora arrivata.
+/// «Annulla» (REQ-435): interrompe l'operazione o la lettura dei feed della richiesta `id` e i processi partiti per
+/// essa, anche se la richiesta non è ancora arrivata.
 #[tauri::command]
 pub fn nuget_cancel(nugets: State<Nugets>, project: PathBuf, id: u64) {
     let mut all = nugets.projects.lock().unwrap();
     let r = all.entry(project).or_default();
-    match &r.op {
-        Some((running, cancel)) if *running == id => cancel.cancel(),
-        _ => r.cancel_asked = Some(id),
+    match [&r.op, &r.feeds].into_iter().flatten().find(|(running, _)| *running == id) {
+        Some((_, cancel)) => cancel.cancel(),
+        None => r.cancel_asked = Some(id),
     }
 }
 
-/// Feed della configurazione NuGet del progetto (REQ-459). Non è un'operazione: legge solo la configurazione.
+/// Feed della configurazione NuGet del progetto (REQ-459). Non è un'operazione: legge solo la configurazione, e la
+/// finestra la interrompe con `nuget_cancel` e il numero `id` quando non le serve più.
 #[tauri::command(async)]
-pub fn nuget_feeds(app: State<App>, project: PathBuf, root: PathBuf) -> Result<Feeds, NugetError> {
+pub fn nuget_feeds(app: State<App>, nugets: State<Nugets>, project: PathBuf, root: PathBuf, id: u64) -> Result<Feeds, NugetError> {
     let root = app.known(&root).map_err(|reason| NugetError::Failed { reason, details: String::new() })?;
-    nuget::describe_feeds(&nuget::prepare(&root, &project, &Cancel::default())?)
+    let cancel = Arc::new(Cancel::default());
+    {
+        let mut all = nugets.projects.lock().unwrap();
+        let r = all.entry(project.clone()).or_default();
+        // Una lettura nuova sostituisce quella di prima, che non serve più.
+        if let Some((_, old)) = r.feeds.replace((id, cancel.clone())) {
+            old.cancel();
+        }
+        if r.cancel_asked == Some(id) {
+            r.cancel_asked = None;
+            cancel.cancel();
+        }
+    }
+    let result = nuget::prepare(&root, &project, &cancel).and_then(|ctx| nuget::describe_feeds(&ctx, &cancel));
+    if let Some(r) = nugets.projects.lock().unwrap().get_mut(&project) && r.feeds.as_ref().is_some_and(|(i, _)| *i == id) {
+        r.feeds = None;
+    }
+    if cancel.cancelled() { Err(NugetError::Cancelled) } else { result }
 }
 
 /// REQ-434: compilazione e operazione NuGet dello stesso progetto si escludono; da prenotazioni prese insieme da più

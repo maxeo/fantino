@@ -18,6 +18,10 @@ const vars = { ...process.env, DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: 
 const sdk = execFileSync("dotnet", ["--version"], { encoding: "utf8", env: vars, cwd: base }).trim();
 const major = sdk.split(".")[0];
 const tfm = `net${major}.0`;
+const windows = process.platform === "win32";
+// Secondo framework dell'app: su Linux il targeting pack di `-windows` va scaricato da nuget.org, che la prova non usa,
+// mentre quello di netstandard2.1 è già nella cartella `packs` del .NET SDK.
+const tfm2 = windows ? `${tfm}-windows` : "netstandard2.1";
 const write = (path, text) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
@@ -35,7 +39,7 @@ const packages = [["Alfa", "1.0.0"], ["Alfa", "1.1.0"], ["Alfa", "2.0.0-beta.1"]
 const feed = dir("feed");
 const pack = ([id, version, dep]) => new Promise((ok, ko) => {
   const src = dir(`sorgenti/${id}-${version}`);
-  write(join(src, `${id}.csproj`), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>${tfm}</TargetFramework><PackageId>${id}</PackageId><Version>${version}</Version><Authors>prova</Authors><NoWarn>NU5128</NoWarn></PropertyGroup>${dep ? `<ItemGroup><PackageReference Include="${dep}" Version="1.0.0" /></ItemGroup>` : ""}</Project>\n`);
+  write(join(src, `${id}.csproj`), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>${windows ? tfm : `${tfm};${tfm2}`}</TargetFrameworks><PackageId>${id}</PackageId><Version>${version}</Version><Authors>prova</Authors><NoWarn>NU5128</NoWarn></PropertyGroup>${dep ? `<ItemGroup><PackageReference Include="${dep}" Version="1.0.0" /></ItemGroup>` : ""}</Project>\n`);
   // Le dipendenze si risolvono dalla cartella dei pacchetti già fatti.
   write(join(src, "nuget.config"), `<configuration><packageSources><clear /><add key="feed" value="${feed}" /></packageSources></configuration>\n`);
   execFile("dotnet", ["pack", "-o", feed, "-v", "q", "-nologo"], { cwd: src, env: vars }, (e) => (e ? ko(e) : ok()));
@@ -61,8 +65,8 @@ write(join(shop, "nuget.config"), `<?xml version="1.0" encoding="utf-8"?>
     <add key="pubblico" value="${url("/")}" allowInsecureConnections="true" />
     <add key="privato" value="${url("/privato/")}" allowInsecureConnections="true" />
     <add key="negato" value="${secretUrl}" allowInsecureConnections="true" />
-    <add key="cartella" value="..\\feed" />
-    <add key="assente" value="..\\non-esiste" />
+    <add key="cartella" value="../feed" />
+    <add key="assente" value="../non-esiste" />
     <add key="spento" value="${url("/spento/")}" allowInsecureConnections="true" />
   </packageSources>
   <disabledPackageSources><add key="spento" value="true" /></disabledPackageSources>
@@ -73,7 +77,7 @@ write(join(shop, "src/App/Versions.props"), `<Project><PropertyGroup><DeltaVersi
 write(join(shop, "src/App/App.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <Import Project="Versions.props" />
   <PropertyGroup>
-    <TargetFrameworks>${tfm};${tfm}-windows</TargetFrameworks>
+    <TargetFrameworks>${tfm};${tfm2}</TargetFrameworks>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AlfaVersion>1.0.0</AlfaVersion>
     <NuGetAudit>false</NuGetAudit>
@@ -86,7 +90,7 @@ write(join(shop, "src/App/App.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup Condition="'$(TargetFramework)' == '${tfm}'">
     <PackageReference Include="Gamma" Version="1.0.0" />
   </ItemGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == '${tfm}-windows'">
+  <ItemGroup Condition="'$(TargetFramework)' == '${tfm2}'">
     <PackageReference Include="Gamma" Version="1.2.0" />
   </ItemGroup>
 </Project>
@@ -110,8 +114,9 @@ write(join(dir("Lento"), "nuget.config"), `<configuration><packageSources><clear
 write(join(dir("Lento"), "Lento.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>${tfm}</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Gamma" Version="1.0.0" /></ItemGroup></Project>\n`);
 write(join(dir("Lento"), "Program.cs"), "System.Console.WriteLine(1);\n");
 write(join(dir("Note"), "leggimi.txt"), "Nessun progetto .NET qui.\n");
-// Il primo controllo aspetta la fine di una compilazione; il feed è una cartella scritta con le barre inverse.
-write(join(dir("Attesa"), "nuget.config"), `<configuration><packageSources><clear /><add key="cartella" value="..\\feed" /></packageSources></configuration>\n`);
+// Il primo controllo aspetta la fine di una compilazione; il feed è una cartella scritta, su Windows, con le barre
+// inverse, che NuGet su Linux non accetta.
+write(join(dir("Attesa"), "nuget.config"), `<configuration><packageSources><clear /><add key="cartella" value="..${windows ? "\\" : "/"}feed" /></packageSources></configuration>\n`);
 write(join(dir("Attesa"), "Attesa.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>${tfm}</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Gamma" Version="1.*" /></ItemGroup></Project>\n`);
 write(join(dir("Attesa"), "Uno.cs"), "public class Uno { }\n");
 
@@ -218,7 +223,7 @@ try {
     check("REQ-455 proprietà nel dettaglio", alfa.includes("Versione nella proprietà AlfaVersion (src/App/App.csproj)"), alfa);
     await js(`pkg("Gamma").click()`);
     const gamma = await js(`detail()`);
-    check(`REQ-456 condizione «solo se» e versioni per framework`, gamma.includes(`solo se '$(TargetFramework)' == '${tfm}-windows'`) && gamma.includes(`${tfm}: 1.0.0`) && gamma.includes(`${tfm}-windows: 1.2.0`), gamma);
+    check(`REQ-456 condizione «solo se» e versioni per framework`, gamma.includes(`solo se '$(TargetFramework)' == '${tfm2}'`) && gamma.includes(`${tfm}: 1.0.0`) && gamma.includes(`${tfm2}: 1.2.0`), gamma);
 
     // Tastiera (REQ-446)
     await js(`pkg("Alfa").click(); qs("#nuget .packages").focus()`);
@@ -352,7 +357,7 @@ try {
     await wait(`!qs("#nugetop").hidden || rowText("Gamma").includes("→")`, 30000, 25);
     await idle();
     check("REQ-454 finita la compilazione parte il controllo rimasto in attesa", (await js(`rowText("Gamma")`)).startsWith("Gamma 1.* → 1.2.0"), await js(`rowText("Gamma")`));
-    check("REQ-460 feed su una cartella scritta con le barre inverse", (await js(`problems().join("|")`)) === "", await js(`problems().join("|")`));
+    check(`REQ-460 feed su una cartella scritta con ${windows ? "le barre inverse" : "le barre"}`, (await js(`problems().join("|")`)) === "", await js(`problems().join("|")`));
 
     // Progetto senza .NET (REQ-430)
     await switchProject(js, until, "Note");

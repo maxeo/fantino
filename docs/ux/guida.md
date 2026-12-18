@@ -539,6 +539,8 @@ com'è: feed, credenziali e gestori delle credenziali. Non legge password e non 
   condizioni («solo se ...»), le vulnerabilità con il collegamento all'avviso e il motivo della deprecazione con
   l'alternativa.
 - «Pre-release» fa considerare anche le versioni pre-release negli aggiornamenti; la scelta resta per ogni progetto.
+  Senza «Pre-release», se hai installato una pre-release e il .NET SDK propone solo una pre-release più recente, il
+  dettaglio lo dice, perché in quel caso il .NET SDK non indica la versione stabile più recente.
 - Il controllo dei feed si fa all'apertura del pannello e con «Ricarica», mai da solo a intervalli; se apri il pannello
   durante una compilazione, parte quando la compilazione finisce. «Restore» fa il restore della soluzione o dei progetti
   della cartella.
@@ -547,11 +549,13 @@ com'è: feed, credenziali e gestori delle credenziali. Non legge password e non 
 
 - «Feed» mostra i feed nell'ordine di NuGet, con l'indirizzo o la cartella, «disattivato» se lo è e il `nuget.config`
   che lo definisce: un clic lo apre. «‹ Pacchetti» torna all'elenco. Utente, password e token scritti nell'indirizzo
-  non si mostrano mai, neanche nei messaggi.
+  non si mostrano mai, neanche nei messaggi. Su Linux una cartella scritta con le barre inverse, come `..\feed`, non
+  vale: NuGet non la riconosce, e Fantino la segnala come cartella che non esiste.
 - Se un feed non risponde o rifiuta l'accesso, gli altri si usano lo stesso e in cima all'elenco compare il motivo.
 - Se un gestore delle credenziali chiede di accedere, per esempio con un codice da scrivere nel browser, in basso a
-  destra compare «NuGet chiede di accedere» con il messaggio, gli indirizzi cliccabili e «Copia codice». Il resto di
-  Fantino resta utilizzabile; «Annulla» interrompe l'operazione.
+  destra compare «NuGet chiede di accedere» con il messaggio, gli indirizzi cliccabili e «Copia codice». Gli indirizzi
+  restano apribili, senza utente, password e parametri che sembrano segreti. Il resto di Fantino resta utilizzabile;
+  «Annulla» interrompe l'operazione.
 
 ### Operazioni in corso
 

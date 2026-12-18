@@ -90,14 +90,15 @@ fn line(doc: &Document, node: Node) -> u32 {
     doc.text_pos_at(node.range().start).row
 }
 
-/// Valore di un attributo o di un elemento figlio con quel nome, senza distinguere maiuscole e minuscole, e il nodo
-/// che lo contiene.
-fn value<'a>(node: Node<'a, 'a>, name: &str) -> Option<(String, Node<'a, 'a>)> {
+/// Valore di un attributo o di un elemento figlio con quel nome, senza distinguere maiuscole e minuscole, il nodo che
+/// lo contiene e se dipende da una condizione. Tra più elementi figli vale l'ultimo, come in MSBuild; se ha una
+/// condizione il valore non si sa senza valutarla.
+fn value<'a>(node: Node<'a, 'a>, name: &str) -> Option<(String, Node<'a, 'a>, bool)> {
     if let Some(a) = node.attributes().find(|a| a.name().eq_ignore_ascii_case(name)) {
-        return Some((a.value().trim().to_string(), node));
+        return Some((a.value().trim().to_string(), node, false));
     }
-    let child = node.children().find(|c| c.is_element() && c.tag_name().name().eq_ignore_ascii_case(name))?;
-    Some((child.text().unwrap_or_default().trim().to_string(), child))
+    let child = node.children().filter(|c| c.is_element() && c.tag_name().name().eq_ignore_ascii_case(name)).last()?;
+    Some((child.text().unwrap_or_default().trim().to_string(), child, condition(child).is_some()))
 }
 
 fn condition(node: Node) -> Option<String> {
@@ -172,13 +173,14 @@ fn central(source: &Source) -> Vec<Central> {
         None => {}
     };
     for n in doc.descendants().filter(|n| n.has_tag_name("PackageVersion")) {
-        let sure = conditions(n).is_empty();
-        let version = || value(n, "Version").map(|(v, at)| (v, Place { file: source.shown.clone(), line: line(&doc, at) }));
+        let found = value(n, "Version");
+        let sure = conditions(n).is_empty() && !found.as_ref().is_some_and(|f| f.2);
+        let version = || found.as_ref().map(|(v, at, _)| (v.clone(), Place { file: source.shown.clone(), line: line(&doc, *at) }));
         for id in ids(n, "Include") {
             set(id, version().filter(|_| sure), true);
         }
         for id in ids(n, "Update") {
-            if !sure {
+            if found.is_some() && !sure {
                 set(id, None, false);
             } else if let Some(v) = version() {
                 set(id, Some(v), false);
@@ -211,8 +213,11 @@ fn references(source: &Source, cpm: bool, versions: &[Central], defs: &[Definiti
                 id: id.to_string(), written: None, version: None, property: None, property_place: None,
                 conditions: conds.clone(), place: at(n), version_place: None,
             };
-            if let Some((v, node)) = &own {
+            if let Some((v, node, conditional)) = &own {
                 resolve(&mut r, v.clone(), at(*node), defs);
+                if *conditional {
+                    unsure(&mut r);
+                }
             } else if cpm && let Some((_, Some((v, p)))) = versions.iter().find(|(i, _)| i.eq_ignore_ascii_case(id)) {
                 // Senza versione certa il riferimento resta senza versione (REQ-455).
                 resolve(&mut r, v.clone(), p.clone(), defs);
@@ -222,8 +227,8 @@ fn references(source: &Source, cpm: bool, versions: &[Central], defs: &[Definiti
         for id in ids(n, "Update") {
             for r in out.iter_mut().filter(|r| r.id.eq_ignore_ascii_case(id)) {
                 match &own {
-                    Some(_) if !conds.is_empty() => unsure(r),
-                    Some((v, node)) => {
+                    Some((_, _, conditional)) if *conditional || !conds.is_empty() => unsure(r),
+                    Some((v, node, _)) => {
                         *r = Reference { written: None, version: None, property: None, property_place: None, ..r.clone() };
                         resolve(r, v.clone(), at(*node), defs);
                     }
@@ -235,9 +240,10 @@ fn references(source: &Source, cpm: bool, versions: &[Central], defs: &[Definiti
             if conds.is_empty() {
                 out.retain(|r| !r.id.eq_ignore_ascii_case(id));
             } else {
-                // Il riferimento resta solo quando la condizione è falsa.
+                // Il riferimento resta solo quando le condizioni del gruppo e dell'elemento non sono vere insieme.
+                let all = if conds.len() == 1 { conds[0].clone() } else { conds.iter().map(|c| format!("({c})")).collect::<Vec<_>>().join(" and ") };
                 for r in out.iter_mut().filter(|r| r.id.eq_ignore_ascii_case(id)) {
-                    r.conditions.extend(conds.iter().map(|c| format!("!({c})")));
+                    r.conditions.push(format!("!({all})"));
                 }
             }
         }

@@ -45,6 +45,8 @@ export function drawDetail(host: HTMLElement, row: Row | undefined, on: DetailEv
   if (row.kind === "transitive") items.push(line("note", "Arriva tramite altri pacchetti o progetti"));
   if (row.kind === "config") items.push(line("note", "Fantino non cambia i pacchetti dei progetti con packages.config: usa Visual Studio o passa a PackageReference"));
   if (row.latest && row.kind === "direct") items.push(line("up", `Disponibile ${row.latest}`));
+  // REQ-447: con «Pre-release» spenta il .NET SDK può proporre solo una pre-release, senza dire se c'è una stabile.
+  else if (row.prereleaseOnly && row.kind === "direct") items.push(line("note", `Il .NET SDK propone solo la pre-release ${row.prereleaseOnly}: eventuali versioni stabili più recenti non sono note`));
   for (const v of row.vulnerabilities) {
     const link = document.createElement("a");
     link.href = "#";

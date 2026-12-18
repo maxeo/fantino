@@ -117,3 +117,32 @@ fn conditional_versions_are_unknown() {
     assert_eq!(versions, [None, Some("1.0.0"), None, Some("1.5.0")]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// REQ-455, REQ-456: tra più elementi `Version` vale l'ultimo e, se ha una condizione, la versione non si sa; un
+/// `Remove` con la condizione del gruppo e quella dell'elemento toglie il riferimento solo se sono vere insieme.
+#[test]
+fn conditional_version_metadata_and_combined_remove() {
+    let dir = folder("metadati");
+    write(&dir, "Directory.Build.targets", r#"<Project><ItemGroup Condition="'$(A)' == '1'"><PackageReference Remove="Delta" Condition="'$(B)' == '2'" /></ItemGroup></Project>"#);
+    write(&dir, "A.csproj", r#"<Project><ItemGroup>
+<PackageReference Include="Alfa"><Version>1.0.0</Version><Version Condition="'$(Os)' == 'x'">2.0.0</Version></PackageReference>
+<PackageReference Include="Beta"><Version Condition="'$(Os)' == 'x'">2.0.0</Version><Version>3.0.0</Version></PackageReference>
+<PackageReference Include="Delta" Version="1.0.0" />
+</ItemGroup></Project>"#);
+    let p = read(&dir, "A.csproj");
+    let versions: Vec<_> = p.references.iter().map(|r| r.version.as_deref()).collect();
+    assert_eq!(versions, [None, Some("3.0.0"), Some("1.0.0")]);
+    assert_eq!(p.references[2].conditions, ["!(('$(A)' == '1') and ('$(B)' == '2'))"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// REQ-455: un `PackageVersion` con l'elemento `Version` sotto condizione non dà una versione sbagliata.
+#[test]
+fn conditional_central_version_metadata() {
+    let dir = folder("metadati-cpm");
+    write(&dir, "Directory.Packages.props", r#"<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+<ItemGroup><PackageVersion Include="Alfa"><Version>1.0.0</Version><Version Condition="'$(Os)' == 'x'">2.0.0</Version></PackageVersion></ItemGroup></Project>"#);
+    write(&dir, "A.csproj", r#"<Project><ItemGroup><PackageReference Include="Alfa" /></ItemGroup></Project>"#);
+    assert_eq!(read(&dir, "A.csproj").references[0].version, None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

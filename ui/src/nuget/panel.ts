@@ -10,14 +10,15 @@ import { START, clamp, edge } from "../history/layout";
 import type { Entry } from "../explorer/tree";
 import type { MenuItem } from "../menu/context";
 import type { Tabs } from "../projects/tabs";
-import { type Feeds, type Kind, type Listing, type Problem, type ProjectPackages, nugetFeeds, nugetRead } from "./api";
+import { type Feeds, type Kind, type Listing, type Problem, type ProjectPackages, nugetCancel, nugetFeeds, nugetRead } from "./api";
 import { drawDetail } from "./detail";
 import { drawFeeds } from "./feedsview";
 import { TRANSITIVE, drawList } from "./list";
 import { type Row, type Rows, rows } from "./model";
 import "./nuget.css";
-import { NUGET_BUSY, nugetBusy, paintOps, phaseOf, runOp, sayFor, setupOps } from "./ops";
+import { NUGET_BUSY, nextRequest, nugetBusy, nugetClosing, paintOps, phaseOf, runOp, sayFor, setupOps } from "./ops";
 
+export { closingNuget } from "./ops";
 export const NOT_NET = "Il progetto non contiene progetti .NET";
 const DOWNLOAD = "https://dotnet.microsoft.com/download";
 const ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="m8 1.6 5.8 3.2v6.4L8 14.4l-5.8-3.2V4.8zM2.2 4.8 8 8l5.8-3.2M8 8v6.4"/></svg>';
@@ -42,6 +43,8 @@ interface State {
   transitiveOpen: boolean;
   feedsView: boolean;
   feeds?: Feeds | string;
+  /** Numero della lettura dei feed in corso, per interromperla quando non serve più (REQ-459). */
+  feedsRead?: number;
   /** Il primo controllo aspetta la fine della compilazione o dell'operazione in corso (REQ-454). */
   pending?: Repo;
 }
@@ -184,6 +187,7 @@ function reload(): void {
 /** Perché ora non si può fare un'operazione NuGet (REQ-433, REQ-434). */
 function blocked(r: Repo | undefined): string | undefined {
   if (!r) return "Nessun progetto aperto";
+  if (nugetClosing(r.project.path)) return "Il progetto si sta chiudendo";
   if (nugetBusy(r.project.path)) return NUGET_BUSY;
   if (buildBusy(r.project.path)) return "È in corso una compilazione";
   return undefined;
@@ -247,12 +251,26 @@ function duration(ms: number): string {
 async function showFeeds(): Promise<void> {
   const r = on.repo();
   if (!r) return;
-  const s = state(r.project.path);
+  const project = r.project.path;
+  const s = state(project);
+  stopFeeds(project, s);
   s.feedsView = true;
   s.feeds = undefined;
   paint();
-  s.feeds = await nugetFeeds(r.project.path, r.project.root).then((f) => f, (e) => e?.kind === "noSdk" ? ".NET SDK non trovato: installalo per compilare e avviare" : e?.reason ?? String(e));
-  if (on.repo()?.project.path === r.project.path) paint();
+  const id = (s.feedsRead = nextRequest());
+  const feeds = await nugetFeeds(project, r.project.root, id).then((f) => f, (e) => e?.kind === "cancelled" ? undefined : e?.kind === "noSdk" ? ".NET SDK non trovato: installalo per compilare e avviare" : e?.reason ?? String(e));
+  // Una lettura interrotta o sostituita da un'altra non cambia nulla.
+  if (s.feedsRead !== id) return;
+  s.feedsRead = undefined;
+  s.feeds = feeds;
+  if (on.repo()?.project.path === project) paint();
+}
+
+/** Interrompe la lettura dei feed in corso nel progetto, che non serve più. */
+function stopFeeds(project: string, s: State | undefined): void {
+  if (s?.feedsRead === undefined) return;
+  void nugetCancel(project, s.feedsRead).catch(() => {});
+  s.feedsRead = undefined;
 }
 
 async function openConfig(file: string, line: number): Promise<void> {
@@ -296,7 +314,7 @@ function paint(): void {
   q(".feeds").hidden = !!s.oldSdk || !s.feedsView;
   if (s.oldSdk) return;
   if (s.feedsView) {
-    drawFeeds(q(".feeds"), s.feeds, { back: () => { s.feedsView = false; paint(); q(".packages").focus(); }, open: (f, l) => void openConfig(f, l) });
+    drawFeeds(q(".feeds"), s.feeds, { back: () => { stopFeeds(project, s); s.feedsView = false; paint(); q(".packages").focus(); }, open: (f, l) => void openConfig(f, l) });
     return;
   }
   if (!memo || memo.installed !== s.installed || memo.listing !== s.listing || memo.scope !== s.scope) {
@@ -333,6 +351,7 @@ export function nugetItems(e: Entry): MenuItem[] {
 
 /** Il progetto aperto con `project` è stato chiuso: il suo stato non serve più (REQ-454). */
 export function forgetNuget(project: string): void {
+  stopFeeds(project, states.get(project));
   states.delete(project);
 }
 

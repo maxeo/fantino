@@ -18,7 +18,7 @@ import { GitView } from "./git/view";
 import { HistoryPanel } from "./history/panel";
 import { setupSelection } from "./history/selection";
 import { buildChanged, forgetBuild, setupBuild } from "./build/runner";
-import { forgetNuget, nugetItems, setupNuget } from "./nuget/panel";
+import { closingNuget, forgetNuget, nugetItems, setupNuget } from "./nuget/panel";
 import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
 import { setupNavigation } from "./nav/goto";
@@ -128,7 +128,7 @@ setupBlame({ status });
 const tabs = new Tabs(el("tabs"), {
   open: openProject,
   closing: (action) => closing(async () => { await switching; await action(); }),
-  close: async (projects, next) => {
+  close: (projects, next) => closingNuget(projects.map((p) => p.path), async () => {
     // REQ-201: prima l'operazione Git in corso, poi il testo non salvato.
     if (!(await closeGuard(projects))) return false;
     if (!(await files.canCloseProject(projects))) return false;
@@ -139,7 +139,7 @@ const tabs = new Tabs(el("tabs"), {
     if (ready) switching = showProject(ready, started).catch((e) => status(String(e)));
     for (const { path } of projects) left.delete(path);
     return true;
-  },
+  }),
   status, dropped: (path) => { forgetBuild(path); forgetNuget(path); others.retab(); },
   branch: (at) => gitView.branchMenu(at),
 });
@@ -482,7 +482,7 @@ document.addEventListener("visibilitychange", () => {
 });
 setupColumn();
 paintStrip();
-await setupWindow(async () => {
+await setupWindow(() => closingNuget(undefined, async () => {
   try {
     await switching;
     // REQ-201: prima le operazioni Git in corso, poi il testo non salvato.
@@ -490,7 +490,7 @@ await setupWindow(async () => {
   } catch (e) {
     return confirm({ title: "Non è stato possibile salvare i file", text: String(e), ok: "Chiudi senza salvare" });
   }
-});
+}));
 await listen<boolean>("repo-changed", (e) => void switching.then(() => onChanged(e.payload)));
 await launch({
   open: openProject, opened: () => !!repo, status, pick,

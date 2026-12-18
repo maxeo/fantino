@@ -1,15 +1,18 @@
 //! Feed della configurazione NuGet del progetto (REQ-459): ordine e stato da `dotnet nuget list source --format short`,
 //! nome e `nuget.config` che li definisce letti dai file. Credenziali e chiavi non si leggono (REQ-432).
-use super::{messages::redact, refs::shown};
+use super::{messages::{hidden, redact}, refs::shown};
 use roxmltree::Document;
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Feed {
+    /// Nome nella configurazione o, per un feed senza voce, l'origine com'è: serve a riconoscere il feed e alla finestra
+    /// arriva senza credenziali (REQ-432).
+    #[serde(serialize_with = "hidden")]
     pub name: String,
     /// Indirizzo o cartella, come lo usa NuGet. Alla finestra arriva senza credenziali nell'indirizzo (REQ-432).
-    #[serde(serialize_with = "without_secrets")]
+    #[serde(serialize_with = "hidden")]
     pub source: String,
     pub enabled: bool,
     /// `nuget.config` che lo definisce, relativo alla cartella del progetto di Fantino se è dentro, e riga.
@@ -18,10 +21,6 @@ pub struct Feed {
     /// Cartella di un feed locale, assoluta se Fantino sa rispetto a cosa vale.
     #[serde(skip)]
     pub folder: Option<PathBuf>,
-}
-
-fn without_secrets<S: Serializer>(source: &str, s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_str(&redact(source))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -108,13 +107,13 @@ fn read(path: &Path) -> Option<Config> {
 }
 
 /// Cartella di un feed locale, senza `.` e `..`: una cartella relativa vale rispetto a `base`, la cartella del suo
-/// `nuget.config`. Come NuGet, anche su Linux le barre inverse separano le cartelle. `None` per un indirizzo.
+/// `nuget.config`. Le barre inverse separano le cartelle solo su Windows: su Linux NuGet le tiene nel nome, e così
+/// `..\feed` è una cartella che di solito non esiste, come la giudica NuGet. `None` per un indirizzo.
 pub fn folder(value: &str, base: Option<&Path>) -> Option<PathBuf> {
     if value.contains("://") {
         return None;
     }
-    let value = if cfg!(windows) { value.to_string() } else { value.replace('\\', "/") };
-    let value = Path::new(&value);
+    let value = Path::new(value);
     let full = match base {
         Some(base) if value.is_relative() => base.join(value),
         _ => value.to_path_buf(),
@@ -140,9 +139,10 @@ fn comparable(v: &str) -> String {
     if cfg!(windows) || v.contains("://") { v.to_lowercase() } else { v }
 }
 
-/// Indirizzo o cartella in forma confrontabile, senza credenziali nell'indirizzo.
-fn normal(value: &str, base: Option<&Path>) -> String {
-    comparable(&folder(value, base).map_or_else(|| redact(value), |p| p.to_string_lossy().into_owned()))
+/// Indirizzo o cartella in forma confrontabile; `bare` toglie le credenziali dall'indirizzo.
+fn normal(value: &str, base: Option<&Path>, bare: bool) -> String {
+    let address = || if bare { redact(value) } else { value.to_string() };
+    comparable(&folder(value, base).map_or_else(address, |p| p.to_string_lossy().into_owned()))
 }
 
 /// Righe di `dotnet nuget list source --format short`: `E` o `D` e l'origine.
@@ -160,11 +160,12 @@ pub fn parse_short(text: &str) -> Vec<(bool, String)> {
 pub fn describe(root: &Path, configs: &[PathBuf], listed: Vec<(bool, String)>) -> Feeds {
     let read: Vec<Config> = configs.iter().filter_map(|p| read(p)).collect();
     let feeds = listed.into_iter().map(|(enabled, source)| {
-        let key = normal(&source, None);
-        let found = read.iter().find_map(|c| {
-            let base = c.path.parent();
-            c.entries.iter().find(|e| e.value == source || normal(&e.value, base) == key || e.name == source).map(|e| (c, e))
-        });
+        // Prima l'origine intera, credenziali e parametri compresi, in tutti i file; solo se non c'è, senza credenziali
+        // e parametri: così tra due feed che differiscono solo nei parametri vince quello uguale.
+        let (full, bare) = (normal(&source, None, false), normal(&source, None, true));
+        let find = |same: &dyn Fn(&Entry, Option<&Path>) -> bool| read.iter().find_map(|c| c.entries.iter().find(|e| same(e, c.path.parent())).map(|e| (c, e)));
+        let found = find(&|e, base| e.value == source || normal(&e.value, base, false) == full)
+            .or_else(|| find(&|e, base| normal(&e.value, base, true) == bare || e.name == source));
         match found {
             Some((c, e)) => {
                 let folder = folder(&source, c.path.parent());

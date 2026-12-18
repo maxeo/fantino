@@ -11,7 +11,8 @@ export interface ProjectPackages { name: string; file: string; references: Refer
 
 export interface Vulnerability { severity: string; url: string }
 export interface Deprecation { reasons: string[]; alternative: string | null }
-export interface Listed { id: string; requested: string | null; resolved: string | null; latest: string | null; vulnerabilities: Vulnerability[]; deprecation: Deprecation | null }
+/** `prereleaseOnly`: con «Pre-release» spenta il .NET SDK ha proposto solo questa pre-release (REQ-447). */
+export interface Listed { id: string; requested: string | null; resolved: string | null; latest: string | null; prereleaseOnly: string | null; vulnerabilities: Vulnerability[]; deprecation: Deprecation | null }
 export interface Framework { name: string; top: Listed[]; transitive: Listed[] }
 /** `problems`: errori di un solo progetto .NET, che non fermano gli altri. */
 export interface Listing { projects: { file: string; frameworks: Framework[] }[]; problems: { file: string; text: string }[] }
@@ -33,7 +34,8 @@ export type Kind = "restore" | "check";
 
 // Un progetto si riconosce dal percorso con cui è aperto (`project`); `root` è la sua cartella, per i file.
 export const nugetRead = (project: string, root: string) => invoke<ProjectPackages[]>("nuget_read", { project, root });
-export const nugetFeeds = (project: string, root: string) => invoke<Feeds>("nuget_feeds", { project, root });
+/** `id`: numero della richiesta, per interromperla con `nugetCancel`. */
+export const nugetFeeds = (project: string, root: string, id: number) => invoke<Feeds>("nuget_feeds", { project, root, id });
 export const nugetCancel = (project: string, id: number) => invoke<void>("nuget_cancel", { project, id });
 export function nugetRun(project: string, root: string, kind: Kind, prerelease: boolean, id: number, step: (s: Step) => void): Promise<Done> {
   const steps = new Channel<Step>();
