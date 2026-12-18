@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
-    sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}, mpsc},
+    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering::Relaxed}, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -35,10 +35,50 @@ pub struct Position {
 }
 
 struct Query {
+    /// Numero crescente assegnato all'arrivo del comando: decide quale richiesta è la più recente.
+    seq: u64,
+    /// Numero dell'interfaccia, per l'annullamento con Esc o con un clic (REQ-531).
     id: u64,
+    epoch: u64,
+    root: PathBuf,
+    since: Instant,
     at: Position,
     unsaved: Unsaved,
     reply: mpsc::Sender<Lookup>,
+}
+
+/// L'unica richiesta in attesa. Non passa dal canale, così durante la prima costruzione dell'indice non se ne
+/// accumulano: una richiesta più vecchia di quella presente, o sostituita da una più recente, si chiude subito.
+#[derive(Default)]
+struct Slot(Mutex<Option<Query>>);
+
+impl Slot {
+    fn put(&self, query: Query) {
+        let mut slot = self.0.lock().unwrap();
+        let dropped = match &*slot {
+            Some(present) if present.seq > query.seq => Some(query),
+            _ => slot.replace(query),
+        };
+        drop(slot);
+        if let Some(q) = dropped {
+            let _ = q.reply.send(Lookup::none(CANCELLED));
+        }
+    }
+
+    fn take_if(&self, keep: impl FnOnce(&Query) -> bool) -> Option<Query> {
+        let mut slot = self.0.lock().unwrap();
+        if slot.as_ref().is_some_and(keep) { slot.take() } else { None }
+    }
+
+    fn cancel_if(&self, cancel: impl FnOnce(&Query) -> bool) {
+        if let Some(q) = self.take_if(cancel) {
+            let _ = q.reply.send(Lookup::none(CANCELLED));
+        }
+    }
+
+    fn since(&self) -> Option<Instant> {
+        self.0.lock().unwrap().as_ref().map(|q| q.since)
+    }
 }
 
 enum Work {
@@ -46,14 +86,16 @@ enum Work {
     Leave,
     Changed(u64, PathBuf, Vec<String>, bool, bool),
     Saved(u64, PathBuf, String),
-    Query(u64, PathBuf, Query),
-    Cancel,
+    /// C'è una richiesta nello slot.
+    Wake,
 }
 
 pub struct Navigation {
     work: mpsc::Sender<Work>,
     epoch: Arc<AtomicU64>,
     latest: Arc<AtomicU64>,
+    slot: Arc<Slot>,
+    seq: AtomicU64,
 }
 
 impl Navigation {
@@ -61,12 +103,13 @@ impl Navigation {
         let (work, rx) = mpsc::channel();
         let epoch = Arc::new(AtomicU64::new(0));
         let latest = Arc::new(AtomicU64::new(0));
-        let (generation, request) = (epoch.clone(), latest.clone());
+        let slot = Arc::new(Slot::default());
+        let (generation, request, waiting) = (epoch.clone(), latest.clone(), slot.clone());
         thread::spawn(move || {
             nav::prune(&data, &keep);
-            run(&app, &data, rx, &generation, &request);
+            run(&app, &data, rx, &generation, &request, &waiting);
         });
-        Self { work, epoch, latest }
+        Self { work, epoch, latest, slot, seq: AtomicU64::new(0) }
     }
 
     pub fn open(&self, root: PathBuf) {
@@ -100,21 +143,23 @@ pub fn indexed_path(path: &str) -> bool {
 
 #[tauri::command]
 pub fn nav_cancel(nav: State<Navigation>, id: u64) {
-    nav.latest.fetch_max(id, Relaxed);
-    let _ = nav.work.send(Work::Cancel);
+    let latest = nav.latest.fetch_max(id, Relaxed).max(id);
+    nav.slot.cancel_if(|q| q.id < latest);
 }
 
 #[tauri::command]
 pub async fn nav_declaration(
     app: State<'_, super::App>, nav: State<'_, Navigation>, root: PathBuf, id: u64, at: Position, unsaved: Unsaved,
 ) -> Result<Option<Lookup>, String> {
+    let seq = nav.seq.fetch_add(1, Relaxed) + 1;
     if app.root().as_ref() != Some(&root) || nav.latest.fetch_max(id, Relaxed) > id {
         return Ok(None);
     }
     files::resolve(&root, &at.path).map_err(|e| e.to_string())?;
     let (reply, result) = mpsc::channel();
     let epoch = nav.epoch.load(Relaxed);
-    nav.work.send(Work::Query(epoch, root, Query { id, at, unsaved, reply })).map_err(|_| "Indice non disponibile")?;
+    nav.slot.put(Query { seq, id, epoch, root, since: Instant::now(), at, unsaved, reply });
+    nav.work.send(Work::Wake).map_err(|_| "Indice non disponibile")?;
     tauri::async_runtime::spawn_blocking(move || result.recv().ok()).await.map_err(|e| e.to_string())
 }
 
@@ -131,8 +176,6 @@ struct Project {
     save_at: Option<Instant>,
     saved: Vec<String>,
     warned: bool,
-    /// Solo l'ultima richiesta, con l'ora di arrivo: le precedenti ricevono subito «annullata».
-    query: Option<(Query, Instant)>,
 }
 
 impl Project {
@@ -168,24 +211,18 @@ impl Project {
         };
         Some(Self {
             epoch, root, dir, index, listed, changes: Throttle::default(), scan_at: None, scan_from: None, save_at,
-            saved: vec![], warned: false, query: None,
+            saved: vec![], warned: false,
         })
     }
 
-    fn deadline(&self) -> Option<Instant> {
-        let waiting = self.query.as_ref().map(|(_, since)| *since + WAIT_LIMIT);
+    fn deadline(&self, slot: &Slot) -> Option<Instant> {
+        let waiting = slot.since().map(|since| since + WAIT_LIMIT);
         [self.scan_at, self.changes.next(), self.save_at, waiting].into_iter().flatten().min()
     }
 
     fn scan_later(&mut self, now: Instant) {
         let first = *self.scan_from.get_or_insert(now);
         self.scan_at = Some((now + SETTLE).min(first + SCAN_LIMIT));
-    }
-
-    fn replace_query(&mut self, query: Option<Query>) {
-        if let Some((old, _)) = std::mem::replace(&mut self.query, query.map(|q| (q, Instant::now()))) {
-            let _ = old.reply.send(Lookup::none(CANCELLED));
-        }
     }
 
     fn matches(&self, epoch: u64, root: &Path) -> bool {
@@ -237,12 +274,9 @@ impl Project {
 
     /// Risponde all'ultima richiesta quando i file in corso di aggiornamento sono letti, o dopo `WAIT_LIMIT`. Un errore
     /// del motore risponde con un messaggio e non ferma il thread dell'indice.
-    fn answer(&mut self, latest: &AtomicU64) {
-        let Some((_, since)) = &self.query else { return };
-        if self.changes.next().is_some() && since.elapsed() < WAIT_LIMIT {
-            return;
-        }
-        let Some((Query { id, at, mut unsaved, reply }, _)) = self.query.take() else { return };
+    fn answer(&self, slot: &Slot, latest: &AtomicU64) {
+        let ready = |q: &Query| self.matches(q.epoch, &q.root) && (self.changes.next().is_none() || q.since.elapsed() >= WAIT_LIMIT);
+        let Some(Query { id, at, mut unsaved, reply, .. }) = slot.take_if(ready) else { return };
         if id != latest.load(Relaxed) {
             let _ = reply.send(Lookup::none(CANCELLED));
             return;
@@ -254,10 +288,10 @@ impl Project {
     }
 }
 
-fn run(app: &AppHandle, data: &Path, rx: mpsc::Receiver<Work>, current: &AtomicU64, latest: &AtomicU64) {
+fn run(app: &AppHandle, data: &Path, rx: mpsc::Receiver<Work>, current: &AtomicU64, latest: &AtomicU64, slot: &Slot) {
     let mut active: Option<Project> = None;
     loop {
-        let received = match active.as_ref().and_then(Project::deadline) {
+        let received = match active.as_ref().and_then(|p| p.deadline(slot)) {
             Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
         };
@@ -289,6 +323,9 @@ fn run(app: &AppHandle, data: &Path, rx: mpsc::Receiver<Work>, current: &AtomicU
                         for path in paths.iter().filter(|path| indexed_path(path) && p.listed.binary_search(path).is_ok()) {
                             p.changes.touch(path, now);
                         }
+                        if p.changes.burst() {
+                            p.scan_later(now);
+                        }
                     }
                 }
                 Work::Saved(epoch, root, path) => {
@@ -296,24 +333,16 @@ fn run(app: &AppHandle, data: &Path, rx: mpsc::Receiver<Work>, current: &AtomicU
                         p.saved.push(path);
                     }
                 }
-                Work::Query(epoch, root, query) => {
-                    if let Some(p) = active.as_mut().filter(|p| p.matches(epoch, &root)) {
-                        p.replace_query(Some(query));
-                    }
-                }
-                Work::Cancel => {
-                    if let Some(p) = active.as_mut().filter(|p| p.query.as_ref().is_some_and(|(q, _)| q.id < latest.load(Relaxed))) {
-                        p.replace_query(None);
-                    }
-                }
-                Work::Open(..) => {}
+                Work::Wake | Work::Open(..) => {}
             }
         }
+        // Una richiesta di un progetto lasciato non avrà risposta; una del progetto che si sta aprendo aspetta.
+        slot.cancel_if(|q| q.epoch != current.load(Relaxed));
         if let Some(p) = active.as_mut().filter(|p| p.epoch == current.load(Relaxed)) {
             if panic::catch_unwind(AssertUnwindSafe(|| p.update(current))).is_err() {
                 let _ = app.emit("nav-index", Notice { root: &p.root, progress: None, message: Some(FAILED) });
             }
-            p.answer(latest);
+            p.answer(slot, latest);
             if p.save_at.is_some_and(|at| at <= Instant::now()) {
                 p.save(app);
             }

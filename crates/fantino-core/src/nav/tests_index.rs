@@ -133,6 +133,7 @@ fn bursts_of_changes() {
     for i in 0..1000u64 {
         th.touch(&format!("F{i}.cs"), ms(i / 2));
         assert!(th.due(ms(i / 2)).is_empty());
+        assert_eq!(th.burst(), i >= 200, "oltre 200 file si chiede la scansione completa");
     }
     assert!(th.due(ms(700)).is_empty());
     assert_eq!(th.due(ms(1000)).len(), 1000);
@@ -196,4 +197,24 @@ fn crlf_and_multibyte_text() {
         }
     }
     assert_eq!(super::result::line_col("aÈb", 2), None);
+}
+
+/// REQ-535: l'esclusione la decide il file su disco, non la lunghezza del testo della scheda.
+#[test]
+fn exclusion_follows_the_file_on_disk() {
+    let big = format!("namespace N;\nclass Grande {{ int X; int F() => X; }}\n//{}\n", "x".repeat(super::file::MAX_SIZE as usize));
+    let p = sample_project("esclusione", &[
+        ("N.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />"),
+        ("Grande.cs", &big),
+        ("Piccolo.cs", "namespace N;\nclass Piccolo { int X; int F() => X; }\n"),
+    ]);
+    let column = "class Grande { int X; int F() => ".encode_utf16().count() as u32 + 1;
+    // Su disco oltre il limite: il testo corto della scheda non lo fa rientrare.
+    let tab = HashMap::from([("Grande.cs".to_string(), "namespace N;\nclass Grande { int X; int F() => X; }\n".to_string())]);
+    assert_eq!(super::tests_util::brief(&p.idx.declaration("Grande.cs", 2, column, &tab)), "nessuno: File troppo grande per la navigazione");
+    // Su disco piccolo: la scheda vale anche se il suo testo supera il limite.
+    let long = big.replace("Grande", "Piccolo");
+    let tab = HashMap::from([("Piccolo.cs".to_string(), long)]);
+    let column = "class Piccolo { int X; int F() => ".encode_utf16().count() as u32 + 1;
+    assert_eq!(super::tests_util::brief(&p.idx.declaration("Piccolo.cs", 2, column, &tab)), "certo Piccolo.cs:2 Field");
 }

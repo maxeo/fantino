@@ -62,8 +62,9 @@ impl Ctx<'_, '_> {
         for (d, depth, c) in found {
             let reason = (!c).then(|| R_BASE.to_string());
             // Di un tipo con più parti si mostra la prima nell'ordine di REQ-561.
-            let mut parts: Vec<Target> = r.parts(d).into_iter().map(|p| r.target_of(texts, p, c, reason.clone())).collect();
-            r.sort_targets(self.file, &mut parts);
+            let ds = r.parts(d);
+            let mut parts: Vec<Target> = ds.iter().map(|&p| r.target_of(texts, p, c, reason.clone())).collect();
+            r.sort_targets(self.file, &mut parts, &r.part_keys(&ds));
             let t = parts.swap_remove(0);
             if !list.iter().any(|(x, _)| x.path == t.path && x.line == t.line) {
                 list.push((t, depth));

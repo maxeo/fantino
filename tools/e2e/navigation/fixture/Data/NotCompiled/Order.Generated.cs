@@ -10,4 +10,5 @@ public partial class Order
     object Isolated() => new Isolated.OnlyHere(); // vai OnlyHere: possibile Isolated/OnlyHere.cs:3
     int RunOne(int x) => x;
     int CallRunOne() => RunOne(); // vai RunOne: possibile Data/NotCompiled/Order.Generated.cs:11
+    void CallLocal() { void LocalRun(int x) { } LocalRun(); } // vai LocalRun#2: possibile Data/NotCompiled/Order.Generated.cs:13
 }

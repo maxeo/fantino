@@ -15,6 +15,8 @@ pub(crate) enum Hit {
     Decls(Found),
     /// Variabile locale, parametro o parametro di tipo del file (REQ-563): token della dichiarazione.
     Local(u32),
+    /// Funzione locale chiamata con un numero di argomenti che non accetta: risultato possibile (REQ-540).
+    LocalArgs(u32),
     /// Nessuna dichiarazione: messaggio per la barra di stato (REQ-562).
     None(String),
 }
@@ -26,9 +28,29 @@ impl Hit {
 }
 
 impl Ctx<'_, '_> {
+    /// Una funzione locale dichiarata in `tok` accetta `n` argomenti (REQ-540), come `accepts` per i metodi.
+    fn local_accepts(&self, tok: usize, n: usize) -> bool {
+        let mut open = tok + 1;
+        if self.is(open, "<") {
+            let Some(end) = generic_in_expr(&self.s.toks, open) else { return true };
+            open = end;
+        }
+        if !self.is(open, "(") {
+            return true;
+        }
+        let ps = self.args(open);
+        let has = |&(s, e): &(usize, usize), word: &str| self.s.toks[s..e].iter().any(|t| t.is(word));
+        let required = ps.iter().filter(|p| !has(p, "=") && !has(p, "params")).count();
+        let params = ps.last().is_some_and(|p| has(p, "params"));
+        n >= required && (n <= ps.len() || params)
+    }
+
     /// Nome semplice in `i` (REQ-537). `open` è la `(` di una chiamata.
     pub fn simple(&self, i: usize, name: &str, open: Option<usize>, scope: &Scope) -> Hit {
         if let Some(l) = self.local(i, name) {
+            if l.kind == Kind::LocalFunction && open.is_some_and(|o| !self.local_accepts(l.tok as usize, self.args(o).len())) {
+                return Hit::LocalArgs(l.tok);
+            }
             return Hit::Local(l.tok);
         }
         let r = self.r;
@@ -97,7 +119,7 @@ impl Ctx<'_, '_> {
     /// Tipi possibili del nome semplice in `i` usato come valore prima di un punto (REQ-539, REQ-557).
     fn value(&self, i: usize, name: &str, scope: &Scope) -> Vec<Ty> {
         match self.simple(i, name, None, scope) {
-            Hit::Local(tok) => self.uncertain(vec![self.local_type(tok)], !matches!(self.local_type(tok), Ty::Types(_, false))),
+            Hit::Local(tok) | Hit::LocalArgs(tok) => self.uncertain(vec![self.local_type(tok)], !matches!(self.local_type(tok), Ty::Types(_, false))),
             Hit::Decls(f) => {
                 let mut out: Vec<Ty> = f.cands.iter().map(|&d| self.member_type(d)).collect();
                 if !f.certain {

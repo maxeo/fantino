@@ -3,12 +3,27 @@ import type { Text } from "@codemirror/state";
 type Name = { from: number; to: number };
 type Cursor = { at: number };
 const reserved = new Set("abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while".split(" "));
-// Parentesi dopo `new`, `this` o `base`, anche con un commento in mezzo come `new /* c */ (`.
-const paren = /(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*\(/y;
 const close = (text: string, from: number, end: string) => {
   const at = text.indexOf(end, from);
   return at < 0 ? text.length : at + end.length;
 };
+const space = (c: string) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f" || c === "\v";
+
+/** Primo carattere utile da `at` in avanti, saltando spazi e commenti; ogni commento finisce alla prima chiusura. */
+function ahead(text: string, at: number): string {
+  for (;;) {
+    while (at < text.length && space(text[at])) at++;
+    if (text.startsWith("/*", at)) at = close(text, at + 2, "*/");
+    else if (text.startsWith("//", at)) at = close(text, at + 2, "\n");
+    else return text[at] ?? "";
+  }
+}
+
+/** Ultimo carattere prima di `at`, saltando gli spazi. */
+function behind(text: string, at: number): string {
+  while (at > 0 && space(text[at - 1])) at--;
+  return text[at - 1] ?? "";
+}
 
 /** Riconosce solo i nomi da sottolineare, senza consultare l'indice. */
 function* scan(text: string, cursor: Cursor, hole = 0): Generator<Name> {
@@ -30,9 +45,9 @@ function* scan(text: string, cursor: Cursor, hole = 0): Generator<Name> {
     } else if (hole && "([{".includes(token)) depth++;
     else if (hole && ")]}".includes(token)) depth = Math.max(0, depth - 1);
     else if (/^[@\p{L}_]/u.test(token)) {
-      paren.lastIndex = cursor.at;
-      const constructor = /^(new|this|base)$/.test(token) && paren.test(text)
-        && (token === "new" || /:\s*$/.test(text.slice(0, m.index)));
+      // `new (` o `: this(`, anche con un commento in mezzo come `new /* c */ (`.
+      const constructor = /^(new|this|base)$/.test(token) && ahead(text, cursor.at) === "("
+        && (token === "new" || behind(text, m.index) === ":");
       if (!reserved.has(token) || constructor) yield { from: m.index, to: cursor.at };
     }
   }

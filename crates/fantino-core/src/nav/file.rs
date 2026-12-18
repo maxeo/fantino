@@ -78,11 +78,6 @@ pub(crate) fn lf(text: String) -> String {
     if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text }
 }
 
-/// Testo di una scheda non salvata, se entra nell'indice (REQ-535).
-pub(crate) fn unsaved(text: &str) -> Option<String> {
-    (text.len() as u64 <= MAX_SIZE).then(|| lf(text.to_string()))
-}
-
 /// Hash del contenuto (FNV-1a a 64 bit), per riconoscere i file cambiati con la stessa data (REQ-529).
 pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
