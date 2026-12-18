@@ -60,24 +60,20 @@ impl Output {
         self.since_limited(from, usize::MAX)
     }
 
-    /// Come `since`, ma con al massimo `bytes` di testo circa e, se `bytes` non è zero, almeno una riga se ce n'è: un
-    /// pacchetto per la finestra non deve essere troppo grande (REQ-413).
+    /// Come `since`, entro `bytes` di testo JSON, comprese virgolette, virgole e sequenze di escape (REQ-413).
     pub fn since_limited(&self, from: usize, bytes: usize) -> Lines {
         let start = from.max(self.dropped);
         let mut left = bytes;
-        let lines = self
-            .lines
-            .iter()
-            .skip(start - self.dropped)
-            .enumerate()
-            .take_while(|(i, l)| {
-                let size = l.len() + 8;
-                let fits = (*i == 0 && bytes > 0) || size <= left;
-                left = left.saturating_sub(size);
-                fits
-            })
-            .map(|(_, l)| l.clone())
-            .collect();
+        let lines = self.lines.iter().skip(start - self.dropped).take_while(|line| {
+            let size = 3 + line.bytes().map(|b| match b {
+                b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 2,
+                0..=31 => 6,
+                _ => 1,
+            }).sum::<usize>();
+            if size > left { return false; }
+            left -= size;
+            true
+        }).cloned().collect();
         Lines { start, lines, trimmed: self.trimmed }
     }
 }

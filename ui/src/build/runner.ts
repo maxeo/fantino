@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { type Repo, el, filesExist, fullPath, openUrl, span } from "../api";
 import { confirm } from "../dialogs/confirm";
 import type { Files } from "../files/session";
-import { type Alert, clearAlert, showAlert } from "../git/alert";
+import { type Alert, buildAlert, clearAlert, showAlert } from "../git/alert";
 import type { MenuItem } from "../menu/context";
 import type { Tabs } from "../projects/tabs";
 import { type Batch, type BuildError, type Diagnostic, type Finished, buildForget, buildRun, buildStop } from "./api";
@@ -59,12 +59,13 @@ function compileBlock(): string | undefined {
   return target(r).why ?? (running.has(r.project.path) ? BUSY : undefined);
 }
 
-/** «Ferma» è attivo solo con una compilazione in corso nel progetto attivo (REQ-321). */
+/** «Ferma» è attivo solo con una compilazione in corso nel progetto attivo (REQ-321), anche se nel frattempo il
+ * progetto non è più .NET. */
 function stopBlock(): string | undefined {
   const r = on.repo();
   if (!r) return "Nessun progetto aperto";
-  if (target(r).why === NOT_NET) return NOT_NET;
-  return running.has(r.project.path) ? undefined : "Nessuna compilazione in corso";
+  if (running.has(r.project.path)) return undefined;
+  return target(r).why === NOT_NET ? NOT_NET : "Nessuna compilazione in corso";
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -117,7 +118,7 @@ export function setupBuild(events: BuildEvents): void {
 function paint(): void {
   const r = on.repo();
   const bar = el("runbar");
-  bar.hidden = !r || target(r).why === NOT_NET;
+  bar.hidden = !r || (target(r).why === NOT_NET && !running.has(r.project.path));
   const c = compileBlock();
   const s = stopBlock();
   compileButton.disabled = !!c;
@@ -143,7 +144,7 @@ async function compile(): Promise<void> {
   let end = () => {};
   const run: Run = { name, root, started: Date.now(), done: new Promise((ok) => (end = ok)), id: ++requests, stopped: false };
   running.set(project, run);
-  clearAlert(root);
+  clearAlert(buildAlert(project));
   paint();
   const say = (text: string) => on.status(on.repo()?.project.path === project ? text : `${name} - ${text}`);
   try {
@@ -151,13 +152,13 @@ async function compile(): Promise<void> {
     // «Ferma» durante il salvataggio: la compilazione non parte.
     if (run.stopped) return say("Compilazione fermata");
     if (saved.failed.length) {
-      showAlert(root, { title: "Compilazione non avviata: alcuni file non sono stati salvati", items: saved.failed });
+      showAlert(buildAlert(project), { title: "Compilazione non avviata: alcuni file non sono stati salvati", items: saved.failed });
       return;
     }
     const f = await buildRun(project, root, path, new Date().toLocaleTimeString("it-IT"), run.id);
-    report(project, root, f, say);
+    report(project, f, say);
   } catch (e) {
-    failed(root, e as BuildError, say);
+    failed(project, e as BuildError, say);
   } finally {
     running.delete(project);
     end();
@@ -166,7 +167,7 @@ async function compile(): Promise<void> {
 }
 
 /** Barra di stato, pannello e riquadro di avviso alla fine (REQ-334, REQ-339, REQ-340, REQ-314). */
-function report(project: string, root: string, f: Finished, say: (text: string) => void): void {
+function report(project: string, f: Finished, say: (text: string) => void): void {
   if (f.stopped) return say("Compilazione fermata");
   if (f.ok) return say(`Compilazione riuscita in ${duration(f.millis)}${f.warnings ? `: ${warnings(f.warnings)}` : ""}`);
   say(`Compilazione non riuscita: ${errors(f.errors)}, ${warnings(f.warnings)}`);
@@ -174,15 +175,16 @@ function report(project: string, root: string, f: Finished, say: (text: string) 
   const alert: Alert | undefined = f.locked
     ? { title: "Compilazione non riuscita: alcuni file di output sono usati da un altro programma", items: f.lockers, text: f.classic ? CLASSIC : undefined }
     : f.classic ? { title: "Compilazione non riuscita", text: CLASSIC } : undefined;
-  if (alert) showAlert(root, alert);
+  if (alert) showAlert(buildAlert(project), alert);
 }
 
 /** La compilazione non è partita (REQ-312, REQ-313). */
-function failed(root: string, e: BuildError, say: (text: string) => void): void {
+function failed(project: string, e: BuildError, say: (text: string) => void): void {
   const download = { label: "Scarica .NET SDK", run: () => void openUrl(DOWNLOAD).catch((x) => say(String(x))) };
-  if (e?.kind === "noSdk") showAlert(root, { title: ".NET SDK non trovato: installalo per compilare e avviare", action: download });
-  else if (e?.kind === "globalJson") showAlert(root, { title: `La soluzione chiede il .NET SDK ${e.version} (global.json), che non è installato`, details: e.details, action: download });
-  else showAlert(root, { title: "Compilazione non avviata", text: e?.kind === "failed" ? e.message : String(e) });
+  const key = buildAlert(project);
+  if (e?.kind === "noSdk") showAlert(key, { title: ".NET SDK non trovato: installalo per compilare e avviare", action: download });
+  else if (e?.kind === "globalJson") showAlert(key, { title: `La soluzione chiede il .NET SDK ${e.version} (global.json), che non è installato`, details: e.details, action: download });
+  else showAlert(key, { title: "Compilazione non avviata", text: e?.kind === "failed" ? e.message : String(e) });
 }
 
 /** «Ferma» (REQ-339): vale anche durante il salvataggio e mentre la richiesta va al programma. */
@@ -241,6 +243,7 @@ export function buildChanged(): void {
 
 /** Il progetto aperto con `project` è stato chiuso: il suo output non serve più (REQ-330). */
 export function forgetBuild(project: string): void {
+  clearAlert(buildAlert(project));
   void buildForget(project).catch(() => {});
 }
 

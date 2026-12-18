@@ -134,12 +134,12 @@ const tabs = new Tabs(el("tabs"), {
     const started = performance.now();
     const ready = next ? await readProject(next) : undefined;
     if (next && !ready) return false;
-    for (const { path } of projects) { files.forgetProject(path); forgetBuild(path); }
+    for (const { path } of projects) files.forgetProject(path);
     if (ready) switching = showProject(ready, started).catch((e) => status(String(e)));
     for (const { path } of projects) left.delete(path);
     return true;
   },
-  status, dropped: () => others.retab(),
+  status, dropped: (path) => { forgetBuild(path); others.retab(); },
   branch: (at) => gitView.branchMenu(at),
 });
 const gitView = new GitView({

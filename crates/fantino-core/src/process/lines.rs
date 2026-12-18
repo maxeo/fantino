@@ -1,63 +1,84 @@
 //! Righe dell'output di un comando, man mano che arrivano i byte. Si guardano solo i byte nuovi, così una riga molto
-//! lunga non costa più del suo testo; oltre `LONG_LINE` caratteri la riga arriva a pezzi che finiscono con «…».
+//! lunga non costa più del suo testo. Una riga troppo lunga arriva a pezzi che finiscono con «…»: al massimo
+//! `LONG_LINE` caratteri e `PIECE_BYTES` byte del testo mostrato, dove ogni byte non valido in UTF-8 diventa «�».
 
 /// Caratteri al massimo in una riga mostrata.
 pub const LONG_LINE: usize = 10_000;
+/// Byte al massimo di un pezzo mostrato, «…» compreso.
+const PIECE_BYTES: usize = 32 * 1024;
 /// Segno della riga che continua nel pezzo successivo.
 const MORE: char = '…';
 
 #[derive(Default)]
 pub struct Splitter {
-    buf: Vec<u8>,
-    /// Byte di `buf` già cercati senza trovare il ritorno a capo.
-    scanned: usize,
-    /// Caratteri dei byte già cercati, per sapere quando la riga è troppo lunga senza ricontarli.
+    text: String,
     chars: usize,
+    /// Fino a tre byte di un carattere UTF-8 a cavallo fra due letture.
+    pending: Vec<u8>,
+    /// Un ritorno carrello può essere la prima metà di CRLF.
+    cr: bool,
 }
 
 impl Splitter {
-    /// Aggiunge i byte arrivati e passa a `line` le righe complete, senza `\r\n`.
+    /// Decodifica solo i byte nuovi e l'eventuale carattere rimasto a metà.
     pub fn push(&mut self, bytes: &[u8], mut line: impl FnMut(&str)) {
-        self.buf.extend_from_slice(bytes);
-        let mut start = 0;
-        let mut i = self.scanned;
-        while i < self.buf.len() {
-            let b = self.buf[i];
-            if b == b'\n' {
-                emit(&self.buf[start..i], &mut line);
-                start = i + 1;
-                self.chars = 0;
-            } else if b & 0xC0 != 0x80 {
-                // Inizio di un carattere: oltre il massimo la riga si spezza prima di questo.
-                if self.chars == LONG_LINE {
-                    piece(&self.buf[start..i], &mut line);
-                    start = i;
-                    self.chars = 0;
-                }
-                self.chars += 1;
+        let mut buf = std::mem::take(&mut self.pending);
+        let data = if buf.is_empty() { bytes } else {
+            buf.extend_from_slice(bytes);
+            &buf
+        };
+        let mut chunks = data.utf8_chunks().peekable();
+        while let Some(chunk) = chunks.next() {
+            for c in chunk.valid().chars() {
+                self.accept(c, &mut line);
             }
-            i += 1;
+            if !chunk.invalid().is_empty() {
+                // In fondo alla lettura la sequenza potrebbe essere solo incompleta.
+                if chunks.peek().is_none() && std::str::from_utf8(chunk.invalid()).unwrap_err().error_len().is_none() {
+                    self.pending.extend_from_slice(chunk.invalid());
+                } else {
+                    self.accept(char::REPLACEMENT_CHARACTER, &mut line);
+                }
+            }
         }
-        self.buf.drain(..start);
-        self.scanned = self.buf.len();
     }
 
-    /// Fine dell'output: passa l'ultima riga, se non finiva con il ritorno a capo.
+    fn accept(&mut self, c: char, line: &mut impl FnMut(&str)) {
+        if c == '\n' {
+            line(&self.text);
+            self.text.clear();
+            self.chars = 0;
+            self.cr = false;
+            return;
+        }
+        if self.cr {
+            self.append('\r', line);
+        }
+        self.cr = c == '\r';
+        if !self.cr {
+            self.append(c, line);
+        }
+    }
+
+    fn append(&mut self, c: char, line: &mut impl FnMut(&str)) {
+        if self.chars == LONG_LINE || self.text.len() + c.len_utf8() + MORE.len_utf8() > PIECE_BYTES {
+            self.text.push(MORE);
+            line(&self.text);
+            self.text.clear();
+            self.chars = 0;
+        }
+        self.text.push(c);
+        self.chars += 1;
+    }
+
+    /// Alla fine dell'output anche una sequenza incompleta vale un «�».
     pub fn finish(&mut self, mut line: impl FnMut(&str)) {
-        if !self.buf.is_empty() {
-            emit(&self.buf, &mut line);
+        if !self.pending.is_empty() {
+            self.accept(char::REPLACEMENT_CHARACTER, &mut line);
         }
-        *self = Splitter::default();
+        if !self.text.is_empty() || self.cr {
+            line(&self.text);
+        }
+        *self = Self::default();
     }
-}
-
-fn emit(bytes: &[u8], line: &mut impl FnMut(&str)) {
-    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
-    line(&String::from_utf8_lossy(bytes));
-}
-
-fn piece(bytes: &[u8], line: &mut impl FnMut(&str)) {
-    let mut text = String::from_utf8_lossy(bytes).into_owned();
-    text.push(MORE);
-    line(&text);
 }

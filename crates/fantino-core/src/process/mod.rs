@@ -123,15 +123,23 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
     if cancel.is_some_and(Cancel::cancelled) {
         return Err(std::io::ErrorKind::Interrupted.into());
     }
-    // Su Linux il comando legato a Fantino parte attraverso il guardiano, che resta collegato a Fantino dal suo stdin.
+    // Nei test unitari manca l'eseguibile di Fantino, quindi si usa il comando diretto anche su Linux.
     #[cfg(target_os = "linux")]
-    let guarded = bound && guard::wrap(&mut c);
+    let link = (bound && !cfg!(test)).then(|| guard::wrap(&mut c)).transpose()?;
+    #[cfg(target_os = "linux")]
+    let guarded = link.is_some();
     #[cfg(not(target_os = "linux"))]
     let guarded = false;
     let mut child = sys::start(&mut c, cancel.is_some(), bound && !guarded)?;
-    // Chiuso solo alla fine: se Fantino termina prima, il guardiano vede la fine del suo stdin e ferma il gruppo.
-    let _link = if guarded { child.stdin.take() } else { None };
+    // Il comando conserva una copia dello stdin del guardiano finché non viene rilasciato.
+    drop(c);
     if let Some(k) = cancel {
+        #[cfg(target_os = "linux")]
+        let t = match &link {
+            Some(socket) => sys::Tree::Guard(socket.clone()),
+            None => sys::Tree::attach(&mut child, bound)?,
+        };
+        #[cfg(not(target_os = "linux"))]
         let t = sys::Tree::attach(&mut child, bound)?;
         *k.tree.lock().unwrap() = Some(t);
         // Chiesta mentre partiva: il processo esiste solo adesso.
@@ -166,7 +174,13 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
     };
     let readers = [read(Box::new(child.stdout.take().unwrap()), false), read(Box::new(child.stderr.take().unwrap()), true)];
     thread::spawn(move || {
-        let _ = tx.send(Event::End(child.wait()));
+        let status = child.wait();
+        #[cfg(target_os = "linux")]
+        let status = match (status, link) {
+            (Ok(status), Some(socket)) => Ok(guard::outcome(&socket).unwrap_or(status)),
+            (status, _) => status,
+        };
+        let _ = tx.send(Event::End(status));
     });
     // Dopo la fine del comando basta un secondo senza dati per smettere, e comunque dieci in tutto.
     const QUIET: Duration = Duration::from_secs(1);
@@ -201,8 +215,8 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
 /// i canali si chiudono quando termina il gruppo. Si attende ogni lettore per al massimo un secondo.
 fn finish_readers(readers: [JoinHandle<()>; 2]) {
     const WAIT: Duration = Duration::from_secs(1);
-    let until = Instant::now() + WAIT;
     for r in readers {
+        let until = Instant::now() + WAIT;
         while !r.is_finished() && Instant::now() < until {
             sys::interrupt_read(&r);
             thread::sleep(Duration::from_millis(10));

@@ -79,6 +79,7 @@ const helpers = `
   window.problems = () => [...document.querySelectorAll("#build .problem")];
   window.visibleProblems = () => problems().filter((p) => p.offsetParent);
   window.cmOf = (sel) => { const c = qs(sel + " .cm-content"); return c.cmTile?.view ?? c.cmView.view; };
+  window.buildPage = (project, line = 0, from = 0) => window.__TAURI_INTERNALS__.invoke("build_state", { project, line, from });
   window.output = () => cmOf("#build .output").state.doc.toString();
   window.alertTitle = () => qs("#alert:not([hidden]) .title")?.textContent ?? "";
   window.compileButton = () => qs("#runbar button[aria-label=Compila]");
@@ -102,6 +103,13 @@ const mouse = async (cdp, x, y, button = "left") => {
 };
 const center = (js, expr) => js(`(() => { const r = (${expr}).getBoundingClientRect(); return [r.x + Math.min(r.width / 2, 30), r.y + r.height / 2]; })()`);
 
+const switchProject = async (js, until, name) => {
+  await js(`qs("#btn-project").click()`);
+  await until(`!!byText("#projects:popover-open .project .name", ${JSON.stringify(name)})`);
+  await js(`byText("#projects .project .name", ${JSON.stringify(name)}).closest(".project").click()`);
+  await until(`activeTab() === ${JSON.stringify(name)} && !!qs("#tree .row")`);
+};
+
 let locker;
 try {
   // Il programma bloccato gira fuori da Fantino, come se l'avesse aperto l'utente (REQ-340).
@@ -111,12 +119,7 @@ try {
   await launchApp({ repo: dir("Officina"), out, recent: projects, data: join(base, "dati") }, async ({ js, until, key, type, cdp, shot }) => {
     await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
     await js(helpers);
-    const switchTo = async (name) => {
-      await js(`qs("#btn-project").click()`);
-      await until(`!!byText("#projects:popover-open .project .name", ${JSON.stringify(name)})`);
-      await js(`byText("#projects .project .name", ${JSON.stringify(name)}).closest(".project").click()`);
-      await until(`activeTab() === ${JSON.stringify(name)} && !!qs("#tree .row")`);
-    };
+    const switchTo = (name) => switchProject(js, until, name);
     /** Come `until`, ma per attese lunghe come una compilazione. */
     const wait = async (expr, ms = 180000, step = 100) => {
       for (const end = performance.now() + ms; performance.now() < end; await sleep(step)) if (await js(expr)) return;
@@ -245,10 +248,16 @@ try {
     // Si confrontano i tempi completi, dal comando alla fine, misurati allo stesso modo: in Fantino dal tasto alla barra di
     // stato, nella pagina; da terminale dall'avvio di `dotnet build` alla sua uscita. Il tempo della sola compilazione
     // in Fantino resta come misura in più.
-    const run = (args) => new Promise((done) => { const t = performance.now(); spawn("dotnet", args, { env, stdio: "ignore" }).on("exit", () => done(performance.now() - t)); });
+    // Dal terminale come lo farebbe l'utente: dalla cartella del progetto, e deve riuscire.
+    const run = () => new Promise((done, fail) => {
+      const t = performance.now();
+      spawn("dotnet", ["build", join(dir("Officina"), "Officina.slnx"), "-c", "Debug"], { cwd: dir("Officina"), env, stdio: "ignore" })
+        .on("error", fail)
+        .on("exit", (code) => (code === 0 ? done(performance.now() - t) : fail(new Error(`dotnet build dal terminale: codice ${code}`))));
+    });
     for (let i = 0; i < 3; i++) {
       touch(i * 2);
-      terminal.push(await run(["build", join(dir("Officina"), "Officina.slnx")]));
+      terminal.push(await run());
       touch(i * 2 + 1);
       await sleep(400);
       await fkey(cdp, "F9", 120);
@@ -307,6 +316,29 @@ try {
     await finished();
     check("REQ-339 «Ferma» nella soluzione che compila", (await js(`bar()`)) === "Compilazione fermata", await js(`bar()`));
 
+    // La scelta dell'SDK cambia anche a Fantino aperto. L'avviso segue la soluzione, non la cartella.
+    const global = join(dir("Gemelle"), "global.json");
+    write(global, readFileSync(join(dir("Vecchio"), "global.json")));
+    await fkey(cdp, "F9", 120);
+    await until(`alertTitle().includes("global.json")`);
+    await switchTo("Seconda");
+    check("REQ-313 l'altra soluzione non eredita l'avviso del global.json", await js(`!alertTitle()`));
+    await switchTo("Prima");
+    check("REQ-313 tornando alla prima soluzione si ritrova l'avviso", await js(`alertTitle().includes("global.json")`));
+    rmSync(global);
+
+    // La scheda non più apribile viene tolta anche senza passare dal comando «Chiudi».
+    const firstPath = join(dir("Gemelle"), "Prima.slnx");
+    const solution = readFileSync(firstPath);
+    const state = `buildPage(${JSON.stringify(firstPath)})`;
+    check("REQ-328 la prima soluzione ha un output da dimenticare", (await js(state)).lines.lines.length > 0);
+    await switchTo("Seconda");
+    rmSync(firstPath);
+    await js(`byText("#tabs .tab .name", "Prima").click()`);
+    await until(`!tabNames().includes("Prima")`);
+    check("REQ-328 la scheda non più apribile perde il suo output", (await js(state)).build === 0);
+    write(firstPath, solution);
+
     // REQ-339: «Ferma» durante una compilazione lunga, con i processi partiti per essa.
     await switchTo("Lento");
     await fkey(cdp, "F9", 120);
@@ -325,10 +357,13 @@ try {
     await js(`byText("dialog.confirm button", "Annulla").click()`);
     await sleep(200);
     check("REQ-319 «Annulla» lascia il progetto e la compilazione", (await js(`activeTab()`)) === "Lento" && await js(`!qs("#buildop").hidden`));
+    rmSync(join(dir("Lento"), "Lento.csproj"));
+    await until(`!names("#tree .row").some((t) => t.includes("Lento.csproj")) && compileButton().parentElement.title === "Compila (Ctrl+F9)"`);
+    check("REQ-321 «Ferma» resta disponibile senza il .csproj", await js(`!qs("#runbar").hidden && !stopButton().disabled`));
     const stopAt = performance.now();
-    await js(`stopButton().click()`);
+    await fkey(cdp, "F2", 113);
     await finished();
-    check("REQ-339 «Ferma» interrompe la compilazione", (await js(`bar()`)) === "Compilazione fermata" && performance.now() - stopAt < 5000, `${await js(`bar()`)} in ${Math.round(performance.now() - stopAt)} ms`);
+    check("REQ-339 Ctrl+F2 interrompe la compilazione senza il .csproj", (await js(`bar()`)) === "Compilazione fermata" && performance.now() - stopAt < 5000, `${await js(`bar()`)} in ${Math.round(performance.now() - stopAt)} ms`);
     await sleep(500);
     const left = ps(`(Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object { $_.CommandLine -like '*-n 61 127.0.0.1*' }).ProcessId`);
     check("REQ-339 i processi partiti per la compilazione sono terminati", !left, left);
@@ -355,6 +390,23 @@ try {
     check("REQ-413 nessun blocco lungo dell'interfaccia durante la compilazione", longest < 200, `${Math.round(longest)} ms`);
     console.log(`     5.000 avvisi: filtro ${toggle.map(Math.round).join(" e ")} ms, fotogramma più lungo ${Math.round(frames)} ms, blocco più lungo ${Math.round(longest)} ms`);
     await shot("compilazione-avvisi");
+    const maxPage = await js(`(async () => {
+      let line = 0, from = 0, largest = 0;
+      for (;;) {
+        const page = await buildPage(qs("#tabs .tab.on").title, line, from);
+        largest = Math.max(largest, new TextEncoder().encode(JSON.stringify(page)).length);
+        if (!page.more) return from === 0 ? 0 : largest;
+        if (!page.lines.lines.length && !page.diagnostics.length) throw new Error("Pagina vuota");
+        line = page.lines.start + page.lines.lines.length;
+        from += page.diagnostics.length;
+      }
+    })()`);
+    check("REQ-413 lo stato arriva in più pagine da 256 KB al massimo", maxPage > 0 && maxPage <= 256 * 1024, maxPage);
+    const lastLine = await js(`output().split("\\n").at(-1)`);
+    await switchTo("Note");
+    await switchTo("Avvisi");
+    await wait(`problems().length === 5000 && output().split("\\n").at(-1) === ${JSON.stringify(lastLine)}`, 20000);
+    check("REQ-328 ripristinati a pagine i 5.000 avvisi e l'output", true);
 
     // REQ-340: file di output usati da un altro programma.
     await switchTo("Bloccato");
@@ -389,7 +441,7 @@ try {
     check("REQ-330 la prima riga dice quante righe si sono tolte", head.test(await js(`output().split("\\n")[0]`)), await js(`output().split("\\n")[0]`));
     await switchTo("Note");
     await switchTo("Lungo");
-    await wait(`output().length > 0`, 10000);
+    await wait(`cmOf("#build .output").state.doc.lines === 50001`, 15000);
     check("REQ-330 e lo dice anche tornando al progetto", head.test(await js(`output().split("\\n")[0]`)) && (await js(`cmOf("#build .output").state.doc.lines`)) === 50001, await js(`output().split("\\n")[0] + " / " + cmOf("#build .output").state.doc.lines`));
 
     // REQ-314: progetto classico con MSBuild di Visual Studio, se c'è.
@@ -406,15 +458,20 @@ try {
 
   // REQ-312: .NET SDK non trovato.
   process.env.PATH = `${fake};${process.env.PATH}`;
-  await launchApp({ repo: dir("Officina"), out, recent: projects, data: join(base, "dati2") }, async ({ js, until, cdp, shot }) => {
+  await launchApp({ repo: join(dir("Gemelle"), "Prima.slnx"), out, recent: projects, data: join(base, "dati2") }, async ({ js, until, cdp, shot }) => {
+    await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
     await js(helpers);
-    await until(`activeTab() === "Officina" && !qs("#runbar").hidden`);
-    await fkey(cdp, "F9", 120);
+    await until(`activeTab() === "Prima" && !qs("#runbar").hidden && !compileButton().disabled`);
+    await js(`compileButton().click()`);
     await until(`!!alertTitle()`);
     check("REQ-312 riquadro dell'SDK mancante", (await js(`alertTitle()`)) === ".NET SDK non trovato: installalo per compilare e avviare", await js(`alertTitle()`));
     check("REQ-312 pulsante «Scarica .NET SDK»", (await js(`names("#alert .actions button").join()`)) === "Scarica .NET SDK");
     check("REQ-312 la compilazione non parte", await js(`qs("#buildop").hidden && !compileButton().disabled`));
     await shot("compilazione-sdk-mancante");
+    await switchProject(js, until, "Seconda");
+    check("REQ-312 l'altra soluzione non eredita l'avviso dell'SDK", await js(`!alertTitle()`));
+    await switchProject(js, until, "Prima");
+    check("REQ-312 l'avviso dell'SDK resta nella prima soluzione", await js(`alertTitle().includes("SDK non trovato")`));
   });
 } catch (e) {
   failed++;

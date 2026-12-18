@@ -11,7 +11,7 @@ export interface TabsEvents {
   close: (projects: Recent[], next?: string) => Promise<boolean>;
   status: (text: string) => void;
   /** Una scheda è stata tolta: il suo progetto passa da «Altri progetti» ai recenti (REQ-169). */
-  dropped: () => void;
+  dropped: (path: string) => void;
   /** Clic sul nome del branch della scheda attiva (REQ-234). */
   branch: (at: HTMLElement) => void;
 }
@@ -89,11 +89,11 @@ export class Tabs {
     this.draw();
   }
 
-  /** Toglie un progetto che non si può più aprire. */
+  /** Toglie la scheda di un progetto chiuso o che non si può più aprire, con l'output delle sue compilazioni. */
   drop(path: string): void {
     this.list = this.list.filter((t) => t.path !== path);
     this.draw();
-    this.on.dropped();
+    this.on.dropped(path);
   }
 
   /** «Chiudi progetto» del pulsante menu. */

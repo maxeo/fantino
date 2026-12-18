@@ -1,6 +1,7 @@
 //! Collegamenti nell'output (REQ-332): file seguiti dalla posizione, `<file>(<riga>,<colonna>)`, `<file>:line <riga>`
-//! e `<file>:<riga>`, e indirizzi web. Prima si trova la posizione, poi il percorso all'indietro fino all'inizio di un
-//! percorso assoluto o della cartella del progetto, con spazi e parentesi. Ogni riga si scorre una volta sola.
+//! e `<file>:<riga>`, e indirizzi web. Prima si trova la posizione, poi il percorso all'indietro: fino all'inizio di un
+//! percorso assoluto o della cartella del progetto, oppure fino al separatore che precede un percorso relativo.
+//! Spazi e parentesi possono far parte del nome. Si controlla solo il percorso intero.
 use super::diagnostic::{relative, roots};
 use serde::Serialize;
 use std::path::Path;
@@ -18,11 +19,11 @@ pub struct Span {
     pub column: Option<u32>,
 }
 
-/// Posizione citata in una riga: le letture possibili del percorso, dalla più probabile, con il byte in cui iniziano, e
-/// il byte dopo la posizione.
+/// Percorso e posizione citati nel testo, con gli estremi in byte.
 #[derive(Debug, PartialEq)]
 pub struct Place<'a> {
-    pub paths: Vec<(usize, &'a str)>,
+    pub start: usize,
+    pub path: &'a str,
     pub end: usize,
     pub line: u32,
     pub column: Option<u32>,
@@ -31,11 +32,6 @@ pub struct Place<'a> {
 /// Caratteri che non stanno in un percorso; `:` solo dopo la lettera del disco.
 fn forbidden(b: u8) -> bool {
     matches!(b, b'"' | b'*' | b'?' | b'<' | b'>' | b'|' | b':') || b < b' '
-}
-
-/// Caratteri che chiudono un percorso relativo, che non ha spazi né parentesi.
-fn stop(b: u8) -> bool {
-    b.is_ascii_whitespace() || forbidden(b) || matches!(b, b'(' | b')' | b'[' | b']' | b'\'')
 }
 
 /// Numero di cifre da `at`, con il valore.
@@ -101,47 +97,42 @@ pub fn places<'a>(text: &'a str, root: Option<&str>) -> Vec<Place<'a>> {
     }
     .into_iter()
     .peekable();
-    // Durante la scansione: ultimo inizio assoluto, ultimo carattere vietato, inizio del percorso relativo.
-    let (mut abs, mut bad, mut token) = (None::<(usize, bool)>, None::<usize>, 0);
+    let mut start = 0;
     let mut found = vec![];
     let mut i = 0;
     while i < b.len() {
         while at_root.next_if(|r| *r < i).is_some() {}
-        if at_root.peek() == Some(&i) {
-            abs = Some((i, b.get(i + 1) == Some(&b':')));
-        } else if absolute_start(b, i) {
-            abs = Some((i, b[i] != b'/'));
-        }
-        if let Some((end, line, column)) = (i > token || abs.is_some_and(|(s, _)| s < i)).then(|| position(b, i)).flatten()
-            && !b[i - 1].is_ascii_whitespace()
-        {
-            let mut paths = vec![];
-            if let Some((s, drive)) = abs
-                && s < i
-                && bad.is_none_or(|x| x < s || (drive && x == s + 1))
-            {
-                paths.push((s, &text[s..i]));
-            }
-            if token < i && paths.first().is_none_or(|(s, _)| *s != token) {
-                paths.push((token, &text[token..i]));
-            }
-            if !paths.is_empty() {
-                found.push(Place { paths, end, line, column });
-                // Dopo una posizione si riparte da capo.
-                for c in i..end {
-                    if forbidden(b[c]) {
-                        bad = Some(c);
-                    }
-                }
-                (abs, token, i) = (None, end, end);
+        if absolute_start(b, i) || (at_root.peek() == Some(&i) && (i == 0 || forbidden(b[i - 1]))) {
+            start = i;
+            // I due punti dopo la lettera del disco fanno parte del percorso.
+            if b.get(i + 1) == Some(&b':') {
+                i += 2;
                 continue;
             }
         }
-        if forbidden(b[i]) {
-            bad = Some(i);
+        if i > start && !b[i - 1].is_ascii_whitespace()
+            && let Some((end, line, column)) = position(b, i)
+            // In App(2)/A.cs, App(2)-test e App(2).cs il nome continua dopo le parentesi.
+            && b.get(end).is_none_or(|c| c.is_ascii_whitespace() || matches!(c, b':' | b',' | b';' | b')' | b']' | b'"' | b'\''))
+        {
+            let path = text[start..i].trim_start();
+            // Prefissi del testo che introduce un riferimento, anche dopo un'altra posizione sulla stessa riga.
+            let path = path.strip_prefix("vedi ").or_else(|| path.strip_prefix("e ").filter(|_| !found.is_empty())).unwrap_or(path);
+            let path = match b.get(end) {
+                Some(b')') => path.strip_prefix('('),
+                Some(b']') => path.strip_prefix('['),
+                Some(b'\'') => path.strip_prefix('\''),
+                _ => None,
+            }.unwrap_or(path);
+            if !path.is_empty() {
+                found.push(Place { start: i - path.len(), path, end, line, column });
+            }
+            start = end;
+            i = end;
+            continue;
         }
-        if stop(b[i]) {
-            token = i + 1;
+        if forbidden(b[i]) {
+            start = i + 1;
         }
         i += 1;
     }
@@ -186,11 +177,9 @@ pub fn resolve(root: &Path, texts: &[String]) -> Vec<Vec<Span>> {
                 spans.push((from, to, Span { from, to, url: Some(text[from..to].to_string()), path: None, line: None, column: None }));
             }
             for p in places(text, Some(&written)) {
-                let file = p.paths.iter().find_map(|(start, path)| {
-                    let rel = roots.iter().find_map(|r| relative(r, Path::new(path)))?;
-                    root.join(&rel).is_file().then_some((*start, rel))
-                });
-                let Some((start, rel)) = file else { continue };
+                let start = p.start;
+                let Some(rel) = roots.iter().find_map(|r| relative(r, Path::new(p.path))) else { continue };
+                if !root.join(&rel).is_file() { continue; }
                 if spans.iter().any(|(a, b, _)| start < *b && p.end > *a) {
                     continue;
                 }

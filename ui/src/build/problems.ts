@@ -44,6 +44,11 @@ export class Problems {
     this.paintCounts();
   }
 
+  /** Errori nell'elenco. */
+  get count(): number {
+    return this.items.length;
+  }
+
   /** Sostituisce l'elenco. */
   set(items: Diagnostic[]): void {
     this.items = [];

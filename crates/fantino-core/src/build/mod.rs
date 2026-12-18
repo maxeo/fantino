@@ -130,15 +130,17 @@ fn command(exe: &Path, dir: &Path) -> Command {
 
 /// Ciò da cui dipende la versione scelta in una cartella: `dotnet`, le cartelle degli SDK installati e il `global.json`
 /// più vicino, con le loro date di modifica.
-type SdkKey = (PathBuf, PathBuf, Vec<(PathBuf, Option<SystemTime>)>);
+type SdkKey = (PathBuf, Vec<(PathBuf, Option<SystemTime>)>);
 static SDKS: Mutex<Option<HashMap<SdkKey, String>>> = Mutex::new(None);
 
+/// Conta il `dotnet` vero, anche dietro un collegamento come `/usr/bin/dotnet`: la cartella `sdk` è accanto a lui.
 fn sdk_key(exe: &Path, dir: &Path) -> SdkKey {
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let mut parts: Vec<PathBuf> = vec![exe.to_path_buf()];
-    parts.extend(exe.parent().map(|d| d.join("sdk")));
+    let real = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let mut parts: Vec<PathBuf> = vec![real.clone()];
+    parts.extend(real.parent().map(|d| d.join("sdk")));
     parts.extend(dir.ancestors().map(|d| d.join("global.json")).find(|f| f.is_file()));
-    (exe.to_path_buf(), dir.to_path_buf(), parts.into_iter().map(|p| { let m = modified(&p); (p, m) }).collect())
+    (dir.to_path_buf(), parts.into_iter().map(|p| { let m = modified(&p); (p, m) }).collect())
 }
 
 /// Versione del .NET SDK scelta in `dir`, rispettando il `global.json` (REQ-311, REQ-313). Si chiede a `dotnet` solo

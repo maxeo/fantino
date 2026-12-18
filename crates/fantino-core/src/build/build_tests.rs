@@ -217,22 +217,22 @@ fn places_with_spaces_and_parentheses_are_read_back_to_the_start_of_the_path() {
     let line = "   at Officina.Program.Main() in C:/Officina App/Program.cs:line 12";
     let p = places(line, None);
     assert_eq!(p.len(), 1);
-    assert_eq!((p[0].paths[0].1, p[0].line, p[0].column, &line[p[0].end - 7..p[0].end]), ("C:/Officina App/Program.cs", 12, None, "line 12"));
+    assert_eq!((p[0].path, p[0].line, p[0].column, &line[p[0].end - 7..p[0].end]), ("C:/Officina App/Program.cs", 12, None, "line 12"));
     let line = "C:/Officina (test)/Program.cs(12,9): error CS0103: Il nome 'x' non esiste";
     let p = places(line, None);
-    assert_eq!((p[0].paths[0], p[0].line, p[0].column), ((0, "C:/Officina (test)/Program.cs"), 12, Some(9)));
+    assert_eq!(((p[0].start, p[0].path), p[0].line, p[0].column), ((0, "C:/Officina (test)/Program.cs"), 12, Some(9)));
     assert_eq!(&line[..p[0].end], "C:/Officina (test)/Program.cs(12,9)");
-    // Percorso relativo dopo un percorso assoluto che non vale: resta la lettura breve.
+    // Riferimenti relativi dopo i due punti di un avviso.
     let line = r"C:\x\App.dll : warning MSB3277: vedi Program.cs(4,2) e src/a.ts:7:3";
     let p = places(line, None);
-    assert_eq!(p.iter().map(|p| (p.paths.last().unwrap().1, p.line, p.column)).collect::<Vec<_>>(), [("Program.cs", 4, Some(2)), ("src/a.ts", 7, Some(3))]);
+    assert_eq!(p.iter().map(|p| (p.path, p.line, p.column)).collect::<Vec<_>>(), [("Program.cs", 4, Some(2)), ("src/a.ts", 7, Some(3))]);
     let line = "Errore in /home/u/Officina App/Program.cs:12 durante la prova";
-    assert_eq!(places(line, None)[0].paths[0].1, "/home/u/Officina App/Program.cs");
+    assert_eq!(places(line, None)[0].path, "/home/u/Officina App/Program.cs");
     // La cartella del progetto vale come inizio anche dopo altre lettere.
     let line = "file:/home/u/Officina App/a.cs(1)";
-    assert_eq!(places(line, Some("/home/u/Officina App"))[0].paths[0].1, "/home/u/Officina App/a.cs");
+    assert_eq!(places(line, Some("/home/u/Officina App"))[0].path, "/home/u/Officina App/a.cs");
     for none in ["12:30:45 inizio", "Avvisi: 1", "(1,2)", "Program.cs (12,9)"] {
-        assert!(places(none, None).iter().all(|p| p.paths.iter().all(|(_, x)| !x.contains(' ') || x.contains('/'))), "{none}");
+        assert!(places(none, None).iter().all(|p| !p.path.contains(' ') || p.path.contains('/')), "{none}");
     }
     assert!(places("(1,2)", None).is_empty());
     assert_eq!(urls("vedi https://example.org/a_(b). poi http://x.it"), [(5, 27), (36, 47)]);
@@ -258,7 +258,72 @@ fn links_point_to_files_of_the_project_that_exist() {
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
-/// REQ-413: un pacchetto per la finestra resta sotto il limite, ma porta almeno una riga.
+fn check_link(text: &str, expected: Option<&str>) {
+    let dir = crate::testgit::temp(&format!("whole-{:?}", std::thread::current().id())).join("Officina");
+    for sub in ["App Utils", "App(test)", "App(2)", "App(2)-test", "Utils", ""] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+        std::fs::write(dir.join(sub).join("A.cs"), "").unwrap();
+    }
+    let text = text.replace("{root}", &dir.to_string_lossy());
+    let spans = resolve(&dir, &[text]);
+    let found: Vec<_> = spans[0].iter().map(|s| (s.path.as_deref(), s.from, s.line, s.column)).collect();
+    let expected: Vec<_> = expected.map(|path| (Some(path), 0, Some(4), Some(5))).into_iter().collect();
+    assert_eq!(found, expected);
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn relative_link_with_spaces() {
+    check_link("App Utils/A.cs(4,5)", Some("App Utils/A.cs"));
+}
+
+#[test]
+fn relative_link_with_parentheses() {
+    check_link("App(test)/A.cs(4,5)", Some("App(test)/A.cs"));
+}
+
+#[test]
+fn absolute_link_with_a_number_in_parentheses() {
+    check_link("{root}/App(2)/A.cs(4,5)", Some("App(2)/A.cs"));
+    check_link("{root}/App(2)-test/A.cs(4,5)", Some("App(2)-test/A.cs"));
+}
+
+#[test]
+fn external_link_never_falls_back_to_a_local_file() {
+    check_link(r"C:\Outside\Other A.cs(4,5)", None);
+    check_link("/outside/Other A.cs(4,5)", None);
+}
+
+#[test]
+fn missing_relative_link_never_falls_back_to_a_suffix() {
+    check_link("Missing Utils/A.cs(4,5)", None);
+}
+
+#[test]
+fn sdk_key_tracks_the_real_installation_and_global_json() {
+    let dir = crate::testgit::temp("sdk-key");
+    let install = dir.join("install");
+    std::fs::create_dir_all(&install).unwrap();
+    let exe = install.join("dotnet");
+    std::fs::write(&exe, "").unwrap();
+    #[cfg(unix)]
+    let exe = {
+        let link = dir.join("dotnet");
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+        link
+    };
+    let before = sdk_key(&exe, &dir);
+    std::fs::create_dir(install.join("sdk")).unwrap();
+    let installed = sdk_key(&exe, &dir);
+    assert_ne!(before, installed);
+    assert_eq!(installed.1[0].0, std::fs::canonicalize(&exe).unwrap());
+    assert_eq!(installed.1[1].1, std::fs::metadata(install.join("sdk")).unwrap().modified().ok());
+    std::fs::write(dir.join("global.json"), "{}").unwrap();
+    assert_ne!(installed, sdk_key(&exe, &dir));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// REQ-413: un pacchetto per la finestra resta sotto il limite, anche con le sequenze di escape.
 #[test]
 fn output_batches_are_limited() {
     let mut o = Output::default();
@@ -266,8 +331,11 @@ fn output_batches_are_limited() {
         o.push(format!("{i:0>500}"));
     }
     let part = o.since_limited(0, 256 * 1024);
-    assert!(part.lines.len() < 1000 && part.lines.len() > 400 && part.lines.iter().map(|l| l.len() + 8).sum::<usize>() <= 256 * 1024);
-    assert_eq!(o.since_limited(10, 1).lines.len(), 1);
+    assert!(part.lines.len() < 1000 && part.lines.len() > 400 && serde_json::to_vec(&part.lines).unwrap().len() <= 256 * 1024);
+    assert!(o.since_limited(10, 1).lines.is_empty());
+    let mut escaped = Output::default();
+    for _ in 0..12 { escaped.push("\0".repeat(10_000)); }
+    assert_eq!(escaped.since_limited(0, 256 * 1024).lines.len(), 4);
     let none = o.since_limited(10, 0);
     assert_eq!((none.start, none.lines.len()), (10, 0));
 }

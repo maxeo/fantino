@@ -120,17 +120,20 @@ export class BuildPanel {
     this.paint();
     if (!project) return void (this.queue = undefined);
     this.queue = [];
-    const s = await buildState(project).catch(() => undefined);
+    // Lo stato arriva a pagine; se nel frattempo è iniziata un'altra compilazione, la completano i pacchetti in coda.
+    let s = await buildState(project, 0, 0).catch(() => undefined);
     if (asked !== this.asked) return;
+    const built = !!s && (s.running || !!s.finished || s.lines.start + s.lines.lines.length > 0);
+    const build = s?.build;
+    while (s && asked === this.asked && s.build === build) {
+      this.apply({ project, build: s.build, lines: s.lines, diagnostics: s.diagnostics, from: s.from, reset: false });
+      if (!s.more) break;
+      s = await buildState(project, this.end, this.problems.count).catch(() => undefined);
+    }
+    if (asked !== this.asked) return;
+    this.built = built;
     const queued = this.queue ?? [];
     this.queue = undefined;
-    if (s) {
-      this.build = s.build;
-      this.end = s.lines.start + s.lines.lines.length;
-      this.built = s.running || !!s.finished || this.end > 0;
-      this.output.set(s.lines.lines, s.lines.trimmed);
-      this.problems.set(s.diagnostics);
-    }
     for (const b of queued) this.apply(b);
     this.paint();
   }
@@ -154,7 +157,8 @@ export class BuildPanel {
       this.end = b.lines.start;
     }
     const skip = Math.max(0, this.end - b.lines.start);
-    this.output.append(b.lines.lines.slice(skip), b.lines.trimmed);
+    if (this.output.empty && b.lines.trimmed) this.output.set(b.lines.lines.slice(skip), b.lines.trimmed);
+    else this.output.append(b.lines.lines.slice(skip), b.lines.trimmed);
     this.end = Math.max(this.end, b.lines.start + b.lines.lines.length);
     this.problems.add(b.diagnostics, b.from);
     this.paint();

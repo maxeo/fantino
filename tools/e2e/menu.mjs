@@ -84,7 +84,9 @@ await launchApp({ repo: projects[0], out: process.env.FANTINO_SHOTS ?? base, rec
   check("REQ-690 versione, commit, sistema e progetto", /^Versione\d+\.\d+\.\d+/.test(about) && about.includes("Commit") && about.includes("Sistema") && about.includes("github.com/maxeo/fantino"), about);
   await shot("informazioni");
   await key("Escape");
-  check("REQ-690 Esc chiude la finestra", await js(`!qs("dialog.about")`));
+  // La finestra viene rimossa dal gestore di «close», dopo l'evento della tastiera.
+  await until(`!qs("dialog.about")`);
+  check("REQ-690 Esc chiude la finestra", true);
 
   // Progetti recenti: voce a sé, subito con elenco e ricerca
   await js(`qs("#editor .cm-content").focus(); qs("#btn-menu").click()`);

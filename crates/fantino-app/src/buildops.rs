@@ -47,7 +47,7 @@ struct Project {
     sent_diagnostics: usize,
     /// È iniziata una nuova compilazione: la finestra svuota elenco e output.
     reset: bool,
-    finished: Option<Finished>,
+    finished: bool,
 }
 
 #[derive(Default)]
@@ -72,19 +72,29 @@ struct Batch {
     reset: bool,
 }
 
-/// Stato di un progetto per i pannelli, chiesto cambiando progetto (REQ-328).
+/// Stato di un progetto per i pannelli, chiesto cambiando progetto (REQ-328), a pagine come i pacchetti. `from`: numero
+/// del primo errore della pagina; `more`: ci sono altre righe o altri errori.
 #[derive(Serialize)]
 pub struct Snapshot {
     running: bool,
     build: u64,
     lines: Lines,
     diagnostics: Vec<Diagnostic>,
-    finished: Option<Finished>,
+    from: usize,
+    more: bool,
+    finished: bool,
 }
 
-/// Spazio occupato da un errore in un pacchetto, circa.
-fn size(d: &Diagnostic) -> usize {
-    64 + d.message.len() + d.code.len() + d.file.as_ref().map_or(0, String::len) * 2 + d.project.as_ref().map_or(0, String::len)
+/// Righe ed errori entro il limite della pagina, riservando spazio alle chiavi e ai contatori della risposta.
+fn page(p: &Project, line: usize, from: usize) -> (Lines, Vec<Diagnostic>) {
+    let mut left = BATCH_BYTES - 256;
+    let diagnostics = p.diagnostics.iter().skip(from).take_while(|d| {
+        let size = serde_json::to_vec(d).unwrap().len() + 1;
+        if size > left { return false; }
+        left -= size;
+        true
+    }).cloned().collect();
+    (p.output.since_limited(line, left), diagnostics)
 }
 
 /// Manda alla finestra ciò che non ha ancora ricevuto, in pacchetti non troppo grandi; sotto il lucchetto, così i
@@ -92,17 +102,10 @@ fn size(d: &Diagnostic) -> usize {
 fn flush(handle: &AppHandle, path: &Path, p: &mut Project) {
     while p.sent < p.output.end() || p.sent_diagnostics < p.diagnostics.len() || p.reset {
         let from = p.sent_diagnostics;
-        let mut left = BATCH_BYTES;
-        let mut to = from;
-        while to < p.diagnostics.len() && (to == from || size(&p.diagnostics[to]) <= left) {
-            left = left.saturating_sub(size(&p.diagnostics[to]));
-            to += 1;
-        }
-        // Le righe nello spazio che resta: almeno una, se il pacchetto non ha errori.
-        let lines = p.output.since_limited(p.sent, if to == from { BATCH_BYTES } else { left });
+        let (lines, diagnostics) = page(p, p.sent, from);
         p.sent = lines.start + lines.lines.len();
-        p.sent_diagnostics = to;
-        let batch = Batch { project: path.to_path_buf(), build: p.build, lines, diagnostics: p.diagnostics[from..to].to_vec(), from, reset: std::mem::take(&mut p.reset) };
+        p.sent_diagnostics = from + diagnostics.len();
+        let batch = Batch { project: path.to_path_buf(), build: p.build, lines, diagnostics, from, reset: std::mem::take(&mut p.reset) };
         let _ = handle.emit("build-output", batch);
     }
 }
@@ -130,9 +133,7 @@ pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, proj
     let mut p = state.lock().unwrap();
     p.running = None;
     flush(&handle, &project, &mut p);
-    if let Ok(f) = &result {
-        p.finished = Some(f.clone());
-    }
+    if result.is_ok() { p.finished = true; }
     result
 }
 
@@ -156,7 +157,7 @@ fn run(handle: &AppHandle, path: &Path, root: &Path, state: &Arc<Mutex<Project>>
         p.sent = end;
         p.sent_diagnostics = 0;
         p.reset = true;
-        p.finished = None;
+        p.finished = false;
         p.output.push(format!("{} · {time}", plan.describe()));
         flush(handle, path, &mut p);
     }
@@ -199,11 +200,14 @@ pub fn build_clear(builds: State<Builds>, project: PathBuf) {
     builds.project(&project).lock().unwrap().output.clear();
 }
 
+/// Una pagina dello stato, dalla riga `line` e dall'errore `from`: la finestra chiede le pagine finché `more`.
 #[tauri::command]
-pub fn build_state(builds: State<Builds>, project: PathBuf) -> Snapshot {
+pub fn build_state(builds: State<Builds>, project: PathBuf, line: usize, from: usize) -> Snapshot {
     let state = builds.project(&project);
     let p = state.lock().unwrap();
-    Snapshot { running: p.running.is_some(), build: p.build, lines: p.output.since(0), diagnostics: p.diagnostics.clone(), finished: p.finished.clone() }
+    let (lines, diagnostics) = page(&p, line, from);
+    let more = lines.start + lines.lines.len() < p.output.end() || from + diagnostics.len() < p.diagnostics.len();
+    Snapshot { running: p.running.is_some(), build: p.build, lines, diagnostics, from, more, finished: p.finished }
 }
 
 /// Il progetto è stato chiuso: il suo output non serve più.

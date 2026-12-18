@@ -43,10 +43,11 @@ pub fn die_with_parent(c: &mut Command) {
 /// Il gruppo esiste ancora, cioè ha almeno un processo: solo allora il suo numero non può essere stato riusato.
 pub fn exists(group: i32) -> bool {
     // SAFETY: il segnale 0 controlla soltanto.
-    unsafe { libc::kill(-group, 0) == 0 } || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    (unsafe { libc::kill(-group, 0) == 0 }) || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
-/// Prima la richiesta di fermarsi, poi l'arresto dopo `GRACE`, al gruppo intero finché esiste.
+/// Prima la richiesta di fermarsi, poi l'arresto dopo `GRACE`, al gruppo intero finché esiste. Per Git e, nelle prove
+/// dove il guardiano non c'è, per la compilazione.
 pub fn stop_group(group: i32) -> Option<JoinHandle<()>> {
     if !exists(group) {
         return None;
@@ -62,22 +63,29 @@ pub fn stop_group(group: i32) -> Option<JoinHandle<()>> {
     }))
 }
 
-/// Il comando e i processi che avvia: il gruppo che ha come numero quello del comando.
-pub struct Tree {
-    group: i32,
+/// Solo il guardiano ha il diritto di inviare segnali al proprio gruppo.
+pub enum Tree {
+    Direct(i32),
+    #[cfg(target_os = "linux")]
+    Guard(std::sync::Arc<std::os::unix::net::UnixStream>),
 }
 
 impl Tree {
     pub fn attach(child: &mut Child, _bound: bool) -> io::Result<Tree> {
-        Ok(Tree { group: child.id() as i32 })
+        Ok(Tree::Direct(child.id() as i32))
     }
 
     pub fn mark_finished(&self) {}
 
-    /// Ferma il gruppo anche se il processo principale è già terminato: restano i processi che ha avviato (REQ-339).
-    /// Il ciclo di arresto tiene il numero del gruppo fino alla fine.
     pub fn kill(&self) {
-        let _ = stop_group(self.group);
+        match self {
+            #[cfg(target_os = "linux")]
+            Tree::Guard(socket) => {
+                // Il guardiano vede la fine dello stdin. Resta aperto il verso in cui ci comunica l'esito.
+                let _ = socket.shutdown(std::net::Shutdown::Write);
+            }
+            Tree::Direct(group) => { let _ = stop_group(*group); }
+        }
     }
 }
 
