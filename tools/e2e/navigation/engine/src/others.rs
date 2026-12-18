@@ -73,11 +73,9 @@ pub fn run(root: &Path, file: &Path, report: &Path, public_project: bool) {
     let mut texts: Vec<Option<String>> = vec![None; listed.len()];
     for u in &others.usages {
         let t = Instant::now();
-        let first = std::sync::Mutex::new(None::<f64>);
-        let outcome = idx.usages(&u.path, u.line, u.column, &empty, &|| false, &|_| {
-            first.lock().unwrap().get_or_insert(t.elapsed().as_secs_f64() * 1000.0);
-        });
-        first_rows = first_rows.max(first.into_inner().unwrap().unwrap_or(0.0));
+        let first = crate::FirstRows::new();
+        let outcome = idx.usages(&u.path, u.line, u.column, &empty, &|| false, &|v| first.seen(v));
+        first_rows = first_rows.max(first.ms().unwrap_or(0.0));
         times.push((t.elapsed().as_secs_f64() * 1000.0, occurrences(root, &listed, &u.name, &mut texts)));
         let truth: HashSet<(&str, u32, u32)> = u.expected.iter().map(|p| (p.path.as_str(), p.line, p.column)).collect();
         expected_uses += truth.len();

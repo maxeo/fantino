@@ -57,10 +57,11 @@ impl Index {
     /// Utilizzi del simbolo in riga e colonna (REQ-567). Su un uso si cerca prima la dichiarazione: se non è certa
     /// si restituisce `Err` con le dichiarazioni possibili, e la ricerca riparte da quella scelta.
     /// `found` riceve un elenco vuoto quando la ricerca nei file comincia, poi le righe man mano, file per file
-    /// (REQ-570); `cancel` ferma la ricerca e si controlla dopo ogni file.
+    /// (REQ-570); `cancel` ferma la ricerca e si controlla dopo ogni file, dopo la lettura di ogni file e ogni
+    /// `CHECK` occorrenze dentro un file.
     pub fn usages(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Result<Usages, Lookup> {
         let view = self.view(unsaved, path);
-        let start = view.with_file(path, line, column, unsaved, |cx, texts, off| cx.start(texts, off));
+        let start = view.with_file(path, line, column, unsaved, |cx, texts, off| cx.start(texts, off, cancel));
         let sym = match start {
             Start::Done(u) => {
                 found(&u.targets);
@@ -103,7 +104,7 @@ impl Index {
                         if i >= files.len() || cancel() {
                             break;
                         }
-                        let v = self.in_file(&r, files[i], sym, &names, unsaved);
+                        let v = self.in_file(&r, files[i], sym, &names, unsaved, cancel);
                         if !v.is_empty() {
                             found(&v);
                             out.lock().unwrap().extend(v);
@@ -119,13 +120,17 @@ impl Index {
         Usages { name, possible: targets.len() - certain, certain, targets, complete }
     }
 
-    /// Utilizzi in un file: ogni token o tag con il nome si risolve come Ctrl+clic.
-    fn in_file(&self, r: &Resolver, fi: u32, sym: &[D], names: &[String], unsaved: &Unsaved) -> Vec<Target> {
+    /// Utilizzi in un file: ogni token o tag con il nome si risolve come Ctrl+clic. L'annullamento si controlla
+    /// anche qui, ogni `CHECK` occorrenze, perché un file può contenere il nome migliaia di volte.
+    fn in_file(&self, r: &Resolver, fi: u32, sym: &[D], names: &[String], unsaved: &Unsaved, cancel: Cancel) -> Vec<Target> {
         let f = &self.files[fi as usize];
         let texts = Texts::new(self, unsaved);
         let Some(text) = texts.get(&f.path) else { return vec![] };
         let (syntax, info) = file::syntax(&f.path, f.lang, &text);
         let cx = Ctx::new(r, fi, &text, &syntax, info.as_ref());
+        if cancel() {
+            return vec![];
+        }
         let is = |s: &str| names.iter().any(|n| n == s);
         let mut offs: Vec<u32> = syntax.toks.iter().filter(|t| t.k == K::Ident && !t.synth() && is(t.t.trim_start_matches('@'))).map(|t| t.s).collect();
         if let Some(info) = &info {
@@ -141,7 +146,10 @@ impl Index {
         offs.sort_unstable();
         offs.dedup();
         let mut out = vec![];
-        for off in offs {
+        for (k, off) in offs.into_iter().enumerate() {
+            if k % CHECK == CHECK - 1 && cancel() {
+                break;
+            }
             let Some((At::Hit(Hit::Decls(found)), name, start)) = cx.what(off) else { continue };
             let Some(&hit) = found.cands.iter().find(|&&c| belongs(r, c, sym)) else { continue };
             let reason = (!found.certain).then(|| found.reason.clone()).flatten();
@@ -152,6 +160,9 @@ impl Index {
         out
     }
 }
+
+/// Ogni quante occorrenze di un file si controlla l'annullamento (REQ-570).
+const CHECK: usize = 256;
 
 /// Vero se il risultato `c` è il simbolo: una sua parte o, per un tipo, un suo costruttore (REQ-568).
 fn belongs(r: &Resolver, c: D, sym: &[D]) -> bool {
@@ -164,12 +175,12 @@ fn belongs(r: &Resolver, c: D, sym: &[D]) -> bool {
 
 impl Ctx<'_, '_> {
     /// Simbolo da cui partono gli utilizzi; per una variabile locale gli utilizzi sono già qui, nel file.
-    fn start(&self, texts: &Texts, off: u32) -> Start {
+    fn start(&self, texts: &Texts, off: u32, cancel: Cancel) -> Start {
         let r = self.r;
         let Some((at, name, _)) = self.what(off) else { return Start::Fail(Lookup::none(NOT_CODE)) };
         match at {
             At::Decl(d) => Start::Search(r.symbol(d)),
-            At::LocalDecl(tok) | At::Hit(Hit::Local(tok)) => Start::Done(self.local_usages(texts, tok, &name)),
+            At::LocalDecl(tok) | At::Hit(Hit::Local(tok)) => Start::Done(self.local_usages(texts, tok, &name, cancel)),
             At::Hit(Hit::Decls(f)) if f.certain && !f.cands.is_empty() => {
                 let sym = r.symbol(f.cands[0]);
                 if f.cands.iter().all(|c| sym.contains(c)) { Start::Search(sym) } else { Start::Fail(self.to_lookup(texts, At::Hit(Hit::Decls(f)), &name)) }
@@ -179,11 +190,18 @@ impl Ctx<'_, '_> {
     }
 
     /// Utilizzi di una variabile locale o di un parametro: solo nel file, sempre certi (REQ-563).
-    fn local_usages(&self, texts: &Texts, tok: u32, name: &str) -> Usages {
+    fn local_usages(&self, texts: &Texts, tok: u32, name: &str, cancel: Cancel) -> Usages {
         let mut targets = vec![];
+        let mut seen = 0;
+        let mut complete = true;
         for (i, t) in self.s.toks.iter().enumerate() {
             if t.k != K::Ident || t.synth() || t.t.trim_start_matches('@') != name.trim_start_matches('@') || i as u32 == tok {
                 continue;
+            }
+            seen += 1;
+            if seen % CHECK == 0 && cancel() {
+                complete = false;
+                break;
             }
             if let Some((At::Hit(Hit::Local(l)), n, start)) = self.what(t.s)
                 && l == tok
@@ -193,7 +211,7 @@ impl Ctx<'_, '_> {
                 targets.push(target(texts, path, start, n.len(), kind, true, None, self.r.project_name(self.file), self.container_at(start)));
             }
         }
-        Usages { name: name.to_string(), certain: targets.len(), possible: 0, targets, complete: true }
+        Usages { name: name.to_string(), certain: targets.len(), possible: 0, targets, complete }
     }
 
     /// Membro o tipo che contiene il byte `off`, in grigio nella tabella (REQ-564).

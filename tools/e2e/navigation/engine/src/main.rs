@@ -32,6 +32,30 @@ fn main() {
     }
 }
 
+/// Tempo delle prime righe di una ricerca degli utilizzi (REQ-591): il primo pacchetto vuoto, che dice solo che la
+/// ricerca nei file è cominciata, non conta.
+pub struct FirstRows {
+    start: Instant,
+    at: std::sync::Mutex<Option<f64>>,
+}
+
+impl FirstRows {
+    pub fn new() -> Self {
+        Self { start: Instant::now(), at: std::sync::Mutex::new(None) }
+    }
+
+    pub fn seen(&self, rows: &[nav::Target]) {
+        if !rows.is_empty() {
+            self.at.lock().unwrap().get_or_insert(self.start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    /// Millisecondi dall'inizio alle prime righe, o `None` se non ne sono arrivate.
+    pub fn ms(&self) -> Option<f64> {
+        *self.at.lock().unwrap()
+    }
+}
+
 fn mb(b: usize) -> String {
     format!("{:.1} MB", b as f64 / 1_048_576.0)
 }
@@ -106,12 +130,10 @@ fn command_times(root: &Path, idx: &nav::Index, listed: &[String]) {
     let mut uses = vec![];
     for (rel, row, column, _) in points.iter().step_by((points.len() / 10).max(1)).take(10) {
         let t = Instant::now();
-        let first = std::sync::Mutex::new(None::<f64>);
-        let n = idx.usages(rel, *row, *column, &empty, &|| false, &|_| {
-            first.lock().unwrap().get_or_insert(t.elapsed().as_secs_f64() * 1000.0);
-        });
+        let first = FirstRows::new();
+        let n = idx.usages(rel, *row, *column, &empty, &|| false, &|v| first.seen(v));
         let n = n.map_or(0, |u| u.targets.len());
-        uses.push((t.elapsed().as_secs_f64() * 1000.0, first.into_inner().unwrap().unwrap_or(0.0), n));
+        uses.push((t.elapsed().as_secs_f64() * 1000.0, first.ms().unwrap_or(0.0), n));
     }
     let max = uses.iter().map(|u| u.0).fold(0.0, f64::max);
     let first_rows = uses.iter().map(|u| u.1).fold(0.0, f64::max);
@@ -149,15 +171,11 @@ fn go(root: &Path, path: &str, line: u32, column: u32, what: &str) {
         "usages" => {
             // Tempi di REQ-591 sulla stderr: ricerca completa e prime righe.
             let t = Instant::now();
-            let first = std::sync::Mutex::new(None::<f64>);
-            let found = idx.usages(path, line, column, &empty, &|| false, &|v| {
-                if !v.is_empty() {
-                    first.lock().unwrap().get_or_insert(t.elapsed().as_secs_f64() * 1000.0);
-                }
-            });
+            let first = FirstRows::new();
+            let found = idx.usages(path, line, column, &empty, &|| false, &|v| first.seen(v));
             let total = t.elapsed().as_secs_f64() * 1000.0;
             let rows = found.as_ref().map_or(0, |u| u.targets.len());
-            eprintln!("utilizzi: {rows} righe in {total:.0} ms, prime righe dopo {:.0} ms", first.into_inner().unwrap().unwrap_or(total));
+            eprintln!("utilizzi: {rows} righe in {total:.0} ms, prime righe dopo {:.0} ms", first.ms().unwrap_or(total));
             match found {
                 Ok(u) => serde_json::to_string_pretty(&u),
                 Err(l) => serde_json::to_string_pretty(&l),
@@ -166,4 +184,24 @@ fn go(root: &Path, path: &str, line: u32, column: u32, what: &str) {
         _ => serde_json::to_string_pretty(&idx.declaration(path, line, column, &empty)),
     };
     println!("{}", outcome.unwrap());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FirstRows;
+
+    /// Il pacchetto vuoto di inizio ricerca non conta come prima riga.
+    #[test]
+    fn first_rows_skip_the_empty_start() {
+        let first = FirstRows::new();
+        first.seen(&[]);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert_eq!(first.ms(), None);
+        let row: fantino_core::nav::Target = serde_json::from_str(
+            r#"{"path":"A.cs","line":1,"column":1,"len":1,"text":"a","mark":null,"kind":"field","certain":true,"reason":null,"project":"","container":""}"#,
+        )
+        .unwrap();
+        first.seen(&[row]);
+        assert!(first.ms().unwrap() >= 30.0);
+    }
 }

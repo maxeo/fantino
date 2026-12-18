@@ -12,6 +12,10 @@ pub(crate) struct Ctx<'a, 'i> {
     pub s: &'a Syntax<'a>,
     pub razor: Option<&'a RazorInfo>,
     pub locals: Vec<Local>,
+    /// Token non sintetici ordinati per posizione: nei file Razor i token dei membri e del markup stanno in due
+    /// flussi. Serve a trovare il token di un punto senza scorrere tutto il file, che con migliaia di occorrenze dello
+    /// stesso nome renderebbe la ricerca degli utilizzi quadratica (REQ-591).
+    order: Vec<u32>,
     /// Profondità delle valutazioni annidate degli inizializzatori, contro i cicli.
     pub depth: std::cell::Cell<u8>,
 }
@@ -30,7 +34,9 @@ pub(crate) enum Arg {
 
 impl<'a, 'i> Ctx<'a, 'i> {
     pub fn new(r: &'a Resolver<'i>, file: u32, src: &'a str, s: &'a Syntax<'a>, razor: Option<&'a RazorInfo>) -> Self {
-        Ctx { r, file, src, s, razor, locals: locals(s), depth: Default::default() }
+        let mut order: Vec<u32> = (0..s.toks.len() as u32).filter(|&i| !s.toks[i as usize].synth()).collect();
+        order.sort_by_key(|&i| (s.toks[i as usize].s, i));
+        Ctx { r, file, src, s, razor, locals: locals(s), order, depth: Default::default() }
     }
 
     pub fn t(&self, i: usize) -> Option<&Tok<'a>> {
@@ -45,13 +51,22 @@ impl<'a, 'i> Ctx<'a, 'i> {
         self.t(i).is_some_and(|x| x.ident())
     }
 
+    /// Primo token, nell'ordine dei token, tra quelli non sintetici vicini al byte `off` che rispetta `keep`: i due che
+    /// iniziano prima o in `off` e quello dopo. Basta, perché i token non sintetici non si sovrappongono.
+    pub fn token_near(&self, off: u32, keep: impl Fn(&Tok) -> bool) -> Option<usize> {
+        let toks = &self.s.toks;
+        let k = self.order.partition_point(|&i| toks[i as usize].s <= off);
+        let near = &self.order[k.saturating_sub(2)..(k + 1).min(self.order.len())];
+        near.iter().map(|&i| i as usize).filter(|&i| keep(&toks[i])).min()
+    }
+
     /// Token di un nome che contiene il byte `off` (anche subito dopo la fine del nome).
     pub fn token_at(&self, off: usize) -> Option<usize> {
         let off = off as u32;
         // `@nome`: anche la chiocciola fa parte del nome (REQ-523).
         let at = |t: &Tok| t.s > 0 && off + 1 == t.s && self.src.as_bytes().get(off as usize) == Some(&b'@');
-        let found = self.s.toks.iter().position(|t| t.ident() && !t.synth() && (t.s <= off && off < t.e || at(t)));
-        found.or_else(|| self.s.toks.iter().position(|t| t.ident() && !t.synth() && t.e == off))
+        let found = self.token_near(off, |t| t.ident() && (t.s <= off && off < t.e || at(t)));
+        found.or_else(|| self.token_near(off, |t| t.ident() && t.e == off))
     }
 
     /// Ambito del token `i`: tipi che lo contengono, membro e namespace.

@@ -136,3 +136,35 @@ fn nested_interfaces() {
     let super::result::Lookup::Found { targets, .. } = d else { panic!() };
     assert_eq!(targets[0].column, 48);
 }
+
+/// REQ-570, REQ-531: l'annullamento si controlla anche dentro un file, per i membri e per le variabili locali. In un
+/// file con 100.000 occorrenze, per esempio di codice generato, la ricerca si ferma entro 50 ms da quando
+/// l'annullamento diventa vero a metà della ricerca.
+#[test]
+fn cancel_inside_one_file() {
+    let body = "        conto += d.Valore;\n".repeat(100_000);
+    let p = super::tests_util::sample_project(
+        "annullamento",
+        &[
+            ("Dati.cs", "namespace Prova;\npublic class Dati { public int Valore; }\n"),
+            ("Usi.cs", &format!("namespace Prova;\nclass Usi\n{{\n    int Somma(Dati d)\n    {{\n        int conto = 0;\n{body}        return conto;\n    }}\n}}\n")),
+        ],
+    );
+    let empty = HashMap::new();
+    let stopped_after = |path: &str, mark: &str| {
+        let (l, c) = position(&p.dir, path, mark);
+        // Prima una ricerca completa, per sapere quanto dura; poi la stessa, annullata a metà.
+        let t0 = std::time::Instant::now();
+        let all = p.idx.usages(path, l, c, &empty, &|| false, &|_| {}).unwrap();
+        assert!(all.complete && all.targets.len() >= 100_000, "{path}: {} utilizzi", all.targets.len());
+        let half = t0.elapsed() / 2;
+        let t0 = std::time::Instant::now();
+        let u = p.idx.usages(path, l, c, &empty, &|| t0.elapsed() >= half, &|_| {}).unwrap();
+        assert!(!u.complete, "{path}: la ricerca è finita prima dell'annullamento");
+        t0.elapsed().saturating_sub(half)
+    };
+    let member = stopped_after("Dati.cs", "public int |Valore");
+    assert!(member.as_millis() < 50, "membro: fermata {member:?} dopo l'annullamento");
+    let local = stopped_after("Usi.cs", "int |conto = 0");
+    assert!(local.as_millis() < 50, "variabile locale: fermata {local:?} dopo l'annullamento");
+}

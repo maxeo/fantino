@@ -66,11 +66,22 @@ pub(crate) struct Texts<'a> {
     pub idx: &'a Index,
     pub unsaved: &'a HashMap<String, String>,
     cache: RefCell<HashMap<String, Option<std::rc::Rc<String>>>>,
+    /// Inizio di ogni riga, calcolato al primo risultato nel file: con migliaia di risultati nello stesso file il numero
+    /// di riga non si ricava contando ogni volta gli a capo dall'inizio.
+    starts: RefCell<HashMap<String, std::rc::Rc<Vec<usize>>>>,
 }
 
 impl<'a> Texts<'a> {
     pub fn new(idx: &'a Index, unsaved: &'a HashMap<String, String>) -> Self {
-        Texts { idx, unsaved, cache: RefCell::default() }
+        Texts { idx, unsaved, cache: RefCell::default(), starts: RefCell::default() }
+    }
+
+    fn starts(&self, path: &str, text: &str) -> std::rc::Rc<Vec<usize>> {
+        self.starts
+            .borrow_mut()
+            .entry(path.to_string())
+            .or_insert_with(|| std::rc::Rc::new(std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect()))
+            .clone()
     }
 
     pub fn get(&self, path: &str) -> Option<std::rc::Rc<String>> {
@@ -89,14 +100,22 @@ impl<'a> Texts<'a> {
 
 /// Riga (da 1), colonna UTF-16 (da 1) e testo della riga di un byte. `None` se il byte non è all'inizio di un carattere,
 /// per esempio con un indice letto da un testo diverso: allora il risultato è assente, non un panic.
+#[cfg(test)]
 pub(crate) fn line_col(text: &str, pos: usize) -> Option<(u32, u32, &str, usize)> {
+    let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    line_col_in(text, pos, &starts)
+}
+
+/// Come `line_col`, con l'inizio delle righe già calcolato.
+fn line_col_in<'t>(text: &'t str, pos: usize, starts: &[usize]) -> Option<(u32, u32, &'t str, usize)> {
     let pos = pos.min(text.len());
     if !text.is_char_boundary(pos) {
         return None;
     }
-    let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
+    let line = starts.partition_point(|&s| s <= pos).max(1);
+    let start = starts[line - 1];
     let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
-    let line = text[..start].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+    let line = line as u32;
     let col = text[start..pos].encode_utf16().count() as u32 + 1;
     Some((line, col, text[start..end].trim_end_matches('\r'), pos - start))
 }
@@ -120,7 +139,7 @@ pub(crate) fn offset(text: &str, line: u32, column: u32) -> Option<usize> {
 /// Risultato su un byte di `path`; con il byte fuori posto la riga è 0 e `Lookup::checked` lo scarta.
 pub(crate) fn target(texts: &Texts, path: &str, pos: u32, name_len: usize, kind: Kind, certain: bool, reason: Option<String>, project: &str, container: String) -> Target {
     let text = texts.get(path);
-    let found = text.as_deref().map(|t| line_col(t, pos as usize));
+    let found = text.as_deref().map(|t| line_col_in(t, pos as usize, &texts.starts(path, t)));
     let (line, column, text, len) = match found {
         Some(Some((l, c, line, at))) => {
             let end = (at + name_len).min(line.len());

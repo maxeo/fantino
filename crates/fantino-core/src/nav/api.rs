@@ -112,7 +112,7 @@ impl Ctx<'_, '_> {
     /// `new(...)` senza tipo: il costruttore del tipo scritto a sinistra; `: this(...)` e `: base(...)`: il
     /// costruttore del tipo o della classe madre (REQ-556).
     fn constructor_keyword(&self, off: u32) -> Option<(At, String, u32)> {
-        let i = self.s.toks.iter().position(|t| (t.is("new") || t.is("this") || t.is("base")) && t.s <= off && off < t.e)?;
+        let i = self.token_near(off, |t| (t.is("new") || t.is("this") || t.is("base")) && t.s <= off && off < t.e)?;
         let t = self.s.toks[i];
         if !self.is(i + 1, "(") || !t.is("new") && (i == 0 || !self.is(i - 1, ":")) {
             return None;
