@@ -231,7 +231,7 @@ Se la ricerca dura più di un momento, la tabella si apre subito con la scritta 
 
 Se premi Alt+F7 su un uso con più dichiarazioni possibili, Fantino mostra prima la tabella delle dichiarazioni: scegli quella giusta e la ricerca degli utilizzi parte da lì.
 
-Su alcuni desktop Linux Ctrl+Alt+F7 passa a un altro terminale del sistema. In quel caso usa Alt+F7 o il menu.
+Su Linux il desktop può riservarsi Ctrl+Alt+F7, per esempio per passare a un altro terminale del sistema, e allora il tasto non arriva a Fantino. In quel caso usa Alt+F7, il menu «Vai» o il clic destro.
 
 ### Tornare alle posizioni visitate
 

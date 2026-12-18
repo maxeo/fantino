@@ -129,6 +129,12 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await shot("usages-02-filtro");
   await key("Escape");
   await closed();
+  // Su Linux con X11 Ctrl+Alt+F7 arriva come tasto di cambio console, con un `key` che non è "F7": vale il codice.
+  const console7 = { modifiers: 3, key: "Unidentified", code: "F7", windowsVirtualKeyCode: 118, nativeVirtualKeyCode: 118 };
+  for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, ...console7 });
+  await table("Utilizzi di Count: 2 + 1 possibili", 3);
+  await key("Escape");
+  await closed();
   await js(`q("#btn-menu").click()`);
   await click("#menubar button", "Vai");
   await click("#menu button:enabled", "Trova utilizzi");
@@ -142,7 +148,7 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await table("Utilizzi di Count: 2 + 1 possibili", 3);
   await key("Escape");
   await closed();
-  console.log("OK Alt+F7, Ctrl+Alt+F7, filtro, menu Vai e menu del clic destro");
+  console.log("OK Alt+F7, Ctrl+Alt+F7 (anche come arriva su X11), filtro, menu Vai e menu del clic destro");
 
   // REQ-569: un solo utilizzo certo salta subito; nessun utilizzo lo dice la barra di stato.
   await open("Target.cs");

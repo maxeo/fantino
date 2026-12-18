@@ -299,8 +299,9 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
       e.stopPropagation();
       return;
     }
-    if (e.key === "F7" && e.altKey && !e.shiftKey && !e.metaKey && !document.body.inert) {
-      // Alt+F7 e Ctrl+Alt+F7 aprono la stessa tabella (scelta 8 dell'SRS).
+    if ((e.key === "F7" || e.code === "F7") && e.altKey && !e.shiftKey && !e.metaKey && !document.body.inert) {
+      // Alt+F7 e Ctrl+Alt+F7 aprono la stessa tabella (scelta 8 dell'SRS). Su X11 Ctrl+Alt+F7 arriva come cambio di
+      // console, con un `key` diverso da "F7": il tasto si riconosce anche dalla sua posizione.
       const view = viewAt(e.target);
       if (!view && document.querySelector("dialog[open], :popover-open")) return;
       findAt(view);
