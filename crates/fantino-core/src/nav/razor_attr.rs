@@ -121,7 +121,9 @@ impl Scan<'_> {
         }
     }
 
-    /// Valore dell'attributo in `self.pos`: tra virgolette o fino a uno spazio. Restituisce il testo interno.
+    /// Valore dell'attributo in `self.pos`: tra virgolette o fino a uno spazio o a un `>` che chiude il tag. Come tra
+    /// virgolette, il `>` di una freccia `=>` dentro il valore non lo chiude: `OnClick=@(()=>F())`. Restituisce il
+    /// testo interno.
     fn value_range(&mut self) -> (usize, usize) {
         let r = self.rest();
         if let Some(q) = r.bytes().next().filter(|c| *c == b'"' || *c == b'\'') {
@@ -131,7 +133,8 @@ impl Scan<'_> {
             return (start, end);
         }
         let start = self.pos;
-        let n = r.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(r.len());
+        let b = r.as_bytes();
+        let n = r.char_indices().find(|&(i, c)| c.is_whitespace() || c == '>' && (i == 0 || b[i - 1] != b'=')).map_or(r.len(), |(i, _)| i);
         let n = if r[..n].ends_with('/') && r[n..].starts_with('>') { n - 1 } else { n };
         self.pos += n;
         (start, start + n)

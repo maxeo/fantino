@@ -119,6 +119,10 @@ assert.equal(R('<Card Title="a > b" Value="x" />', "Value"), undefined, "senza c
 assert.equal(R('<Card OnClick="(_) => Fai()" Value="x" />', "Value"), "Value");
 const arrow = '<A>\n@if (x)\n{\n    <B OnClick="(_) => F(c)" />\n}\n</A>\n@code {\n    private List<int> items;\n    int N() => items.Count;\n}\n';
 assert.equal(R(arrow, "items", 2), "items");
+// Anche senza virgolette: `OnClick=@(()=>F())` arriva fino allo spazio; un `>` che non segue `=` chiude ancora il tag.
+assert.equal(R('<Card OnClick=@(()=>F(count)) Value="x" />', "count"), "count");
+assert.equal(R('<Card OnClick=@(()=>F(count)) Value="x" />', "Value"), "Value");
+assert.equal(R('<Card Note=a>b Value="x" />', "Value"), undefined, "senza virgolette il tag finisce al primo > che non segue =");
 
 // I due generatori della revisione: transizioni dentro i valori e commenti non chiusi, migliore di tre giri sotto 50 ms.
 const generators = {

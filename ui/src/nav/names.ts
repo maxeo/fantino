@@ -348,7 +348,10 @@ function* attributes(text: string, cursor: Cursor, component: boolean, kind: Kin
   }
 }
 
-/** Valore dell'attributo nel cursore, tra virgolette o fino a uno spazio: restituisce il testo interno. */
+/**
+ * Valore dell'attributo nel cursore, tra virgolette o fino a uno spazio o a un `>` che chiude il tag, con la regola
+ * della freccia di `value_range` in `razor_attr.rs`: restituisce il testo interno.
+ */
 function value(text: string, cursor: Cursor, kind: Kind): [number, number] {
   const q = text[cursor.at];
   if (q === '"' || q === "'") {
@@ -359,7 +362,7 @@ function value(text: string, cursor: Cursor, kind: Kind): [number, number] {
   }
   const start = cursor.at;
   let end = start;
-  while (end < text.length && !space(text[end]) && text[end] !== ">") end++;
+  while (end < text.length && !space(text[end]) && !(text[end] === ">" && (end === start || text[end - 1] !== "="))) end++;
   if (end > start && text[end - 1] === "/" && text[end] === ">") end--;
   cursor.at = end;
   return [start, end];
