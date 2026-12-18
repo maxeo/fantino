@@ -366,15 +366,31 @@ try {
     await js(`setField("Argomenti", "molte")`);
     await js(`qs(".run-configs .ok").click()`);
     await until(`!qs("dialog.run-configs")`);
+    // Reattività mentre arrivano le righe, da quando la scheda segna l'app avviata: intervalli tra i fotogrammi, ritardo
+    // di un timer di 50 ms (come un tasto, aspetta che il thread dell'interfaccia sia libero) e blocchi lunghi.
+    await js(`(() => {
+      window.busy = { on: true, from: 0, frames: [], timers: [], longest: 0 };
+      new PerformanceObserver((l) => { for (const e of l.getEntries()) if (busy.on && busy.from && e.startTime >= busy.from) busy.longest = Math.max(busy.longest, e.duration); }).observe({ entryTypes: ["longtask"] });
+      let last = performance.now();
+      const frame = () => { const now = performance.now(); if (busy.from) busy.frames.push(Math.round(now - last)); else if (qs("#tabs .tab .app")) busy.from = now; last = now; if (busy.on) requestAnimationFrame(frame); };
+      requestAnimationFrame(frame);
+      const timer = () => { const t = performance.now(); setTimeout(() => { if (busy.from && t >= busy.from) busy.timers.push(Math.round(performance.now() - t - 50)); if (busy.on) timer(); }, 50); };
+      timer();
+    })()`);
     await js(`launchButton().click()`);
     pid = await started("Console con chiave");
     // L'ultima riga dice quando l'app ha finito di scrivere: si guarda quando compare.
     const end = `runLines().find((l) => l.startsWith("scritte in "))`;
     await wait(`(() => { const d = cmOf("#run .output").state.doc; for (let i = d.lines; i > Math.max(0, d.lines - 5); i--) if (d.line(i).text.startsWith("scritte in ")) return true; return false; })()`, 30000, 10);
     const seen = Date.now();
+    const busy = await js(`(() => { busy.on = false; return { frames: busy.frames, timers: busy.timers, longest: Math.round(busy.longest) }; })()`);
     const last = await js(end);
     const [written, at] = last.match(/\d+/g).map(Number);
     check(`REQ-414 100.000 righe scritte in ${written} ms, nel pannello ${seen - at} ms dopo`, written < 10000 && seen - at < 1000 && (await js(`runOut().includes("\\nriga 100000\\n")`)), last);
+    const frameMax = Math.max(0, ...busy.frames), timerMax = Math.max(0, ...busy.timers);
+    const responsive = `fotogramma più lungo ${frameMax} ms su ${busy.frames.length}, timer in ritardo al massimo di ${timerMax} ms, blocco più lungo ${busy.longest} ms`;
+    if (frameMax > 200 && ps("[bool](Get-Process LogonUI -ErrorAction SilentlyContinue)") === "True") console.log(`NOTA REQ-414 reattività non misurabile a schermo bloccato (${responsive})`);
+    else check(`REQ-414 l'interfaccia resta pronta mentre arrivano le righe (${responsive})`, busy.frames.length > 0 && frameMax <= 200 && timerMax <= 200 && busy.longest < 200, busy.frames.join(" "));
     const times = await js(`new Promise((done) => { const s = qs("#run .cm-scroller"); s.scrollTop = 0; const times = []; let last = performance.now(); const step = () => { const now = performance.now(); times.push(Math.round(now - last)); last = now; s.scrollTop += 400; if (times.length < 60) requestAnimationFrame(step); else done(times); }; setTimeout(() => requestAnimationFrame(step), 300); })`);
     const worst = Math.max(...times.slice(2));
     const usual = [...times.slice(2)].sort((a, b) => a - b)[Math.floor(times.length / 2)];

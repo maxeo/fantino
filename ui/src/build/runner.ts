@@ -26,8 +26,8 @@ export interface BuildEvents {
 export interface AppHooks {
   /** Configurazione dell'app avviata, o in avvio, nel progetto aperto con il percorso `project`. */
   running: (project: string) => string | undefined;
-  /** Progetti con un'app avviata, per la conferma alla chiusura. */
-  apps: () => { project: string; name: string; config: string }[];
+  /** Progetti con un'app avviata o in avvio, per la conferma alla chiusura; `building`: l'avvio sta ancora compilando. */
+  apps: () => { project: string; name: string; config: string; building: boolean }[];
   /** Ferma l'app del progetto; falso se non si è fermata (REQ-359). */
   stop: (project: string) => Promise<boolean>;
   /** File di progetto .NET della configurazione scelta, relativo alla cartella del progetto. */
@@ -175,9 +175,9 @@ async function compile(): Promise<void> {
   await build(r, target(r).path!);
 }
 
-/** Salva i file del progetto (REQ-317) e compila `path`: la soluzione, o il progetto .NET da avviare (REQ-353). Vero se
- * la compilazione è riuscita. */
-export async function build(r: Repo, path: string): Promise<boolean> {
+/** Salva i file del progetto (REQ-317) e compila `path`: la soluzione, o il progetto .NET da avviare con il suo
+ * `framework` (REQ-353). Vero se la compilazione è riuscita. */
+export async function build(r: Repo, path: string, framework?: string): Promise<boolean> {
   const { root, name, path: project } = r.project;
   if (running.has(project)) return false;
   let end = () => {};
@@ -197,7 +197,7 @@ export async function build(r: Repo, path: string): Promise<boolean> {
       showAlert(buildAlert(project), { title: "Compilazione non avviata: alcuni file non sono stati salvati", items: saved.failed });
       return false;
     }
-    const f = await buildRun(project, root, path, new Date().toLocaleTimeString("it-IT"), run.id);
+    const f = await buildRun(project, root, path, new Date().toLocaleTimeString("it-IT"), run.id, framework);
     report(project, f, say);
     return f.ok && !f.stopped;
   } catch (e) {
@@ -328,7 +328,7 @@ export async function runGuard(projects?: string[]): Promise<boolean> {
   const apps = hooks.apps().filter((a) => mine(a.project));
   const items = [
     ...list.map(([, r]) => `Nel progetto ${r.name} è in corso una compilazione`),
-    ...apps.map((a) => `Nel progetto ${a.name} è avviata ${a.config}`),
+    ...apps.filter((a) => !a.building).map((a) => `Nel progetto ${a.name} è avviata ${a.config}`),
   ];
   if (!items.length) return true;
   const ok = projects?.length === 1 && items.length === 1
@@ -340,6 +340,7 @@ export async function runGuard(projects?: string[]): Promise<boolean> {
     void buildStop(project, r.id);
     await r.done;
   }
-  await Promise.all(apps.map((a) => hooks.stop(a.project)));
-  return true;
+  // Se un'app non si ferma il progetto resta aperto (REQ-359): il motivo è già nel riquadro di avviso.
+  const stopped = await Promise.all(apps.map((a) => hooks.stop(a.project)));
+  return stopped.every(Boolean);
 }

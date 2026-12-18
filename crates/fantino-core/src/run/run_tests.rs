@@ -127,6 +127,12 @@ fn splits_arguments_and_finds_the_folder() {
     assert_eq!(start::split_args(r#"--porta 80  "due parole" "" fine"x y"z"#), ["--porta", "80", "due parole", "", "finex yz"]);
     assert_eq!(start::split_args(r#"exec "C:\app\App.dll" "a \"b\"""#), ["exec", r"C:\app\App.dll", r#"a "b""#]);
     assert!(start::split_args("   ").is_empty());
+    // Regole di Windows per le barre inverse prima delle virgolette.
+    assert_eq!(start::split_args(r#""C:\cartella\" dopo"#), [r#"C:\cartella" dopo"#]);
+    assert_eq!(start::split_args(r#""C:\cartella\\" dopo"#), [r"C:\cartella\", "dopo"]);
+    assert_eq!(start::split_args(r#"a\\\"b c\\\\"d e" f"#), [r#"a\"b"#, r"c\\d e", "f"]);
+    assert_eq!(start::split_args(r"\\server\share\ C:\a\\b"), [r"\\server\share\", r"C:\a\\b"]);
+    assert_eq!(start::split_args(r#""a""b" "x"""#), [r#"a"b"#, r#"x""#]);
     let dir = Path::new("/p/App");
     assert_eq!(start::workdir(dir, ""), dir);
     assert_eq!(start::workdir(dir, "dati"), dir.join("dati"));
@@ -168,6 +174,19 @@ fn chooses_the_browser_address() {
     assert_eq!(start::browser_url(&urls("", ""), "http://[::]:5000"), "http://localhost:5000");
     assert_eq!(start::browser_url(&urls("http://*:8080", "/stato"), "http://[::]:8080"), "http://localhost:8080/stato");
     assert_eq!(start::browser_url(&Config::default(), "http://0.0.0.0:80/"), "http://localhost:80/");
+    // Un url relativo segue l'indirizzo del profilo anche se ASPNETCORE_URLS è diverso.
+    let both = Config { base: "https://localhost:7001;http://localhost:5001".into(), ..urls("http://localhost:6000", "swagger") };
+    assert_eq!(start::browser_url(&both, "http://localhost:6000"), "https://localhost:7001/swagger");
+    let profiles = r#"{"profiles":{"web":{"commandName":"Project","launchBrowser":true,"launchUrl":"swagger","applicationUrl":"http://localhost:5100","environmentVariables":{"ASPNETCORE_URLS":"http://localhost:6100"}}}}"#;
+    let dir = temp("base");
+    write(&dir, "Web/Web.csproj", EXE);
+    write(&dir, "Web/Properties/launchSettings.json", profiles);
+    let web = projects::read(&dir, "Web/Web.csproj").unwrap();
+    let (configs, _) = automatic(&dir, &web);
+    let config = &configs[0].0;
+    assert_eq!((config.base.as_str(), config.vars[0].value.as_str()), ("http://localhost:5100", "http://localhost:6100"));
+    assert_eq!(start::browser_url(config, "http://localhost:6100"), "http://localhost:5100/swagger");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// REQ-353, REQ-362: proprietà di MSBuild e codici dell'host di .NET.

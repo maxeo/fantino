@@ -23,7 +23,8 @@ export interface Span { from: number; to: number; url: string | null; path: stri
 export type BuildError = { kind: "noSdk" } | { kind: "globalJson"; version: string; details: string } | { kind: "failed"; message: string };
 
 // Un progetto si riconosce dal percorso con cui è aperto (`project`); `root` è la sua cartella, per i file.
-export const buildRun = (project: string, root: string, target: string, time: string, id: number) => invoke<Finished>("build_run", { project, root, target, time, id });
+export const buildRun = (project: string, root: string, target: string, time: string, id: number, framework?: string) =>
+  invoke<Finished>("build_run", { project, root, target, time, id, framework: framework || null });
 export const buildStop = (project: string, id: number) => invoke<void>("build_stop", { project, id });
 export const buildClear = (project: string) => invoke<void>("build_clear", { project });
 export const buildState = (project: string, line: number, from: number) => invoke<Snapshot>("build_state", { project, line, from });

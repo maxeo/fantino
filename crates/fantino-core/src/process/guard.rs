@@ -5,6 +5,9 @@
 //!
 //! Il guardiano chiude il gruppo se si chiude lo stdin, se termina il thread di Fantino che l'ha avviato o se
 //! riceve SIGTERM. Quando il comando finisce da solo lascia in vita i server dell'SDK (REQ-320).
+//!
+//! Un discendente può uscire dal gruppo con `setsid`: il guardiano è quindi anche `PR_SET_CHILD_SUBREAPER`, adotta i
+//! discendenti rimasti orfani e alla chiusura ferma tutti i processi che discendono da lui, nel gruppo o fuori.
 use std::{
     ffi::OsString,
     io::{self, Read, Write},
@@ -89,6 +92,7 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
             || libc::signal(libc::SIGHUP, request_stop as *const () as libc::sighandler_t) == libc::SIG_ERR
             || libc::signal(libc::SIGTERM, request_stop as *const () as libc::sighandler_t) == libc::SIG_ERR
             || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGHUP) != 0
+            || libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) != 0
         {
             return 1;
         }
@@ -103,7 +107,7 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
     c.args(args).stdin(Stdio::null());
     // Se il guardiano stesso viene ucciso, il comando non resta senza controllo.
     super::sys::die_with_parent(&mut c);
-    let mut child = match c.spawn() {
+    let child = match c.spawn() {
         Ok(child) => child,
         Err(e) => {
             eprintln!("Impossibile avviare il comando: {}", crate::document::message(&e));
@@ -111,7 +115,8 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
         }
     };
     // Prima dell'esito Fantino legge il numero del processo, per mostrarlo (REQ-354).
-    let _ = link.write_all(&child.id().to_ne_bytes());
+    let main = child.id();
+    let _ = link.write_all(&main.to_ne_bytes());
     let (tx, rx) = mpsc::channel();
     let stop = tx.clone();
     thread::spawn(move || {
@@ -129,12 +134,20 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
         let _ = stop.send(Event::Stop);
     });
     thread::spawn(move || {
+        let mut child = child;
         let _ = tx.send(child.wait().map_or(Event::Stop, Event::Exited));
     });
+    let mut ticks = 0u32;
     let event = loop {
         match rx.recv_timeout(TICK) {
             Ok(e) => break e,
-            Err(mpsc::RecvTimeoutError::Timeout) if !STOP_REQUESTED.load(Ordering::SeqCst) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) if !STOP_REQUESTED.load(Ordering::SeqCst) => {
+                // Ogni due secondi si raccolgono gli orfani adottati già terminati.
+                ticks += 1;
+                if ticks % 20 == 0 {
+                    reap(main);
+                }
+            }
             Err(_) => break Event::Stop,
         }
     };
@@ -149,18 +162,77 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
     close()
 }
 
-/// Solo in caso di arresto, SIGTERM al gruppo e dopo al massimo due secondi SIGKILL, guardiano compreso.
+/// Solo in caso di arresto, SIGTERM al gruppo e ai discendenti usciti dal gruppo, e dopo al massimo due secondi SIGKILL,
+/// guardiano compreso.
 fn close() -> ! {
     let group = std::process::id() as libc::pid_t;
     // SAFETY: al momento della chiusura nessun nuovo comando erediterà questa scelta.
     unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
     signal_group(group, libc::SIGTERM);
+    signal_descendants(libc::SIGTERM);
     let until = Instant::now() + GRACE;
-    while Instant::now() < until && others(group) {
+    while Instant::now() < until && (others(group) || !descendants().is_empty()) {
         thread::sleep(Duration::from_millis(50));
+    }
+    // Uccidendo un processo i suoi figli diventano orfani e passano al guardiano: si ripete finché ne restano. Per ultimo
+    // il gruppo, che comprende il guardiano.
+    for _ in 0..20 {
+        if !signal_descendants(libc::SIGKILL) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
     }
     signal_group(group, libc::SIGKILL);
     std::process::abort()
+}
+
+/// Processi vivi che discendono dal guardiano, letti da `/proc`.
+fn descendants() -> Vec<libc::pid_t> {
+    let me = std::process::id() as libc::pid_t;
+    let all: Vec<(libc::pid_t, libc::pid_t, bool)> = processes().collect();
+    let mut found = vec![me];
+    let mut i = 0;
+    while i < found.len() {
+        let parent = found[i];
+        found.extend(all.iter().filter(|(pid, ppid, _)| *ppid == parent && !found.contains(pid)).map(|(pid, ..)| *pid).collect::<Vec<_>>());
+        i += 1;
+    }
+    found.retain(|pid| *pid != me && all.iter().any(|(p, _, zombie)| p == pid && !zombie));
+    found
+}
+
+/// Manda il segnale a ogni discendente vivo; vero se ce n'era almeno uno.
+fn signal_descendants(signal: libc::c_int) -> bool {
+    let all = descendants();
+    for pid in &all {
+        // SAFETY: il processo è un discendente del guardiano, appena letto da `/proc`.
+        unsafe { libc::kill(*pid, signal) };
+    }
+    !all.is_empty()
+}
+
+/// Raccoglie i figli adottati già terminati, tranne il comando, che attende un altro thread.
+fn reap(main: u32) {
+    let me = std::process::id() as libc::pid_t;
+    for (pid, ppid, zombie) in processes() {
+        if zombie && ppid == me && pid as u32 != main {
+            // SAFETY: il processo è un figlio terminato del guardiano.
+            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+        }
+    }
+}
+
+/// Processi del sistema: numero, padre e se è terminato in attesa di essere raccolto.
+fn processes() -> impl Iterator<Item = (libc::pid_t, libc::pid_t, bool)> {
+    std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| {
+        let pid = e.file_name().to_str()?.parse().ok()?;
+        let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
+        // Dopo il nome tra parentesi: stato e padre.
+        let mut f = stat.rsplit_once(')')?.1.split_whitespace();
+        let state = f.next()?;
+        let ppid = f.next()?.parse().ok()?;
+        Some((pid, ppid, state == "Z"))
+    })
 }
 
 fn signal_group(group: libc::pid_t, signal: libc::c_int) {
@@ -191,6 +263,8 @@ fn normal_exit_and_external_sigterm() {
         let script = match mode.as_str() {
             "exit" => "(sleep 0.3; echo vivo >&2) & exit 42",
             "term" => "(trap '' TERM; echo pronto >&2; sleep 6; echo vivo >&2) & wait",
+            // Un discendente uscito dal gruppo con setsid e rimasto orfano, che ignora SIGTERM.
+            "setsid" => "(setsid sh -c \"trap '' TERM; echo pronto >&2; sleep 6; echo vivo >&2\" &); sleep 30",
             _ => panic!("Modalità di prova sconosciuta"),
         };
         // SAFETY: nessun parametro.
@@ -198,7 +272,7 @@ fn normal_exit_and_external_sigterm() {
         std::process::exit(guard(parent, "sh".into(), vec!["-c".into(), script.into()]));
     }
 
-    for mode in ["exit", "term"] {
+    for mode in ["exit", "term", "setsid"] {
         let (link, stdin) = UnixStream::pair().unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "process::guard::normal_exit_and_external_sigterm"])
@@ -208,7 +282,7 @@ fn normal_exit_and_external_sigterm() {
             .stderr(Stdio::piped())
             .spawn().unwrap();
         let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
-        if mode == "term" {
+        if mode != "exit" {
             assert_eq!(lines.next().unwrap().unwrap(), "pronto");
             // SAFETY: segnale al solo guardiano appena avviato, ancora in attesa del comando.
             assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);

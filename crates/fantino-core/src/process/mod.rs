@@ -115,6 +115,9 @@ pub fn stream(c: Command, cancel: &Cancel, mut started: impl FnMut(u32), mut lin
     Ok(status)
 }
 
+/// Blocchi letti e non ancora passati a chi legge l'output.
+const QUEUE: usize = 64;
+
 /// Avvia il comando e passa a `data` i byte di stdout (`false`) e di stderr (`true`) appena arrivano. `bound`: il
 /// comando termina con Fantino. `started` riceve il numero del processo del comando, anche dietro il guardiano.
 fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: bool, started: &mut dyn FnMut(u32), mut data: impl FnMut(bool, &[u8])) -> std::io::Result<ExitStatus> {
@@ -163,7 +166,9 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
         Data(bool, Vec<u8>),
         End(std::io::Result<ExitStatus>),
     }
-    let (tx, rx) = std::sync::mpsc::channel();
+    // Coda limitata: se Fantino resta indietro i lettori aspettano e il comando rallenta, senza perdere righe e senza
+    // accumulare memoria (al massimo `QUEUE` blocchi da 16 KB).
+    let (tx, rx) = std::sync::mpsc::sync_channel(QUEUE);
     let read = |mut pipe: Box<dyn Read + Send>, err| {
         let tx = tx.clone();
         thread::spawn(move || {
@@ -209,6 +214,8 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
             None => break,
         }
     }
+    // I lettori fermi su una coda piena smettono appena la coda non c'è più.
+    drop(rx);
     // Fino a qui «Ferma» vale anche per i processi rimasti dopo il comando (REQ-339). Su Linux il guardiano esce alla
     // fine normale del comando: da quel momento i processi rimasti, come i server dell'SDK, continuano.
     if let Some(k) = cancel {

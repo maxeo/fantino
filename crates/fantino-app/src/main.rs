@@ -378,7 +378,8 @@ fn main() {
             infoops::file_info, infoops::file_picture, infoops::file_stamp, infoops::open_with_default,
             buildops::build_run, buildops::build_stop, buildops::build_clear, buildops::build_state, buildops::build_forget,
             buildops::build_links,
-            runops::run_configs, runops::run_save, runops::run_start, runops::run_stop, runops::run_clear, runops::run_state, runops::run_forget
+            runops::run_configs, runops::run_save, runops::run_begin, runops::run_release, runops::run_start,
+            runops::run_stop, runops::run_clear, runops::run_state, runops::run_forget
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

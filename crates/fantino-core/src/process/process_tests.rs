@@ -97,6 +97,30 @@ fn guard_channel_preserves_exit_status_after_stop() {
 }
 
 /// Il processo con il nome `name` è ancora in esecuzione.
+/// La coda dei lettori è limitata: con chi legge lento il comando aspetta, e nessuna riga si perde.
+#[test]
+fn a_slow_reader_loses_no_lines() {
+    const N: usize = 20000;
+    let mut c = if cfg!(windows) { Command::new("cmd") } else { Command::new("sh") };
+    if cfg!(windows) {
+        c.args(["/c", &format!("for /l %i in (1,1,{N}) do @echo riga %i")]);
+    } else {
+        c.args(["-c", &format!("i=1; while [ $i -le {N} ]; do echo riga $i; i=$((i+1)); done")]);
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let cancel = Cancel::default();
+    let mut seen = Vec::new();
+    let status = stream(c, &cancel, |_| {}, |l, _| {
+        seen.push(l.trim().to_string());
+        if seen.len() % 500 == 0 {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }).unwrap();
+    assert!(status.success());
+    assert_eq!(seen.len(), N);
+    assert!(seen.iter().enumerate().all(|(i, l)| *l == format!("riga {}", i + 1)));
+}
+
 #[cfg(windows)]
 fn alive(name: &str) -> Vec<u32> {
     let out = Command::new("tasklist").args(["/FI", &format!("IMAGENAME eq {name}"), "/FO", "CSV", "/NH"]).output().unwrap();

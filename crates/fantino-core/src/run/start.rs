@@ -19,8 +19,9 @@ pub struct Program {
     pub env: Vec<(String, String)>,
 }
 
-/// Argomenti scritti come in una riga di comando: separati da spazi, tra virgolette doppie quelli con spazi (REQ-349).
-/// `\"` dentro le virgolette è una virgoletta.
+/// Argomenti scritti come in una riga di comando di Windows (REQ-349): separati da spazi, tra virgolette doppie quelli con
+/// spazi. Le barre inverse contano solo prima di una virgoletta: un numero pari ne lascia la metà e la virgoletta apre o
+/// chiude, un numero dispari ne lascia la metà e una virgoletta; `""` dentro le virgolette è una virgoletta.
 pub fn split_args(text: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current: Option<String> = None;
@@ -28,13 +29,26 @@ pub fn split_args(text: &str) -> Vec<String> {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
+            '\\' => {
+                let mut n = 1;
+                while chars.next_if_eq(&'\\').is_some() {
+                    n += 1;
+                }
+                let arg = current.get_or_insert_with(String::new);
+                if chars.peek() == Some(&'"') {
+                    arg.extend(std::iter::repeat_n('\\', n / 2));
+                    if n % 2 == 1 {
+                        chars.next();
+                        arg.push('"');
+                    }
+                } else {
+                    arg.extend(std::iter::repeat_n('\\', n));
+                }
+            }
+            '"' if quoted && chars.next_if_eq(&'"').is_some() => current.get_or_insert_with(String::new).push('"'),
             '"' => {
                 quoted = !quoted;
                 current.get_or_insert_with(String::new);
-            }
-            '\\' if quoted && chars.peek() == Some(&'"') => {
-                chars.next();
-                current.get_or_insert_with(String::new).push('"');
             }
             c if c.is_whitespace() && !quoted => args.extend(current.take()),
             c => current.get_or_insert_with(String::new).push(c),
@@ -87,10 +101,12 @@ fn local(address: &str) -> String {
 }
 
 /// Indirizzo da aprire nel browser quando l'app scrive per la prima volta di essere pronta su `first` (REQ-355): quello
-/// della configurazione, relativo al primo indirizzo di `ASPNETCORE_URLS` se serve, o altrimenti `first`.
+/// della configurazione, relativo al primo indirizzo del profilo (`applicationUrl`), o in mancanza a quello di
+/// `ASPNETCORE_URLS`, o altrimenti `first`.
 pub fn browser_url(config: &Config, first: &str) -> String {
     let urls = config.vars.iter().find(|v| same_name(&v.name, "ASPNETCORE_URLS") && !v.ask).map(|v| v.value.as_str()).unwrap_or_default();
-    let base = urls.split(';').map(str::trim).find(|u| !u.is_empty()).unwrap_or(first);
+    let first_of = |list: &'_ str| list.split(';').map(str::trim).find(|u| !u.is_empty()).map(str::to_string);
+    let base = first_of(&config.base).or_else(|| first_of(urls)).unwrap_or_else(|| first.to_string());
     let url = config.url.trim();
     let absolute = |u: &str| u.starts_with("http://") || u.starts_with("https://");
     if absolute(url) {
@@ -98,7 +114,7 @@ pub fn browser_url(config: &Config, first: &str) -> String {
     } else if url.is_empty() {
         local(first)
     } else {
-        format!("{}/{}", local(base).trim_end_matches('/'), url.trim_start_matches('/'))
+        format!("{}/{}", local(&base).trim_end_matches('/'), url.trim_start_matches('/'))
     }
 }
 

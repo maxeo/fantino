@@ -44,6 +44,8 @@ pub struct Plan {
     pub tool: Tool,
     /// Ci sono progetti classici, ma non MSBuild di Visual Studio: si usa `dotnet build` (REQ-314).
     pub classic: bool,
+    /// Framework da compilare, quello dell'app da avviare (REQ-353); vuoto: tutti.
+    pub framework: String,
 }
 
 impl Plan {
@@ -86,11 +88,16 @@ pub fn prepare(root: &Path, target: &Path) -> Result<Plan, BuildError> {
     }
     let classic = has_classic(target);
     if cfg!(windows) && classic && let Some(tool) = find_msbuild() {
-        return Ok(Plan { target: target.into(), tool, classic: false });
+        return Ok(Plan { target: target.into(), tool, classic: false, framework: String::new() });
     }
     let exe = find_dotnet().ok_or(BuildError::NoSdk)?;
     let version = sdk_version(&exe, target.parent().unwrap_or(root))?;
-    Ok(Plan { target: target.into(), tool: Tool::Dotnet { exe, version }, classic })
+    Ok(Plan { target: target.into(), tool: Tool::Dotnet { exe, version }, classic, framework: String::new() })
+}
+
+/// Nome di un framework .NET, come `net10.0-windows`: solo lettere, cifre, punti e trattini.
+pub fn valid_framework(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
 }
 
 /// `dotnet` nel PATH o nelle cartelle d'installazione predefinite (REQ-311).
@@ -241,7 +248,7 @@ fn find_msbuild() -> Option<Tool> {
 /// contiene se è nuovo; `root` serve ai percorsi relativi al progetto di Fantino.
 pub fn run(plan: &Plan, root: &Path, cancel: &Cancel, mut line: impl FnMut(&str, Option<Diagnostic>)) -> Result<Outcome, BuildError> {
     let dir = plan.target.parent().unwrap_or(root);
-    let c = match &plan.tool {
+    let mut c = match &plan.tool {
         Tool::Dotnet { exe, .. } => {
             let mut c = command(exe, dir);
             c.arg("build").arg(&plan.target).args(["-c", "Debug"]);
@@ -253,6 +260,12 @@ pub fn run(plan: &Plan, root: &Path, cancel: &Cancel, mut line: impl FnMut(&str,
             c
         }
     };
+    if !plan.framework.is_empty() {
+        match plan.tool {
+            Tool::Dotnet { .. } => c.args(["-f", &plan.framework]),
+            Tool::MsBuild { .. } => c.arg(format!("-p:TargetFramework={}", plan.framework)),
+        };
+    }
     let mut collector = Collector::new(root);
     let mut outcome = Outcome::default();
     let status = process::stream(c, cancel, |_| {}, |text, _| {

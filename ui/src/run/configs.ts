@@ -169,7 +169,7 @@ export function editConfigs(c: Configs, root: string, on: ConfigsEvents): void {
   q<HTMLButtonElement>("button.new").onclick = () => {
     let name = "Nuova configurazione";
     for (let n = 2; [...auto, ...mine].some((y) => same(y.name, name)); n++) name = `Nuova configurazione ${n}`;
-    add({ name, project: c.projects[0]?.file ?? "", framework: "", args: "", workdir: "", vars: [], browser: false, url: "" });
+    add({ name, project: c.projects[0]?.file ?? "", framework: "", args: "", workdir: "", vars: [], browser: false, url: "", base: "" });
   };
   copy.onclick = () => { const x = current(); if (x) add({ ...plain(x), name: `${x.name} (copia)` }); };
   del.onclick = () => {

@@ -9,7 +9,7 @@ import type { Files } from "../files/session";
 import { buildAlert, showAlert } from "../git/alert";
 import type { MenuItem } from "../menu/context";
 import type { Tabs } from "../projects/tabs";
-import { type Batch, type Browser, type Configs, type Entry, type Exit, plain, runConfigs, runForget, runSave, runStart, runStop } from "./api";
+import { type Batch, type Browser, type Configs, type Entry, type Exit, plain, runBegin, runConfigs, runForget, runRelease, runSave, runStart, runStop } from "./api";
 import { askValues } from "./ask";
 import { editConfigs } from "./configs";
 import { RunPanel } from "./panel";
@@ -23,9 +23,10 @@ export interface RunEvents {
   status: (text: string) => void;
 }
 
-/** Avvio chiesto: prima si compila (`build`), poi parte il programma (`start`) e resta avviato (`running`) con il numero
- * dell'avvio `run`. */
-interface Launch { name: string; config: string; stage: "build" | "start" | "running"; run?: number }
+/** Avvio chiesto: prima si compila (`build`), poi parte il programma (`start`) e resta avviato (`running`). `run`: il
+ * numero dell'avvio, unico nella sessione, registrato nel programma prima della compilazione; `stopped`: «Ferma» è
+ * arrivato prima della partenza. */
+interface Launch { name: string; config: string; stage: "build" | "start" | "running"; run?: number; stopped?: boolean }
 
 const NOT_NET = "Il progetto non contiene progetti .NET";
 const NONE = "Nessun progetto da avviare: crea una configurazione";
@@ -47,6 +48,14 @@ let reading = 0;
 
 /** Il progetto contiene progetti .NET (REQ-310). */
 const net = (r: Repo) => /\.slnx?$/i.test(r.project.path) || r.files.some(isProject);
+
+/** Framework con cui compilare e avviare la configurazione: il suo, o il primo di un progetto con più framework
+ * (REQ-346, REQ-353). */
+function framework(project: string, e: Entry): string {
+  if (e.framework) return e.framework;
+  const all = configs.get(project)?.projects.find((p) => p.file === e.project)?.frameworks ?? [];
+  return all.length > 1 ? all[0] : "";
+}
 
 /** File di progetto .NET: quelli della soluzione o della cartella. */
 function projectFiles(r: Repo): string[] {
@@ -92,7 +101,7 @@ export function setupRun(events: RunEvents): void {
   bar.prepend(selector.button);
   setAppHooks({
     running: (project) => { const l = launches.get(project); return l && l.stage !== "build" ? l.config : undefined; },
-    apps: () => [...launches].filter(([, l]) => l.stage !== "build").map(([project, l]) => ({ project, name: l.name, config: l.config })),
+    apps: () => [...launches].map(([project, l]) => ({ project, name: l.name, config: l.config, building: l.stage === "build" })),
     stop,
     chosen: (project) => chosen(project)?.project,
     paint,
@@ -187,19 +196,24 @@ async function launch(): Promise<void> {
   launches.set(project, me);
   buildChanged();
   try {
-    if (!(await build(r, fullPath(root, entry.project))) || launches.get(project) !== me) return;
+    // Registrato prima di compilare: «Ferma», «Compila» o la chiusura del progetto lo annullano anche prima che parta.
+    me.run = await runBegin(project, entry.name);
+    if (me.stopped || launches.get(project) !== me) return;
+    const ok = await build(r, fullPath(root, entry.project), framework(project, entry));
+    if (!ok || launches.get(project) !== me) return;
+    if (me.stopped) return say(project, name, `${entry.name} fermata`);
     me.stage = "start";
     buildChanged();
-    const started = await runStart(project, root, plain(entry), values, new Date().toLocaleTimeString("it-IT"));
+    const started = await runStart(project, me.run, root, plain(entry), values, new Date().toLocaleTimeString("it-IT"));
     if (launches.get(project) !== me) return;
     if (started.pid === null) return say(project, name, `${entry.name} fermata`);
     me.stage = "running";
-    me.run = started.run;
     if (on.repo()?.project.path === project) panel.show(false);
   } catch (e) {
     say(project, name, `${entry.name} non avviata: ${e}`);
     if (on.repo()?.project.path === project) panel.show(false);
   } finally {
+    if (me.stage !== "running" && me.run !== undefined) void runRelease(project, me.run).catch(() => {});
     if (launches.get(project) === me && me.stage !== "running") launches.delete(project);
     buildChanged();
   }
@@ -210,7 +224,7 @@ function exited(e: Exit): void {
   if (e.run <= (ended.get(e.project) ?? 0)) return;
   ended.set(e.project, e.run);
   const l = launches.get(e.project);
-  if (l && l.stage !== "build") launches.delete(e.project);
+  if (l?.run === e.run) launches.delete(e.project);
   const name = l?.name ?? e.project;
   if (e.failed) say(e.project, name, `${e.config} non avviata: ${e.failed}`);
   else if (e.stopped) say(e.project, name, `${e.config} fermata`);
@@ -218,8 +232,10 @@ function exited(e: Exit): void {
   buildChanged();
 }
 
-/** «Ferma» sull'app (REQ-358, REQ-359): falso se dopo 5 secondi non è terminata. */
+/** «Ferma» sull'app (REQ-358, REQ-359), anche prima che parta: falso se dopo 5 secondi non è terminata. */
 async function stop(project: string): Promise<boolean> {
+  const l = launches.get(project);
+  if (l) l.stopped = true;
   try {
     await runStop(project);
     return true;

@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -24,17 +24,21 @@ const BATCH_BYTES: usize = 256 * 1024;
 /// Dopo «Ferma» si aspetta al massimo tanto la fine dell'app (REQ-359).
 const STOP_WAIT: Duration = Duration::from_secs(5);
 
-/// App avviata, o in avvio finché `pid` è zero.
+/// Avvio registrato da «Avvia» prima della compilazione (`run_begin`), poi preso in carico da `run_start` (`taken`) e
+/// avviato quando `pid` non è zero. Da subito «Ferma» lo raggiunge.
 struct Running {
+    id: u64,
     config: String,
     pid: u32,
     cancel: Arc<Cancel>,
+    taken: bool,
 }
 
 #[derive(Default)]
 struct Project {
     output: Output,
-    /// Numero progressivo dell'avvio: la finestra scarta i pacchetti di quelli precedenti.
+    /// Numero dell'avvio, unico in tutta la sessione: la finestra scarta i pacchetti e le fini di quelli precedenti,
+    /// anche dopo la chiusura e la riapertura del progetto.
     run: u64,
     /// Righe già mandate alla finestra.
     sent: usize,
@@ -47,11 +51,13 @@ pub struct Runs {
     /// Cartella dei dati di Fantino (REQ-350, REQ-356).
     data: PathBuf,
     projects: Mutex<HashMap<PathBuf, Arc<Mutex<Project>>>>,
+    /// Ultimo numero di avvio dato.
+    last: AtomicU64,
 }
 
 impl Runs {
     pub fn new(data: PathBuf) -> Runs {
-        Runs { data, projects: Mutex::default() }
+        Runs { data, projects: Mutex::default(), last: AtomicU64::new(0) }
     }
 
     fn project(&self, path: &Path) -> Arc<Mutex<Project>> {
@@ -138,32 +144,57 @@ pub fn run_save(runs: State<Runs>, project: PathBuf, mine: Vec<Config>, selected
     store::write(&runs.data, &project, &store::Saved { project: project.clone(), selected, mine })
 }
 
-/// «Avvia» dopo la compilazione (REQ-353, REQ-354): risponde quando l'app è partita. `values`: i valori chiesti
-/// all'utente, solo per questo avvio (REQ-352); `time`: ora di avvio, scritta nella prima riga.
+/// «Avvia», prima della compilazione (REQ-353): registra l'avvio della configurazione `config`, che da questo momento
+/// «Ferma» può annullare, e ne dà il numero. Rifiuta se nel progetto c'è già un'app (REQ-315).
+#[tauri::command]
+pub fn run_begin(runs: State<Runs>, project: PathBuf, config: String) -> Result<u64, String> {
+    let state = runs.project(&project);
+    let mut p = state.lock().unwrap();
+    if let Some(r) = &p.app {
+        return Err(format!("{} è già avviata", r.config));
+    }
+    let id = runs.last.fetch_add(1, Ordering::SeqCst) + 1;
+    p.app = Some(Running { id, config, pid: 0, cancel: Arc::new(Cancel::default()), taken: false });
+    Ok(id)
+}
+
+/// L'avvio `id` non parte più, per esempio perché la compilazione non è riuscita; se è già partito non cambia nulla.
+#[tauri::command]
+pub fn run_release(runs: State<Runs>, project: PathBuf, id: u64) {
+    let state = runs.project(&project);
+    let mut p = state.lock().unwrap();
+    if p.app.as_ref().is_some_and(|r| r.id == id && !r.taken) {
+        p.app = None;
+    }
+}
+
+/// «Avvia» dopo la compilazione (REQ-353, REQ-354): avvia l'avvio `id` registrato da `run_begin` e risponde quando
+/// l'app è partita, o senza `pid` se nel frattempo è stato fermato. `values`: i valori chiesti all'utente, solo per
+/// questo avvio (REQ-352); `time`: ora di avvio, scritta nella prima riga.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-pub fn run_start(handle: AppHandle, app: State<App>, runs: State<Runs>, project: PathBuf, root: PathBuf, config: Config, values: HashMap<String, String>, time: String) -> Result<Started, String> {
+pub fn run_start(handle: AppHandle, app: State<App>, runs: State<Runs>, project: PathBuf, id: u64, root: PathBuf, config: Config, values: HashMap<String, String>, time: String) -> Result<Started, String> {
     let root = app.known(&root)?;
-    let exe = projects::read(&root, &config.project).ok_or_else(|| {
-        let name = Path::new(&config.project).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        format!("il progetto {name} non è più nella soluzione")
-    })?;
     let state = runs.project(&project);
-    let cancel = Arc::new(Cancel::default());
-    let run = {
+    let (cancel, run) = {
         let mut p = state.lock().unwrap();
-        if let Some(r) = &p.app {
-            return Err(format!("{} è già avviata", r.config));
+        let Some(r) = p.app.as_mut().filter(|r| r.id == id && !r.taken) else {
+            return Ok(Started { pid: None, run: id });
+        };
+        if r.cancel.cancelled() {
+            p.app = None;
+            return Ok(Started { pid: None, run: id });
         }
-        p.app = Some(Running { config: config.name.clone(), pid: 0, cancel: cancel.clone() });
+        r.taken = true;
+        let cancel = r.cancel.clone();
         // Un nuovo avvio svuota il pannello (REQ-354).
         let end = p.output.end();
         p.output.clear();
-        p.run += 1;
+        p.run = id;
         p.sent = end;
         p.reset = true;
         flush(&handle, &project, &mut p);
-        p.run
+        (cancel, id)
     };
     let failed = |message: String| {
         let mut p = state.lock().unwrap();
@@ -176,6 +207,16 @@ pub fn run_start(handle: AppHandle, app: State<App>, runs: State<Runs>, project:
         flush(&handle, &project, &mut p);
         if cancel.cancelled() { Ok(Started { pid: None, run }) } else { Err(message) }
     };
+    let exe = match projects::read(&root, &config.project) {
+        Some(exe) => exe,
+        None => {
+            let name = Path::new(&config.project).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            return failed(format!("il progetto {name} non è più nella soluzione"));
+        }
+    };
+    if cancel.cancelled() {
+        return failed(String::new());
+    }
     let program = match start::resolve(&root, &runs.data, &config, &exe, &values, &cancel) {
         Ok(program) => program,
         Err(message) => return failed(message),
@@ -268,9 +309,18 @@ fn watch(handle: AppHandle, path: PathBuf, state: Arc<Mutex<Project>>, config: C
 #[tauri::command(async)]
 pub fn run_stop(runs: State<Runs>, project: PathBuf) -> Result<(), String> {
     let state = runs.project(&project);
-    let (cancel, name) = match &state.lock().unwrap().app {
-        Some(r) => (r.cancel.clone(), r.config.clone()),
-        None => return Ok(()),
+    let (cancel, name) = {
+        let mut p = state.lock().unwrap();
+        match &p.app {
+            Some(r) if r.taken => (r.cancel.clone(), r.config.clone()),
+            // Registrato ma non ancora preso in carico: non partirà più.
+            Some(r) => {
+                r.cancel.cancel();
+                p.app = None;
+                return Ok(());
+            }
+            None => return Ok(()),
+        }
     };
     cancel.cancel();
     let until = Instant::now() + STOP_WAIT;
@@ -297,7 +347,7 @@ pub fn run_state(runs: State<Runs>, project: PathBuf, line: usize) -> Snapshot {
     let p = state.lock().unwrap();
     let lines = page(&p, line, None);
     let more = lines.start + lines.lines.len() < p.output.end();
-    let app = p.app.as_ref().map(|r| AppInfo { config: r.config.clone(), pid: r.pid });
+    let app = p.app.as_ref().filter(|r| r.taken).map(|r| AppInfo { config: r.config.clone(), pid: r.pid });
     Snapshot { app, run: p.run, lines, more }
 }
 

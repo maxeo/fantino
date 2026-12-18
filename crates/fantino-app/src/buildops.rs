@@ -117,11 +117,16 @@ fn flush(handle: &AppHandle, path: &Path, p: &mut Project) {
 }
 
 /// Compila `target` (REQ-333) del progetto aperto con il percorso `project`, nella cartella `root`, e risponde alla
-/// fine. `id`: numero della richiesta, per «Ferma»; `time`: ora di inizio, scritta nella prima riga (REQ-335).
+/// fine. `id`: numero della richiesta, per «Ferma»; `time`: ora di inizio, scritta nella prima riga (REQ-335);
+/// `framework`: prima dell'avvio, quello dell'app (REQ-353).
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, project: PathBuf, root: PathBuf, target: PathBuf, time: String, id: u64) -> Result<Finished, BuildError> {
+pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, project: PathBuf, root: PathBuf, target: PathBuf, time: String, id: u64, framework: Option<String>) -> Result<Finished, BuildError> {
     let root = app.known(&root).map_err(|message| BuildError::Failed { message })?;
+    let framework = framework.unwrap_or_default();
+    if !framework.is_empty() && !build::valid_framework(&framework) {
+        return Err(BuildError::Failed { message: format!("Framework non valido: {framework}") });
+    }
     let state = builds.project(&project);
     let cancel = Arc::new(Cancel::default());
     {
@@ -135,7 +140,7 @@ pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, proj
             cancel.cancel();
         }
     }
-    let result = run(&handle, &project, &root, &state, &target, &time, &cancel);
+    let result = run(&handle, &project, &root, &state, &target, &framework, &time, &cancel);
     let mut p = state.lock().unwrap();
     p.running = None;
     flush(&handle, &project, &mut p);
@@ -143,12 +148,14 @@ pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, proj
     result
 }
 
-fn run(handle: &AppHandle, path: &Path, root: &Path, state: &Arc<Mutex<Project>>, target: &Path, time: &str, cancel: &Cancel) -> Result<Finished, BuildError> {
+#[allow(clippy::too_many_arguments)]
+fn run(handle: &AppHandle, path: &Path, root: &Path, state: &Arc<Mutex<Project>>, target: &Path, framework: &str, time: &str, cancel: &Cancel) -> Result<Finished, BuildError> {
     let stopped = |classic| Ok(Finished { outcome: Outcome { stopped: true, ..Outcome::default() }, millis: 0, classic });
     if cancel.cancelled() {
         return stopped(false);
     }
-    let plan = build::prepare(root, target)?;
+    let mut plan = build::prepare(root, target)?;
+    plan.framework = framework.to_string();
     if cancel.cancelled() {
         return stopped(plan.classic);
     }

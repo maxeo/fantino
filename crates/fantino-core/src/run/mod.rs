@@ -34,6 +34,8 @@ pub struct Config {
     pub vars: Vec<Var>,
     pub browser: bool,
     pub url: String,
+    /// Indirizzi del profilo (`applicationUrl`), base di un `url` relativo anche se `ASPNETCORE_URLS` è diverso (REQ-355).
+    pub base: String,
 }
 
 /// Configurazione dell'elenco.
@@ -85,7 +87,7 @@ pub fn automatic(root: &Path, p: &ExeProject) -> (Vec<(Config, String)>, Option<
     let configs = profiles.into_iter().map(|f| {
         let mut vars: Vec<Var> = f.env.into_iter().map(|(name, value)| Var { name, value, ask: false }).collect();
         if !f.application_url.is_empty() && !vars.iter().any(|v| same_name(&v.name, "ASPNETCORE_URLS")) {
-            vars.push(Var { name: "ASPNETCORE_URLS".into(), value: f.application_url, ask: false });
+            vars.push(Var { name: "ASPNETCORE_URLS".into(), value: f.application_url.clone(), ask: false });
         }
         let config = Config {
             name: format!("{}: {}", p.name, f.name),
@@ -96,6 +98,7 @@ pub fn automatic(root: &Path, p: &ExeProject) -> (Vec<(Config, String)>, Option<
             vars,
             browser: f.browser,
             url: f.launch_url,
+            base: f.application_url,
         };
         (config, settings.clone())
     });
