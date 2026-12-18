@@ -1,12 +1,10 @@
 //! Guardiano della compilazione su Linux (REQ-320, REQ-339). `PR_SET_PDEATHSIG` vale solo per il figlio diretto: i
 //! processi che avvia `dotnet` resterebbero vivi se Fantino terminasse in modo improvviso. Il comando parte quindi
 //! attraverso lo stesso eseguibile di Fantino in una modalità nascosta: il guardiano è il capo di un gruppo nuovo, avvia
-//! il comando nel gruppo e legge il proprio stdin, collegato a Fantino. Il gruppo vive quanto il guardiano.
+//! il comando nel gruppo e legge il proprio stdin, collegato a Fantino.
 //!
-//! Il gruppo si chiude, dal guardiano e mai da fuori, quando lo stdin si chiude (Fantino ferma la compilazione o
-//! termina), quando termina il thread di Fantino che l'ha avviato, e anche quando il comando finisce da solo: SIGTERM a
-//! tutto il gruppo, che il guardiano ignora, fino a due secondi di attesa finché resta qualche altro processo, poi
-//! SIGKILL.
+//! Il guardiano chiude il gruppo se si chiude lo stdin, se termina il thread di Fantino che l'ha avviato o se
+//! riceve SIGTERM. Quando il comando finisce da solo lascia in vita i server dell'SDK (REQ-320).
 use std::{
     ffi::OsString,
     io::{self, Read, Write},
@@ -21,13 +19,13 @@ use std::{
 const FLAG: &str = "--build-guard";
 /// Tempo lasciato ai processi del gruppo per fermarsi da soli.
 const GRACE: Duration = Duration::from_secs(2);
-/// Ogni quanto il guardiano guarda se è terminato il thread di Fantino che l'ha avviato.
+/// Ogni quanto il guardiano controlla se ha ricevuto un segnale di arresto.
 const TICK: Duration = Duration::from_millis(100);
 
-/// Impostato dal segnale che arriva quando termina il thread di Fantino che ha avviato il guardiano.
-static ORPHAN: AtomicBool = AtomicBool::new(false);
+/// SIGHUP alla morte del padre o SIGTERM esterno, anche durante l'attesa del comando.
+static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 
-/// All'avvio riconosce la modalità guardiano. Solo gli errori iniziali tornano al chiamante.
+/// All'avvio riconosce la modalità guardiano. In caso di arresto termina con il gruppo.
 pub fn init() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_none_or(|a| a != FLAG) {
@@ -39,7 +37,7 @@ pub fn init() -> Option<i32> {
 }
 
 /// Lo stdin del guardiano è un canale a due vie. Fantino chiude la scrittura per fermarlo e legge il codice del
-/// comando separatamente dall'output e dallo stato del guardiano, che termina sempre con SIGKILL.
+/// comando separatamente dall'output e dallo stato del guardiano.
 pub(super) fn wrap(c: &mut Command) -> io::Result<Arc<UnixStream>> {
     let (link, stdin) = UnixStream::pair()?;
     let mut g = Command::new(std::env::current_exe()?);
@@ -65,8 +63,8 @@ pub(super) fn outcome(mut link: &UnixStream) -> Option<ExitStatus> {
     Some(ExitStatus::from_raw(i32::from_ne_bytes(bytes)))
 }
 
-extern "C" fn orphaned(_: libc::c_int) {
-    ORPHAN.store(true, Ordering::SeqCst);
+extern "C" fn request_stop(_: libc::c_int) {
+    STOP_REQUESTED.store(true, Ordering::SeqCst);
 }
 
 enum Event {
@@ -81,7 +79,8 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
     // SAFETY: nessun puntatore. Il gestore del segnale scrive solo un valore atomico.
     unsafe {
         if libc::setpgid(0, 0) != 0
-            || libc::signal(libc::SIGHUP, orphaned as *const () as libc::sighandler_t) == libc::SIG_ERR
+            || libc::signal(libc::SIGHUP, request_stop as *const () as libc::sighandler_t) == libc::SIG_ERR
+            || libc::signal(libc::SIGTERM, request_stop as *const () as libc::sighandler_t) == libc::SIG_ERR
             || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGHUP) != 0
         {
             return 1;
@@ -117,6 +116,7 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
                 _ => break,
             }
         }
+        STOP_REQUESTED.store(true, Ordering::SeqCst);
         let _ = stop.send(Event::Stop);
     });
     thread::spawn(move || {
@@ -125,17 +125,22 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
     let event = loop {
         match rx.recv_timeout(TICK) {
             Ok(e) => break e,
-            Err(mpsc::RecvTimeoutError::Timeout) if !ORPHAN.load(Ordering::SeqCst) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) if !STOP_REQUESTED.load(Ordering::SeqCst) => {}
             Err(_) => break Event::Stop,
         }
     };
-    if let Event::Exited(status) = event {
+    // Una richiesta di arresto arrivata insieme alla fine del comando ha la precedenza sull'esito.
+    if let Event::Exited(status) = event && !STOP_REQUESTED.load(Ordering::SeqCst) {
         let _ = link.write_all(&status.into_raw().to_ne_bytes());
+        // Fine normale: nessun segnale al gruppo, così i server dell'SDK restano in vita (REQ-320).
+        if !STOP_REQUESTED.load(Ordering::SeqCst) {
+            return status.code().unwrap_or(1);
+        }
     }
     close()
 }
 
-/// Anche alla fine normale si fermano i discendenti che potrebbero tenere aperti stdout e stderr.
+/// Solo in caso di arresto, SIGTERM al gruppo e dopo al massimo due secondi SIGKILL, guardiano compreso.
 fn close() -> ! {
     let group = std::process::id() as libc::pid_t;
     // SAFETY: al momento della chiusura nessun nuovo comando erediterà questa scelta.
@@ -166,4 +171,44 @@ fn others(group: libc::pid_t) -> bool {
         let (state, _, pgrp) = (f.next(), f.next(), f.next());
         pid != me && state != Some("Z") && pgrp.and_then(|p| p.parse::<libc::pid_t>().ok()) == Some(group)
     })
+}
+
+/// Il guardiano va provato in un processo a sé, perché cambia gruppo e gestori dei segnali.
+#[test]
+fn normal_exit_and_external_sigterm() {
+    use std::io::{BufRead, BufReader};
+    const MODE: &str = "FANTINO_TEST_BUILD_GUARD";
+    if let Ok(mode) = std::env::var(MODE) {
+        let script = match mode.as_str() {
+            "exit" => "(sleep 0.3; echo vivo >&2) & exit 42",
+            "term" => "(trap '' TERM; echo pronto >&2; sleep 6; echo vivo >&2) & wait",
+            _ => panic!("Modalità di prova sconosciuta"),
+        };
+        // SAFETY: nessun parametro.
+        let parent = unsafe { libc::getppid() };
+        std::process::exit(guard(parent, "sh".into(), vec!["-c".into(), script.into()]));
+    }
+
+    for mode in ["exit", "term"] {
+        let (link, stdin) = UnixStream::pair().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "process::guard::normal_exit_and_external_sigterm"])
+            .env(MODE, mode)
+            .stdin(std::os::fd::OwnedFd::from(stdin))
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn().unwrap();
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        if mode == "term" {
+            assert_eq!(lines.next().unwrap().unwrap(), "pronto");
+            // SAFETY: segnale al solo guardiano appena avviato, ancora in attesa del comando.
+            assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+            assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+            assert!(lines.next().is_none(), "Il discendente ha ignorato l'arresto");
+        } else {
+            assert_eq!(child.wait().unwrap().code(), Some(42));
+            assert_eq!(outcome(&link).unwrap().code(), Some(42));
+            assert_eq!(lines.next().unwrap().unwrap(), "vivo");
+        }
+    }
 }

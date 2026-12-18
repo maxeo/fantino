@@ -1,7 +1,8 @@
 //! Collegamenti nell'output (REQ-332): file seguiti dalla posizione, `<file>(<riga>,<colonna>)`, `<file>:line <riga>`
 //! e `<file>:<riga>`, e indirizzi web. Prima si trova la posizione, poi il percorso all'indietro: fino all'inizio di un
 //! percorso assoluto o della cartella del progetto, oppure fino al separatore che precede un percorso relativo.
-//! Spazi e parentesi possono far parte del nome. Si controlla solo il percorso intero.
+//! Spazi e parentesi possono far parte del nome. Si controlla solo il percorso intero; davanti a un percorso relativo
+//! si tolgono le parole iniziali finché non si trova il percorso più lungo che esiste.
 use super::diagnostic::{relative, roots};
 use serde::Serialize;
 use std::path::Path;
@@ -116,8 +117,6 @@ pub fn places<'a>(text: &'a str, root: Option<&str>) -> Vec<Place<'a>> {
             && b.get(end).is_none_or(|c| c.is_ascii_whitespace() || matches!(c, b':' | b',' | b';' | b')' | b']' | b'"' | b'\''))
         {
             let path = text[start..i].trim_start();
-            // Prefissi del testo che introduce un riferimento, anche dopo un'altra posizione sulla stessa riga.
-            let path = path.strip_prefix("vedi ").or_else(|| path.strip_prefix("e ").filter(|_| !found.is_empty())).unwrap_or(path);
             let path = match b.get(end) {
                 Some(b')') => path.strip_prefix('('),
                 Some(b']') => path.strip_prefix('['),
@@ -165,6 +164,24 @@ pub fn urls(text: &str) -> Vec<(usize, usize)> {
     found
 }
 
+/// Prova prima il nome intero. Solo per i riferimenti relativi si possono togliere parole introduttive.
+/// Non si scarta mai una parte che contiene un separatore di cartella o una lettera di unità.
+fn existing(root: &Path, roots: &[std::path::PathBuf], p: &Place<'_>) -> Option<(usize, String)> {
+    let mut path = p.path;
+    loop {
+        if let Some(rel) = roots.iter().find_map(|r| relative(r, Path::new(path)))
+            && root.join(&rel).is_file()
+        {
+            return Some((p.start + p.path.len() - path.len(), rel));
+        }
+        let (word, rest) = path.split_once(char::is_whitespace)?;
+        if word.contains(['/', '\\', ':']) {
+            return None;
+        }
+        path = rest.trim_start();
+    }
+}
+
 /// I collegamenti di ogni riga: indirizzi web e file del progetto `root` che esistono.
 pub fn resolve(root: &Path, texts: &[String]) -> Vec<Vec<Span>> {
     let roots = roots(root);
@@ -177,9 +194,7 @@ pub fn resolve(root: &Path, texts: &[String]) -> Vec<Vec<Span>> {
                 spans.push((from, to, Span { from, to, url: Some(text[from..to].to_string()), path: None, line: None, column: None }));
             }
             for p in places(text, Some(&written)) {
-                let start = p.start;
-                let Some(rel) = roots.iter().find_map(|r| relative(r, Path::new(p.path))) else { continue };
-                if !root.join(&rel).is_file() { continue; }
+                let Some((start, rel)) = existing(root, &roots, &p) else { continue };
                 if spans.iter().any(|(a, b, _)| start < *b && p.end > *a) {
                     continue;
                 }

@@ -203,7 +203,8 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
             None => break,
         }
     }
-    // Fino a qui «Ferma» vale anche per i processi rimasti dopo il comando (REQ-339).
+    // Fino a qui «Ferma» vale anche per i processi rimasti dopo il comando (REQ-339). Su Linux il guardiano esce alla
+    // fine normale del comando: da quel momento i processi rimasti, come i server dell'SDK, continuano.
     if let Some(k) = cancel {
         *k.tree.lock().unwrap() = None;
     }
@@ -212,7 +213,7 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
 }
 
 /// Smette di leggere i canali ereditati da un processo rimasto: su Windows si interrompe la lettura in corso, su Linux
-/// i canali si chiudono quando termina il gruppo. Si attende ogni lettore per al massimo un secondo.
+/// i canali si chiudono quando terminano i processi che li tengono. Si attende ogni lettore per al massimo un secondo.
 fn finish_readers(readers: [JoinHandle<()>; 2]) {
     const WAIT: Duration = Duration::from_secs(1);
     for r in readers {

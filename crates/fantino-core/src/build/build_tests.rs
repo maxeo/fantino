@@ -225,7 +225,7 @@ fn places_with_spaces_and_parentheses_are_read_back_to_the_start_of_the_path() {
     // Riferimenti relativi dopo i due punti di un avviso.
     let line = r"C:\x\App.dll : warning MSB3277: vedi Program.cs(4,2) e src/a.ts:7:3";
     let p = places(line, None);
-    assert_eq!(p.iter().map(|p| (p.path, p.line, p.column)).collect::<Vec<_>>(), [("Program.cs", 4, Some(2)), ("src/a.ts", 7, Some(3))]);
+    assert_eq!(p.iter().map(|p| (p.path, p.line, p.column)).collect::<Vec<_>>(), [("vedi Program.cs", 4, Some(2)), ("e src/a.ts", 7, Some(3))]);
     let line = "Errore in /home/u/Officina App/Program.cs:12 durante la prova";
     assert_eq!(places(line, None)[0].path, "/home/u/Officina App/Program.cs");
     // La cartella del progetto vale come inizio anche dopo altre lettere.
@@ -295,8 +295,26 @@ fn external_link_never_falls_back_to_a_local_file() {
 }
 
 #[test]
-fn missing_relative_link_never_falls_back_to_a_suffix() {
-    check_link("Missing Utils/A.cs(4,5)", None);
+fn relative_links_skip_introductory_words_and_keep_the_longest_existing_path() {
+    let dir = crate::testgit::temp("link-prefix");
+    for name in ["Program.cs", "src/A.cs", "App Utils/A.cs", "Utils/A.cs", "A.cs"] {
+        let file = dir.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "").unwrap();
+    }
+    for (text, path, start, column) in [
+        ("see Program.cs(4,2)", "Program.cs", 4, 2),
+        ("Build FAILED. src/A.cs(4,5)", "src/A.cs", 14, 5),
+        ("vedi App Utils/A.cs(4,5)", "App Utils/A.cs", 5, 5),
+        ("Missing Utils/A.cs(4,5)", "Utils/A.cs", 8, 5),
+    ] {
+        let spans = resolve(&dir, &[text.into()]);
+        assert_eq!(spans[0].len(), 1, "{text}");
+        let span = &spans[0][0];
+        assert_eq!((span.path.as_deref(), span.from, span.line, span.column), (Some(path), start, Some(4), Some(column)));
+    }
+    assert!(resolve(&dir, &["missing/Other A.cs(4,5)".into()])[0].is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -312,14 +330,16 @@ fn sdk_key_tracks_the_real_installation_and_global_json() {
         std::os::unix::fs::symlink(&exe, &link).unwrap();
         link
     };
-    let before = sdk_key(&exe, &dir);
+    assert!(sdk_key(&exe, &dir).is_none());
+    std::fs::write(install.join("sdk"), "").unwrap();
+    assert!(sdk_key(&exe, &dir).is_none());
+    std::fs::remove_file(install.join("sdk")).unwrap();
     std::fs::create_dir(install.join("sdk")).unwrap();
-    let installed = sdk_key(&exe, &dir);
-    assert_ne!(before, installed);
+    let installed = sdk_key(&exe, &dir).unwrap();
     assert_eq!(installed.1[0].0, std::fs::canonicalize(&exe).unwrap());
     assert_eq!(installed.1[1].1, std::fs::metadata(install.join("sdk")).unwrap().modified().ok());
     std::fs::write(dir.join("global.json"), "{}").unwrap();
-    assert_ne!(installed, sdk_key(&exe, &dir));
+    assert_ne!(Some(installed), sdk_key(&exe, &dir));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

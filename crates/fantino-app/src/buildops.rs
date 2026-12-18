@@ -86,8 +86,10 @@ pub struct Snapshot {
 }
 
 /// Righe ed errori entro il limite della pagina, riservando spazio alle chiavi e ai contatori della risposta.
-fn page(p: &Project, line: usize, from: usize) -> (Lines, Vec<Diagnostic>) {
-    let mut left = BATCH_BYTES - 256;
+fn page(p: &Project, line: usize, from: usize, project: Option<&Path>) -> (Lines, Vec<Diagnostic>) {
+    // Solo i pacchetti inviati come eventi ripetono il percorso, comprese le sequenze di escape del JSON.
+    let path_bytes = project.map_or(0, |path| serde_json::to_vec(path).unwrap().len());
+    let mut left = (BATCH_BYTES - 256).saturating_sub(path_bytes);
     let diagnostics = p.diagnostics.iter().skip(from).take_while(|d| {
         let size = serde_json::to_vec(d).unwrap().len() + 1;
         if size > left { return false; }
@@ -102,7 +104,11 @@ fn page(p: &Project, line: usize, from: usize) -> (Lines, Vec<Diagnostic>) {
 fn flush(handle: &AppHandle, path: &Path, p: &mut Project) {
     while p.sent < p.output.end() || p.sent_diagnostics < p.diagnostics.len() || p.reset {
         let from = p.sent_diagnostics;
-        let (lines, diagnostics) = page(p, p.sent, from);
+        let (lines, diagnostics) = page(p, p.sent, from, Some(path));
+        // Una pagina che non fa avanzare nulla non si ripete. Il pacchetto che svuota il pannello parte comunque.
+        if !p.reset && lines.start == p.sent && lines.lines.is_empty() && diagnostics.is_empty() {
+            break;
+        }
         p.sent = lines.start + lines.lines.len();
         p.sent_diagnostics = from + diagnostics.len();
         let batch = Batch { project: path.to_path_buf(), build: p.build, lines, diagnostics, from, reset: std::mem::take(&mut p.reset) };
@@ -205,7 +211,7 @@ pub fn build_clear(builds: State<Builds>, project: PathBuf) {
 pub fn build_state(builds: State<Builds>, project: PathBuf, line: usize, from: usize) -> Snapshot {
     let state = builds.project(&project);
     let p = state.lock().unwrap();
-    let (lines, diagnostics) = page(&p, line, from);
+    let (lines, diagnostics) = page(&p, line, from, None);
     let more = lines.start + lines.lines.len() < p.output.end() || from + diagnostics.len() < p.diagnostics.len();
     Snapshot { running: p.running.is_some(), build: p.build, lines, diagnostics, from, more, finished: p.finished }
 }
@@ -224,4 +230,17 @@ pub fn build_forget(builds: State<Builds>, project: PathBuf) {
 pub fn build_links(app: State<App>, root: PathBuf, lines: Vec<String>) -> Result<Vec<Vec<Span>>, String> {
     let root = app.known(&root)?;
     Ok(links::resolve(&root, &lines))
+}
+
+#[test]
+fn batch_budget_includes_the_escaped_project_path() {
+    let project = PathBuf::from(r"C:\Progetti\".to_string() + &r"App\".repeat(850) + "App.slnx");
+    let mut p = Project::default();
+    for _ in 0..300 {
+        p.output.push("x".repeat(997));
+    }
+    let (lines, diagnostics) = page(&p, 0, 0, Some(&project));
+    assert!(!lines.lines.is_empty());
+    let batch = Batch { project, build: 1, lines, diagnostics, from: 0, reset: true };
+    assert!(serde_json::to_vec(&batch).unwrap().len() <= BATCH_BYTES);
 }

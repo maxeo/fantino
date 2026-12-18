@@ -134,19 +134,24 @@ type SdkKey = (PathBuf, Vec<(PathBuf, Option<SystemTime>)>);
 static SDKS: Mutex<Option<HashMap<SdkKey, String>>> = Mutex::new(None);
 
 /// Conta il `dotnet` vero, anche dietro un collegamento come `/usr/bin/dotnet`: la cartella `sdk` è accanto a lui.
-fn sdk_key(exe: &Path, dir: &Path) -> SdkKey {
+/// Senza quella cartella (lanciatori come snap, scoop o asdf) non c'è chiave e la versione si chiede ogni volta.
+fn sdk_key(exe: &Path, dir: &Path) -> Option<SdkKey> {
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let real = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
-    let mut parts: Vec<PathBuf> = vec![real.clone()];
-    parts.extend(real.parent().map(|d| d.join("sdk")));
+    let real = std::fs::canonicalize(exe).ok()?;
+    // Con un lanciatore la cartella degli SDK può essere altrove e cambiare senza che cambi il lanciatore.
+    let sdk = real.parent()?.join("sdk");
+    if !sdk.is_dir() {
+        return None;
+    }
+    let mut parts = vec![real, sdk];
     parts.extend(dir.ancestors().map(|d| d.join("global.json")).find(|f| f.is_file()));
-    (dir.to_path_buf(), parts.into_iter().map(|p| { let m = modified(&p); (p, m) }).collect())
+    Some((dir.to_path_buf(), parts.into_iter().map(|p| { let m = modified(&p); (p, m) }).collect()))
 }
 
 /// Versione del .NET SDK scelta in `dir`, rispettando il `global.json` (REQ-311, REQ-313). Si chiede a `dotnet` solo
 /// se da allora è cambiato qualcosa da cui dipende: risparmia circa 200 ms a ogni compilazione (REQ-416).
 fn sdk_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
-    let key = sdk_key(exe, dir);
+    let Some(key) = sdk_key(exe, dir) else { return ask_version(exe, dir) };
     if let Some(v) = SDKS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
         return Ok(v.clone());
     }
