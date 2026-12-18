@@ -385,8 +385,12 @@ export class Tree {
     if (add) set.add(l.node.key);
     else set.delete(l.node.key);
     // Chiudendo una cartella si chiude anche ciò che contiene: riaperta, mostra solo il livello sotto (REQ-44).
-    if (!this.filter && l.open) {
-      for (let i = this.index(l.node.key) + 1; i < this.rows.length && this.rows.item(i)!.depth > l.depth; i++) set.delete(this.rows.item(i)!.node.key);
+    if (l.open) {
+      for (let i = this.index(l.node.key) + 1; i < this.rows.length && this.rows.item(i)!.depth > l.depth; i++) {
+        const n = this.rows.item(i)!.node;
+        if (!this.filter) set.delete(n.key);
+        else if (n.children) set.add(n.key);
+      }
     }
     // Una cartella si rilegge ogni volta che la si apre.
     if (!l.open) this.kids.delete(l.node.key);

@@ -6,19 +6,20 @@ import type { Blame, Commit } from "../api";
 
 /** Commit di una riga: `null` se la riga non è committata, `undefined` se non se ne sa nulla. */
 export type Line = Commit | null | undefined;
-/** `lines`: commit di ogni riga del testo attuale. `base` e `commits`: righe del testo annotato e i loro commit; `origin`: per
- * ogni riga attuale quella del testo annotato da cui viene, `null` se è stata scritta dopo. */
+/** `lines`: commit di ogni riga del testo attuale. `commits`: commit delle righe del testo annotato; `index`: dove compare
+ * nel testo annotato ogni testo di riga, in ordine; `origin`: per ogni riga attuale quella del testo annotato da cui viene,
+ * `null` se è stata scritta dopo. */
 export interface Info {
   on: boolean;
   loading: boolean;
   lines: readonly Line[];
   marks: Map<Commit, GutterMarker>;
-  base: readonly string[];
+  index: ReadonlyMap<string, readonly number[]>;
   commits: readonly Line[];
   origin: readonly (number | null)[];
 }
 
-export const OFF: Info = { on: false, loading: false, lines: [], marks: new Map(), base: [], commits: [], origin: [] };
+export const OFF: Info = { on: false, loading: false, lines: [], marks: new Map(), index: new Map(), commits: [], origin: [] };
 export const setInfo = StateEffect.define<Info>();
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -63,14 +64,31 @@ export function makeInfo(b: Blame, doc: Text): Info {
   const marks = new Map(b.commits.map((c) => [c, new Mark(`${day(c)} ${c.author}`, Math.round(((c.time - min) / span) * 4))]));
   const lines: Line[] = new Array(doc.lines).fill(undefined);
   b.lines.forEach((i, n) => { if (n < doc.lines) lines[n] = i === null ? null : b.commits[i]; });
-  const base = Array.from({ length: doc.lines }, (_, n) => doc.line(n + 1).text);
-  return { on: true, loading: false, lines, marks, base, commits: lines, origin: lines.map((_, n) => n) };
+  const index = new Map<string, number[]>();
+  for (let n = 0; n < doc.lines; n++) {
+    const text = doc.line(n + 1).text;
+    const at = index.get(text);
+    if (at) at.push(n);
+    else index.set(text, [n]);
+  }
+  return { on: true, loading: false, lines, marks, index, commits: lines, origin: lines.map((_, n) => n) };
 }
 
-/** Righe toccate da una modifica: ritrovano il loro commit quelle con lo stesso testo di una riga del testo annotato, cercata
- * tra le righe intatte che circondano il tratto cambiato e nello stesso ordine; le altre diventano non committate. Il
- * confronto è con il testo annotato e non con quello di un attimo prima: «testo» scritto all'inizio di una riga e poi un a
- * capo lasciano la riga originale, spostata sotto, con il suo commit (REQ-133). */
+/** Prima posizione di `list`, in ordine crescente, non minore di `from`. */
+function atLeast(list: readonly number[], from: number): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid] < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Righe toccate da una modifica. Una riga rimasta intatta tiene la sua origine; le altre la ritrovano se il loro testo è
+ * uguale a una riga del testo annotato compresa tra le origini delle righe vicine, nello stesso ordine; se no diventano non
+ * committate. Il confronto è con il testo annotato e non con quello di un attimo prima: testo scritto all'inizio di una riga
+ * e poi un a capo lasciano la riga originale, spostata sotto, con il suo commit (REQ-133). */
 function remap(v: Info, tr: Transaction): Info {
   const a = tr.startState.doc;
   const b = tr.newDoc;
@@ -84,26 +102,43 @@ function remap(v: Info, tr: Transaction): Info {
   });
   const origin: (number | null)[] = [];
   let next = 1;
+  let before = -1;
+  const last = () => {
+    for (let i = origin.length - 1; i > before; i--) if (origin[i] !== null) return origin[i]!;
+    before = origin.length - 1;
+    return -1;
+  };
   for (const [a1, a2, b1, b2] of regions) {
     while (next < a1) origin.push(v.origin[next++ - 1]);
-    // Righe del testo annotato che possono tornare qui: quelle tra la riga intatta prima del tratto e quella dopo.
-    let lo = 0;
-    for (let i = origin.length - 1; i >= 0; i--) if (origin[i] !== null) { lo = origin[i]! + 1; break; }
-    let hi = v.base.length - 1;
-    for (let i = a2; i < v.origin.length; i++) if (v.origin[i] !== null) { hi = v.origin[i]! - 1; break; }
-    const where = new Map<string, number[]>();
-    for (let j = lo; j <= hi; j++) {
-      const list = where.get(v.base[j]);
-      if (list) list.push(j);
-      else where.set(v.base[j], [j]);
+    // Righe sopravvissute intatte: stesso testo, riga intera, ritrovata attraverso la modifica.
+    const kept = new Map<number, number>();
+    for (let n = a1; n <= a2; n++) {
+      const o = v.origin[n - 1];
+      if (o === null) continue;
+      const line = a.line(n);
+      const from = tr.changes.mapPos(line.from, 1);
+      const to = tr.changes.mapPos(line.to, -1);
+      const now = b.lineAt(from);
+      if (to - from === line.length && now.from === from && now.to === to && now.text === line.text) kept.set(now.number, o);
     }
-    let from = lo;
+    let hi = Infinity;
+    for (let i = a2; i < v.origin.length; i++) if (v.origin[i] !== null) { hi = v.origin[i]!; break; }
+    let low = last() + 1;
     for (let n = b1; n <= b2; n++) {
-      const list = where.get(b.line(n).text);
-      while (list?.length && list[0] < from) list.shift();
-      const j = list?.shift();
-      if (j !== undefined) from = j + 1;
-      origin.push(j ?? null);
+      let o = kept.get(n) ?? null;
+      if (o !== null && o < low) o = null;
+      if (o === null) {
+        let limit = hi;
+        for (let m = n + 1; m <= b2; m++) {
+          const k = kept.get(m);
+          if (k !== undefined) { limit = k; break; }
+        }
+        const list = v.index.get(b.line(n).text);
+        const at = list ? atLeast(list, low) : 0;
+        if (list && at < list.length && list[at] < limit) o = list[at];
+      }
+      if (o !== null) low = o + 1;
+      origin.push(o);
     }
     next = a2 + 1;
   }
