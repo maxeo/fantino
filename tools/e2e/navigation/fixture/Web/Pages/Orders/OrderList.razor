@@ -11,6 +11,7 @@
 <Sample.Web.Components.Shared.Badge Text="b" /> @* vai Badge: certo Web/Components/Shared/Badge.razor:1 *@
 <OrderDetail /> @* vai OrderDetail: possibile Web/Pages/Orders/Detail/OrderDetail.razor:1 *@
 <p>@Svc</p> @* vai Svc: certo Web/Pages/Orders/OrderList.razor:3 *@
+<Detail.OrderDetail /> @* vai OrderDetail: certo Web/Pages/Orders/Detail/OrderDetail.razor:1 *@
 @code {
     void Go() { Svc.Run(null, null); } // vai Run: certo Web/Service.cs:12
     public void Dispose() { }

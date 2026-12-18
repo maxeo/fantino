@@ -8,3 +8,7 @@
 @using Microsoft.AspNetCore.Components.Routing
 <p>@typeof(EventArgs).Name</p> @* vai EventArgs: nessuno: Nessuna dichiarazione di EventArgs nel progetto: può venire da .NET o da un pacchetto *@
 <p>@typeof(Customer).Name</p> @* vai Customer: certo Data/Other.cs:5 *@
+@* La parte destra di un alias non vede l'alias Models: Product viene da un namespace non importato. *@
+@using Product = Models.Product
+@using Models = Sample.Data.Models
+<p>@typeof(Product).Name</p> @* vai Product: possibile Data/Models/Product.cs:3 *@

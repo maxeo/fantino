@@ -15,3 +15,6 @@ public class FancyPanel : Panel
 {
     [Parameter] public int Size { get; set; }
 }
+
+// Il nome comincia come `RenderFragment` ma è un altro tipo (REQ-545).
+public class RenderFragmentNote { }

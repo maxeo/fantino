@@ -195,6 +195,12 @@ impl Ctx<'_, '_> {
         let scope = self.scope_at(i);
         let open = self.call_paren(i);
         let prev = i.checked_sub(1).and_then(|p| self.t(p)).copied();
+        // Il valore di un parametro `string` non è codice, anche dopo un punto: `Titolo="testo.Length"`.
+        if let Some(info) = self.razor {
+            if let Some(hit) = self.attribute_value(info, i) {
+                return hit;
+            }
+        }
         // In `using A.B.C;` ogni parte è un namespace, anche dopo un punto e fuori dal progetto (REQ-558).
         if self.in_namespace_name(i) {
             return At::Hit(Hit::None(format!("{name} è un namespace")));
@@ -230,11 +236,6 @@ impl Ctx<'_, '_> {
                 return At::Hit(self.constructor(hit, open));
             }
             return At::Hit(hit);
-        }
-        if let Some(info) = self.razor {
-            if let Some(hit) = self.attribute_value(info, i) {
-                return hit;
-            }
         }
         if prev.is_some_and(|p| p.is("new")) {
             let f = self.r.find_types(name, self.generic_arity(i), &scope);
@@ -447,6 +448,10 @@ impl Ctx<'_, '_> {
                 let Hit::Decls(f) = param else { return Some(msg()) };
                 let r = self.r;
                 if f.cands.iter().any(|&d| r.decl(d).kind == Kind::TypeParameter) {
+                    // `TItem="Spazio.Tipo"`: dopo il punto il tipo qualificato si risolve come gli altri.
+                    if i > 0 && self.is(i - 1, ".") {
+                        return None;
+                    }
                     let scope = self.scope_at(i);
                     let found = r.find_types(self.s.toks[i].t, self.generic_arity(i), &scope);
                     return Some(At::Hit(if found.is_empty() { Hit::absent(self.s.toks[i].t) } else { Hit::Decls(found) }));

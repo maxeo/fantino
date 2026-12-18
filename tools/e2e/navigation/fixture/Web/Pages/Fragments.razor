@@ -1,0 +1,28 @@
+<Card Title="heading.Length" /> @* vai Length: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Card Title="@@count" /> @* vai count: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Card Title="@* count *@" /> @* vai count: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Card Title="@Format("abc", count)" /> @* vai count: certo Web/Pages/Fragments.razor:22 *@
+<div class="ID@(count)"></div> @* vai count: certo Web/Pages/Fragments.razor:22 *@
+<p>ID@(count)</p> @* vai count: certo Web/Pages/Fragments.razor:22 *@
+<p>test@@count</p> @* vai count: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<label for="count">quantità</label> @* vai count: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<input @bind="count" @bind:culture="@culture" /> @* vai culture#2: certo Web/Pages/Fragments.razor:27 *@
+<input @bind="count" @bind:format="yyyy" /> @* vai yyyy: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Grid TItem="Order" Items="orders">
+    <Toolbar>barra</Toolbar> @* vai Toolbar: certo Web/Components/Grid.razor:15 *@
+    <Note></Note> @* vai Note: nessuno: Nessuna dichiarazione di Note nel progetto: può venire da .NET o da un pacchetto *@
+</Grid>
+@code {
+    // Nessun `<` qui sotto apre il markup: dentro le parentesi e dopo una `)` c'è solo codice.
+    bool Check() { if (Get()<count) { return true; } return false; } // vai count: certo Web/Pages/Fragments.razor:22
+    bool Other() => Get() <count; // vai count: certo Web/Pages/Fragments.razor:22
+    int Twice() => @class * 2; // vai class: certo Web/Pages/Fragments.razor:23
+    int Get() => 0;
+    string Format(string f, int n) => f;
+    int count;
+    int @class = 1;
+    string heading = "";
+    List<Sample.Data.Order> orders = new();
+    // Per `@bind:culture`.
+    System.Globalization.CultureInfo culture;
+}

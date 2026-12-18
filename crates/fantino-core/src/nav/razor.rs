@@ -23,7 +23,7 @@ pub(crate) struct RazorInfo {
 
 /// Struttura di un file `.razor` (`component`) o `.cshtml`. `stem` è il nome del file senza estensione.
 pub(crate) fn parse<'a>(src: &'a str, stem: &str, component: bool) -> (Syntax<'a>, RazorInfo) {
-    let sc = Scan::new(src).run();
+    let sc = Scan::new(src, !component).run();
     let mut toks: Vec<Tok<'a>> = sc.head;
     let synth = |t: &'static str, p: usize| Tok { k: K::Punct, t, s: p as u32, e: p as u32, cond: 0 };
     let open = toks.len();

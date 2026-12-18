@@ -43,7 +43,15 @@ pub(crate) struct Scan<'a> {
     pub directives: Vec<(&'a str, u32, u32)>,
     open: Vec<u32>,
     to: To,
+    /// Pagina `.cshtml`: solo lì i tag HTML hanno i tag helper come `asp-for` (REQ-541).
+    pub cshtml: bool,
+    /// Blocchi di codice e sezioni aperti uno dentro l'altro: oltre `MAX_DEPTH` il contenuto si salta.
+    depth: u32,
 }
+
+/// Livelli di blocchi annidati letti come codice; oltre, il blocco si salta fino alla graffa che lo chiude, così la
+/// pila non si esaurisce con migliaia di livelli.
+const MAX_DEPTH: u32 = 256;
 
 const CONTROL: [&str; 13] = ["if", "for", "foreach", "while", "switch", "do", "try", "using", "lock", "code", "functions", "section", "else"];
 const LINE: [&str; 17] = [
@@ -58,8 +66,8 @@ fn word_at(s: &str) -> &str {
 }
 
 impl<'a> Scan<'a> {
-    pub fn new(src: &'a str) -> Self {
-        Scan { src, pos: 0, members: vec![], render: vec![], tags: vec![], head: vec![], directives: vec![], open: vec![], to: To::Render }
+    pub fn new(src: &'a str, cshtml: bool) -> Self {
+        Scan { src, pos: 0, members: vec![], render: vec![], tags: vec![], head: vec![], directives: vec![], open: vec![], to: To::Render, cshtml, depth: 0 }
     }
 
     fn rest(&self) -> &'a str {
@@ -106,10 +114,13 @@ impl<'a> Scan<'a> {
                 }
             } else if r.starts_with('}') && inner && nest == 0 {
                 return;
+            } else if r.starts_with("@@") {
+                // `@@` è una `@` scritta, anche dopo una lettera: `test@@nome` non è codice.
+                self.pos += 2;
             } else if r.starts_with('@') {
                 let prev = self.src[..self.pos].chars().last();
-                if prev.is_some_and(|c| c.is_alphanumeric()) {
-                    // Un indirizzo email non è codice.
+                if prev.is_some_and(|c| c.is_alphanumeric()) && !r[1..].starts_with('(') {
+                    // Un indirizzo email non è codice; `ID@(numero)` sì.
                     self.pos += 1;
                 } else {
                     self.pos += 1;
@@ -262,13 +273,21 @@ impl<'a> Scan<'a> {
             return;
         }
         if w == "section" {
-            // `@section Nome { markup }`.
+            // `@section Nome { markup }`; senza graffa la sezione finisce lì.
             self.pos += w.len();
-            while self.pos < self.src.len() && !self.rest().starts_with('{') {
-                self.pos += 1;
+            let Some(brace) = self.rest().find('{') else {
+                self.pos = self.src.len();
+                return;
+            };
+            self.pos += brace;
+            if self.depth >= MAX_DEPTH {
+                self.skip_block();
+                return;
             }
             self.pos += 1;
+            self.depth += 1;
             self.markup(true);
+            self.depth -= 1;
             if self.rest().starts_with('}') {
                 self.pos += 1;
             }
@@ -326,12 +345,41 @@ impl<'a> Scan<'a> {
     /// Blocco `{ ... }` di codice C#: il markup al suo interno resta markup, le sue parti C# diventano token.
     /// Le graffe di `@{ ... }` non si scrivono: le variabili dichiarate dentro restano visibili nel resto della pagina.
     fn code_block(&mut self, to: To) {
+        if self.depth >= MAX_DEPTH {
+            self.skip_block();
+            return;
+        }
+        self.depth += 1;
+        self.code_block_inner(to);
+        self.depth -= 1;
+    }
+
+    /// Blocco oltre `MAX_DEPTH`, da `{`: si salta fino alla graffa che lo chiude e il contenuto non è codice.
+    fn skip_block(&mut self) {
+        let mut depth = 0usize;
+        for (i, b) in self.rest().bytes().enumerate() {
+            if b == b'{' {
+                depth += 1;
+            } else if b == b'}' {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    self.pos += i + 1;
+                    return;
+                }
+            }
+        }
+        self.pos = self.src.len();
+    }
+
+    fn code_block_inner(&mut self, to: To) {
         let saved = self.to;
         self.to = to;
         let raw = self.src[..self.pos].trim_end().ends_with('@');
         let keep_braces = !raw && to == To::Render;
         let mut l = self.lexer();
         let mut depth = 0usize;
+        // Parentesi tonde e quadre aperte: dentro non c'è mai markup, per esempio in `if (Get()<conta)`.
+        let mut parens = 0usize;
         let mut stmt_start = true;
         loop {
             let before = l.pos;
@@ -341,7 +389,7 @@ impl<'a> Scan<'a> {
             let at = t.s as usize;
             let r = &self.src[at..];
             let tag_start = r.starts_with('<') && r[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '!');
-            if depth > 0 && (stmt_start && tag_start || r.starts_with("@<") || r.starts_with("@:")) {
+            if depth > 0 && (stmt_start && parens == 0 && tag_start || r.starts_with("@<") || r.starts_with("@:")) {
                 self.pos = at + usize::from(r.starts_with('@'));
                 if self.rest().starts_with(':') {
                     self.pos += self.rest().find('\n').unwrap_or(self.rest().len());
@@ -389,7 +437,13 @@ impl<'a> Scan<'a> {
                     break;
                 }
             }
-            stmt_start = t.k == K::Punct && matches!(t.t, ";" | "{" | "}" | ":" | ")") || t.is("else") || t.is("do");
+            if t.k == K::Punct && matches!(t.t, "(" | "[") {
+                parens += 1;
+            } else if t.k == K::Punct && matches!(t.t, ")" | "]") {
+                parens = parens.saturating_sub(1);
+            }
+            // Una `)` non apre un'istruzione: `Get() <conta` è un confronto.
+            stmt_start = t.k == K::Punct && matches!(t.t, ";" | "{" | "}" | ":") || t.is("else") || t.is("do");
             self.out().push(t);
         }
         self.to = saved;

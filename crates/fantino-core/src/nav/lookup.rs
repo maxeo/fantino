@@ -251,6 +251,11 @@ impl<'i> Resolver<'i> {
 
     /// `A.B.Nome`: `A.B` è un namespace (anche relativo al namespace corrente o un alias) o un tipo.
     pub fn qualified_type(&self, qual: &[&str], name: &str, arity: usize, scope: &Scope) -> Found {
+        self.qualified_step(qual, name, arity, scope, || self.qualified_or_simple(qual, scope))
+    }
+
+    /// Un passo di `qualified_type`: `outer` dà i tipi di `qual`, se servono per un tipo annidato.
+    fn qualified_step(&self, qual: &[&str], name: &str, arity: usize, scope: &Scope, outer: impl FnOnce() -> Found) -> Found {
         let joined = qual.join(".");
         let all = self.types_named(name, Some(arity));
         let usings = self.usings(scope.file);
@@ -260,8 +265,9 @@ impl<'i> Resolver<'i> {
             prefixes.push(format!("{ns}.{joined}"));
             ns = ns.rsplit_once('.').map_or("", |x| x.0);
         }
-        // Alias come prima parte: `Alias.Nome`.
-        for u in usings.iter().filter(|u| u.kind == UsingKind::Alias && self.s(u.alias) == qual[0]) {
+        // Alias come prima parte: `Alias.Nome`, salvo nella parte destra di un altro alias.
+        let aliases = usings.iter().filter(|u| !self.in_alias.get() && u.kind == UsingKind::Alias && self.s(u.alias) == qual[0]);
+        for u in aliases {
             let rest = qual[1..].join(".");
             let target = self.s(u.target);
             prefixes.push(if rest.is_empty() { target.to_string() } else { format!("{target}.{rest}") });
@@ -273,7 +279,7 @@ impl<'i> Resolver<'i> {
             }
         }
         // Tipo annidato: la parte prima è un tipo.
-        let outer = self.qualified_or_simple(qual, scope);
+        let outer = outer();
         let c: Vec<D> = all.iter().copied().filter(|&d| self.parent(d).is_some_and(|p| outer.cands.iter().any(|&o| self.parts(o).contains(&p)))).collect();
         if !c.is_empty() {
             let mut f = self.group(c, scope.file);
@@ -283,12 +289,15 @@ impl<'i> Resolver<'i> {
         Found::default()
     }
 
+    /// Tipi di `A.B.C`, dal primo nome in avanti, senza ricorsione: un alias può avere migliaia di parti.
     fn qualified_or_simple(&self, qual: &[&str], scope: &Scope) -> Found {
-        match qual {
-            [] => Found::default(),
-            [one] => self.find_types(one, 0, scope),
-            [rest @ .., last] => self.qualified_type(rest, last, 0, scope),
+        let Some(first) = qual.first() else { return Found::default() };
+        let mut found = self.find_types(first, 0, scope);
+        for k in 1..qual.len() {
+            let prev = std::mem::take(&mut found);
+            found = self.qualified_step(&qual[..k], qual[k], 0, scope, || prev);
         }
+        found
     }
 
     /// Tipi dell'indice con un nome e, se indicato, un numero di parametri di tipo.
