@@ -1,0 +1,9 @@
+using Sample.Data;
+
+namespace Sample.Web;
+
+class Draft
+{
+    decimal Read(Order o) => o.Total; // utilizzi Total: certo App/Program.cs:4, Data/Order.Notes.cs:9, Web/Draft.cs:7, Web/Service.cs:15, Web/Service.cs:22, Web/Service.cs:25, Web/Service.cs:41, Web/Usages.cs:11, Web/Views/Summary.cshtml:4; possibile Web/Pages/Reports.razor:24
+    void Write(Counter c) { c.Value = 1; } // vai Value: certo Data/Other.cs:32
+}

@@ -3,6 +3,12 @@ import type { TextPosition } from "../editor/setup";
 import { fileName } from "../files/tab";
 import { openPanel } from "../menu/context";
 
+/** Esito di Ctrl+clic e Ctrl+B dal motore (`Lookup`). */
+export type Lookup =
+  | { type: "found"; name: string; certain: boolean; reason: string | null; targets: Target[] }
+  | { type: "declaration"; name: string }
+  | { type: "none"; message: string };
+
 export interface Target extends TextPosition {
   path: string;
   text: string;
@@ -23,19 +29,35 @@ const kinds: Record<string, [string, string]> = {
   component: ["C", "Componente"],
 };
 
-/** I risultati sono già ordinati dal motore. Il filtro considera anche quelli oltre il limite visibile. */
-export function showResults(host: HTMLElement, anchor: { left: number; top: number; bottom: number }, name: string, all: Target[], jump: (target: Target) => void): void {
+/** Tabella aperta: gli utilizzi la riempiono man mano (REQ-570). */
+export interface ResultsTable {
+  /** Nuovi titolo, nota e righe, tenendo la riga scelta e lo scorrimento. */
+  set(heading: string, rows: Target[], note?: string): void;
+  close(): void;
+}
+
+const key = (t: Target | undefined) => t && `${t.path}:${t.line}:${t.column}`;
+
+/**
+ * I risultati sono già ordinati. Il filtro considera anche quelli oltre il limite visibile. `closed` si chiama quando
+ * la tabella si chiude, con un salto, con Esc o con un clic fuori.
+ */
+export function showResults(
+  host: HTMLElement, anchor: { left: number; top: number; bottom: number }, heading: string, all: Target[],
+  jump: (target: Target) => void, closed?: () => void,
+): ResultsTable {
   const popup = document.createElement("section");
   popup.id = "nav-results";
   popup.popover = "manual";
   const title = document.createElement("strong");
-  title.textContent = `Dichiarazioni di ${name}`;
+  title.textContent = heading;
+  const note = span("nav-note", "");
   const filter = document.createElement("input");
   filter.placeholder = "Filtra i risultati";
   filter.setAttribute("aria-label", filter.placeholder);
   const list = document.createElement("div");
   list.className = "nav-results-list";
-  popup.append(title, filter, list);
+  popup.append(title, note, filter, list);
   host.append(popup);
 
   let visible: Target[] = [], rows: HTMLButtonElement[] = [], selected = 0;
@@ -50,7 +72,9 @@ export function showResults(host: HTMLElement, anchor: { left: number; top: numb
     popup.hidePopover();
     jump(target);
   };
-  const draw = () => {
+  const draw = (keep = false) => {
+    const chosen = keep ? key(visible[selected]) : undefined;
+    const scroll = list.scrollTop;
     const needle = filter.value.toLocaleLowerCase();
     visible = all.filter((t) => fileName(t.path).toLocaleLowerCase().includes(needle) || t.text.toLocaleLowerCase().includes(needle));
     list.replaceChildren();
@@ -83,12 +107,16 @@ export function showResults(host: HTMLElement, anchor: { left: number; top: numb
       rows.push(row);
       list.append(row);
     }
-    if (!visible.length) list.append(span("nav-group", "Nessun risultato"));
+    if (!visible.length && !note.textContent) list.append(span("nav-group", "Nessun risultato"));
     if (visible.length > 500) list.append(span("nav-group", `Altri ${visible.length - 500} risultati: restringi scrivendo`));
-    list.scrollTop = 0;
-    select(0);
+    list.scrollTop = keep ? scroll : 0;
+    const again = chosen ? visible.slice(0, 500).findIndex((t) => key(t) === chosen) : 0;
+    rows[selected]?.classList.remove("sel");
+    selected = Math.max(0, again);
+    rows[selected]?.classList.add("sel");
+    if (!keep) rows[selected]?.scrollIntoView({ block: "nearest" });
   };
-  filter.oninput = draw;
+  filter.oninput = () => draw();
   popup.onkeydown = (e) => {
     if (e.key === "Enter") accept(visible[selected]);
     else if (e.key === "ArrowUp" || e.key === "ArrowDown") select(selected + (e.key === "ArrowUp" ? -1 : 1));
@@ -96,11 +124,32 @@ export function showResults(host: HTMLElement, anchor: { left: number; top: numb
     e.preventDefault();
     e.stopPropagation();
   };
+  // Sotto il nome se c'è posto, altrimenti sopra; di nuovo quando le righe aumentano.
+  const place = () => {
+    const { width, height } = popup.getBoundingClientRect();
+    popup.style.left = `${Math.max(4, Math.min(anchor.left, innerWidth - width - 4))}px`;
+    popup.style.top = `${Math.max(4, anchor.bottom + height <= innerHeight - 4 ? anchor.bottom : anchor.top - height)}px`;
+  };
   openPanel(popup);
-  popup.addEventListener("toggle", () => { if (!popup.matches(":popover-open")) popup.remove(); });
+  popup.addEventListener("toggle", () => {
+    if (popup.matches(":popover-open")) return;
+    popup.remove();
+    closed?.();
+  });
   draw();
-  const { width, height } = popup.getBoundingClientRect();
-  popup.style.left = `${Math.max(4, Math.min(anchor.left, innerWidth - width - 4))}px`;
-  popup.style.top = `${Math.max(4, anchor.bottom + height <= innerHeight - 4 ? anchor.bottom : anchor.top - height)}px`;
+  place();
   filter.focus({ preventScroll: true });
+  return {
+    set(text, rows, extra = "") {
+      if (!popup.isConnected) return;
+      title.textContent = text;
+      note.textContent = extra;
+      all = rows;
+      draw(true);
+      place();
+    },
+    close() {
+      if (popup.matches(":popover-open")) popup.hidePopover();
+    },
+  };
 }

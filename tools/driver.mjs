@@ -85,7 +85,7 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
     const key = async (k, { ctrl = false, shift = false, alt = false } = {}) => {
       const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0);
       const code = k.length > 1 ? k : /\d/.test(k) ? `Digit${k}` : `Key${k.toUpperCase()}`;
-      const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Tab: 9, F4: 115, F6: 117, Insert: 45, Delete: 46, Enter: 13, Escape: 27, Backspace: 8, Home: 36, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowDown: 40 }[k] ?? 0;
+      const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Tab: 9, F4: 115, F6: 117, F7: 118, Insert: 45, Delete: 46, Enter: 13, Escape: 27, Backspace: 8, Home: 36, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowDown: 40 }[k] ?? 0;
       const ev = { modifiers, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
       await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...ev });
       await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...ev });

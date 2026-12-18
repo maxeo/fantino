@@ -11,7 +11,7 @@ namespace Sample.Data
         Address Copy() => Office; // vai Address: certo Data/Other.cs:10
         Color Favorite() => Color.Green; // vai Green: certo Data/Other.cs:16
     }
-    public record Line(string Code, int Quantity);
+    public record Line(string Code, int Quantity); // utilizzi Quantity: certo Web/Service.cs:42; possibile Web/Service.cs:51
     public interface IOrder { void Save(); }
     public enum Color { Red, Green }
     public static class Extensions
@@ -24,12 +24,12 @@ namespace Sample.Data
         }
     }
     [AttributeUsage(AttributeTargets.All)]
-    public class LegacyAttribute : Attribute { public int Level { get; set; } }
+    public class LegacyAttribute : Attribute { public int Level { get; set; } } // utilizzi LegacyAttribute: certo Web/Pages/Orders/OrderList.razor:7, Web/Service.cs:8, Web/Usages.cs:5, Web/Usages.cs:8
     public class Point(int x, int y)
     {
         public int Sum => x + y; // vai x: certo Data/Other.cs:28
     }
-    public class Counter { public int Value; }
+    public class Counter { public int Value; } // utilizzi Value: certo Web/Draft.cs:8, Web/Usages.cs:9; possibile Data/NotCompiled/Order.Generated.cs:8, Web/Usages.cs:10
     public class Register { public int Value; }
     public class Branches
     {

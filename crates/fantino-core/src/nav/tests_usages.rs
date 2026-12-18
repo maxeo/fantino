@@ -62,9 +62,12 @@ fn finds_usages() {
 fn progressive_and_unsaved_usages() {
     let p = base();
     let (l, c) = position(&p.dir, "Dati/Ordine.cs", "public decimal |Totale");
-    let arrivate = Mutex::new(0);
-    let u = p.idx.usages("Dati/Ordine.cs", l, c, &HashMap::new(), &|| false, &|v| *arrivate.lock().unwrap() += v.len()).unwrap();
-    assert_eq!(*arrivate.lock().unwrap(), u.targets.len());
+    let arrivate = Mutex::new(vec![]);
+    let u = p.idx.usages("Dati/Ordine.cs", l, c, &HashMap::new(), &|| false, &|v| arrivate.lock().unwrap().push(v.len())).unwrap();
+    // Il primo elenco, vuoto, dice che la ricerca nei file è cominciata.
+    let arrivate = arrivate.into_inner().unwrap();
+    assert_eq!(arrivate[0], 0);
+    assert_eq!(arrivate.iter().sum::<usize>(), u.targets.len());
     let stopped = p.idx.usages("Dati/Ordine.cs", l, c, &HashMap::new(), &|| true, &|_| {}).unwrap();
     assert!(!stopped.complete);
     assert!(stopped.targets.is_empty());

@@ -146,10 +146,23 @@ fn go(root: &Path, path: &str, line: u32, column: u32, what: &str) {
     let outcome = match what {
         "bases" => serde_json::to_string_pretty(&idx.bases(path, line, column, &empty)),
         "derived" => serde_json::to_string_pretty(&idx.derived(path, line, column, &empty, &|| false)),
-        "usages" => match idx.usages(path, line, column, &empty, &|| false, &|_| {}) {
-            Ok(u) => serde_json::to_string_pretty(&u),
-            Err(l) => serde_json::to_string_pretty(&l),
-        },
+        "usages" => {
+            // Tempi di REQ-591 sulla stderr: ricerca completa e prime righe.
+            let t = Instant::now();
+            let first = std::sync::Mutex::new(None::<f64>);
+            let found = idx.usages(path, line, column, &empty, &|| false, &|v| {
+                if !v.is_empty() {
+                    first.lock().unwrap().get_or_insert(t.elapsed().as_secs_f64() * 1000.0);
+                }
+            });
+            let total = t.elapsed().as_secs_f64() * 1000.0;
+            let rows = found.as_ref().map_or(0, |u| u.targets.len());
+            eprintln!("utilizzi: {rows} righe in {total:.0} ms, prime righe dopo {:.0} ms", first.into_inner().unwrap().unwrap_or(total));
+            match found {
+                Ok(u) => serde_json::to_string_pretty(&u),
+                Err(l) => serde_json::to_string_pretty(&l),
+            }
+        }
         _ => serde_json::to_string_pretty(&idx.declaration(path, line, column, &empty)),
     };
     println!("{}", outcome.unwrap());

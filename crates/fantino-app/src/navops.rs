@@ -1,5 +1,7 @@
-//! L'indice e le richieste di navigazione vivono nello stesso thread di fondo.
-use fantino_core::{files, nav::{self, Index, Lookup, Throttle, Unsaved}};
+//! L'indice e le richieste di navigazione vivono nello stesso thread di fondo. La ricerca degli utilizzi gira lì e manda
+//! le righe a pacchetti con l'evento `nav-usages`; si ferma dopo il file in corso quando arriva un altro comando, con
+//! Esc o cambiando progetto (REQ-531, REQ-570).
+use fantino_core::{files, nav::{self, Index, Lookup, Target, Throttle, Unsaved, Usages}};
 use serde::{Deserialize, Serialize};
 use std::{
     panic::{self, AssertUnwindSafe},
@@ -16,6 +18,8 @@ const SCAN_LIMIT: Duration = Duration::from_secs(2);
 /// Una richiesta aspetta gli aggiornamenti dei file in corso al massimo 1 s (REQ-531, REQ-593).
 const WAIT_LIMIT: Duration = Duration::from_secs(1);
 const SAVE_DELAY: Duration = Duration::from_secs(1);
+/// Intervallo minimo tra due pacchetti di utilizzi trovati (REQ-570, REQ-591).
+const BATCH: Duration = Duration::from_millis(50);
 const CANCELLED: &str = "Richiesta annullata";
 const FAILED: &str = "Errore interno della navigazione: riprova dopo aver salvato il file";
 
@@ -44,7 +48,50 @@ struct Query {
     since: Instant,
     at: Position,
     unsaved: Unsaved,
-    reply: mpsc::Sender<Lookup>,
+    reply: Reply,
+}
+
+/// Dove arriva la risposta: Ctrl+clic e Ctrl+B (REQ-560) o la ricerca degli utilizzi (REQ-567).
+enum Reply {
+    Declaration(mpsc::Sender<Lookup>),
+    Usages(mpsc::Sender<Result<Usages, Lookup>>),
+}
+
+impl Reply {
+    fn fail(self, message: &str) {
+        match self {
+            Reply::Declaration(tx) => drop(tx.send(Lookup::none(message))),
+            Reply::Usages(tx) => drop(tx.send(Err(Lookup::none(message)))),
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct UsageRows<'a> {
+    id: u64,
+    targets: &'a [Target],
+}
+
+/// Righe trovate da mandare all'interfaccia: la prima chiamata, vuota, dice che la ricerca nei file è cominciata;
+/// le altre partono insieme ogni `BATCH`. Le ultime arrivano con la risposta, che contiene tutto.
+struct Rows<'a> {
+    app: &'a AppHandle,
+    id: u64,
+    batch: Mutex<(Vec<Target>, Option<Instant>)>,
+}
+
+impl Rows<'_> {
+    fn add(&self, found: &[Target]) {
+        let mut batch = self.batch.lock().unwrap();
+        batch.0.extend_from_slice(found);
+        if batch.1.is_some_and(|at| batch.0.is_empty() || at.elapsed() < BATCH) {
+            return;
+        }
+        batch.1 = Some(Instant::now());
+        let targets = std::mem::take(&mut batch.0);
+        drop(batch);
+        let _ = self.app.emit("nav-usages", UsageRows { id: self.id, targets: &targets });
+    }
 }
 
 /// L'unica richiesta in attesa. Non passa dal canale, così durante la prima costruzione dell'indice non se ne
@@ -61,7 +108,7 @@ impl Slot {
         };
         drop(slot);
         if let Some(q) = dropped {
-            let _ = q.reply.send(Lookup::none(CANCELLED));
+            q.reply.fail(CANCELLED);
         }
     }
 
@@ -72,7 +119,7 @@ impl Slot {
 
     fn cancel_if(&self, cancel: impl FnOnce(&Query) -> bool) {
         if let Some(q) = self.take_if(cancel) {
-            let _ = q.reply.send(Lookup::none(CANCELLED));
+            q.reply.fail(CANCELLED);
         }
     }
 
@@ -151,14 +198,30 @@ pub fn nav_cancel(nav: State<Navigation>, id: u64) {
 pub async fn nav_declaration(
     app: State<'_, super::App>, nav: State<'_, Navigation>, root: PathBuf, id: u64, at: Position, unsaved: Unsaved,
 ) -> Result<Option<Lookup>, String> {
+    ask(&app, &nav, root, id, at, unsaved, Reply::Declaration).await
+}
+
+/// Utilizzi del simbolo in `at` (REQ-567): le righe arrivano con `nav-usages` e la risposta le contiene tutte.
+#[tauri::command]
+pub async fn nav_usages(
+    app: State<'_, super::App>, nav: State<'_, Navigation>, root: PathBuf, id: u64, at: Position, unsaved: Unsaved,
+) -> Result<Option<Result<Usages, Lookup>>, String> {
+    ask(&app, &nav, root, id, at, unsaved, Reply::Usages).await
+}
+
+/// Mette la richiesta nello slot, al posto di quella in attesa, e aspetta la risposta.
+async fn ask<T: Send + 'static>(
+    app: &super::App, nav: &Navigation, root: PathBuf, id: u64, at: Position, unsaved: Unsaved,
+    reply: impl FnOnce(mpsc::Sender<T>) -> Reply,
+) -> Result<Option<T>, String> {
     let seq = nav.seq.fetch_add(1, Relaxed) + 1;
     if app.root().as_ref() != Some(&root) || nav.latest.fetch_max(id, Relaxed) > id {
         return Ok(None);
     }
     files::resolve(&root, &at.path).map_err(|e| e.to_string())?;
-    let (reply, result) = mpsc::channel();
+    let (tx, result) = mpsc::channel();
     let epoch = nav.epoch.load(Relaxed);
-    nav.slot.put(Query { seq, id, epoch, root, since: Instant::now(), at, unsaved, reply });
+    nav.slot.put(Query { seq, id, epoch, root, since: Instant::now(), at, unsaved, reply: reply(tx) });
     nav.work.send(Work::Wake).map_err(|_| "Indice non disponibile")?;
     tauri::async_runtime::spawn_blocking(move || result.recv().ok()).await.map_err(|e| e.to_string())
 }
@@ -273,18 +336,30 @@ impl Project {
     }
 
     /// Risponde all'ultima richiesta quando i file in corso di aggiornamento sono letti, o dopo `WAIT_LIMIT`. Un errore
-    /// del motore risponde con un messaggio e non ferma il thread dell'indice.
-    fn answer(&self, slot: &Slot, latest: &AtomicU64) {
+    /// del motore risponde con un messaggio e non ferma il thread dell'indice. Gli utilizzi si fermano quando la
+    /// richiesta non è più l'ultima o il progetto cambia: un Ctrl+clic non aspetta la fine della ricerca.
+    fn answer(&self, app: &AppHandle, slot: &Slot, latest: &AtomicU64, current: &AtomicU64) {
         let ready = |q: &Query| self.matches(q.epoch, &q.root) && (self.changes.next().is_none() || q.since.elapsed() >= WAIT_LIMIT);
         let Some(Query { id, at, mut unsaved, reply, .. }) = slot.take_if(ready) else { return };
         if id != latest.load(Relaxed) {
-            let _ = reply.send(Lookup::none(CANCELLED));
-            return;
+            return reply.fail(CANCELLED);
         }
         unsaved.retain(|p, _| (p == &at.path || self.listed.binary_search(p).is_ok()) && indexed_path(p));
         let index = &self.index;
-        let found = panic::catch_unwind(AssertUnwindSafe(|| index.declaration(&at.path, at.line, at.column, &unsaved)));
-        let _ = reply.send(found.unwrap_or_else(|_| Lookup::none(FAILED)));
+        match reply {
+            Reply::Declaration(tx) => {
+                let found = panic::catch_unwind(AssertUnwindSafe(|| index.declaration(&at.path, at.line, at.column, &unsaved)));
+                let _ = tx.send(found.unwrap_or_else(|_| Lookup::none(FAILED)));
+            }
+            Reply::Usages(tx) => {
+                let stop = || latest.load(Relaxed) != id || current.load(Relaxed) != self.epoch;
+                let rows = Rows { app, id, batch: Mutex::default() };
+                let found = panic::catch_unwind(AssertUnwindSafe(|| {
+                    index.usages(&at.path, at.line, at.column, &unsaved, &stop, &|v| rows.add(v))
+                }));
+                let _ = tx.send(found.unwrap_or_else(|_| Err(Lookup::none(FAILED))));
+            }
+        }
     }
 }
 
@@ -342,7 +417,7 @@ fn run(app: &AppHandle, data: &Path, rx: mpsc::Receiver<Work>, current: &AtomicU
             if panic::catch_unwind(AssertUnwindSafe(|| p.update(current))).is_err() {
                 let _ = app.emit("nav-index", Notice { root: &p.root, progress: None, message: Some(FAILED) });
             }
-            p.answer(slot, latest);
+            p.answer(app, slot, latest, current);
             if p.save_at.is_some_and(|at| at <= Instant::now()) {
                 p.save(app);
             }

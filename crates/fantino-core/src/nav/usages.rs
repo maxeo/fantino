@@ -43,7 +43,7 @@ impl Usages {
 /// Punto di partenza: utilizzi già trovati (variabile locale), dichiarazioni da cercare, oppure un esito da mostrare.
 enum Start {
     Done(Usages),
-    Search(Vec<D>, String),
+    Search(Vec<D>),
     Fail(Lookup),
 }
 
@@ -56,25 +56,29 @@ impl From<Lookup> for Start {
 impl Index {
     /// Utilizzi del simbolo in riga e colonna (REQ-567). Su un uso si cerca prima la dichiarazione: se non è certa
     /// si restituisce `Err` con le dichiarazioni possibili, e la ricerca riparte da quella scelta.
-    /// `found` riceve le righe man mano, file per file (REQ-570); `cancel` ferma la ricerca.
+    /// `found` riceve un elenco vuoto quando la ricerca nei file comincia, poi le righe man mano, file per file
+    /// (REQ-570); `cancel` ferma la ricerca e si controlla dopo ogni file.
     pub fn usages(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Result<Usages, Lookup> {
         let view = self.view(unsaved, path);
         let start = view.with_file(path, line, column, unsaved, |cx, texts, off| cx.start(texts, off));
-        let (sym, name) = match start {
+        let sym = match start {
             Start::Done(u) => {
                 found(&u.targets);
                 return Ok(u);
             }
             Start::Fail(l) => return Err(l),
-            Start::Search(sym, name) => (sym, name),
+            Start::Search(sym) => sym,
         };
-        Ok(view.search(&sym, &name, unsaved, cancel, found))
+        Ok(view.search(&sym, unsaved, cancel, found))
     }
 
-    fn search(&self, sym: &[D], name: &str, unsaved: &Unsaved, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Usages {
+    fn search(&self, sym: &[D], unsaved: &Unsaved, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Usages {
         let r = Resolver::new(self);
         let x = r.decl(sym[0]);
-        let mut names = vec![name.to_string()];
+        // Il nome della dichiarazione, non quello scritto nel punto di partenza: da `[Obsoleto]` si cerca anche
+        // `ObsoletoAttribute` (REQ-547).
+        let name = r.name(sym[0]).to_string();
+        let mut names = vec![name.clone()];
         // Un attributo si usa anche senza il suffisso (REQ-547).
         if x.kind.is_type() && let Some(short) = name.strip_suffix("Attribute").filter(|s| !s.is_empty()) {
             names.push(short.to_string());
@@ -86,6 +90,7 @@ impl Index {
                 fl.state == State::Ok && matches!(fl.lang, Lang::Cs | Lang::Razor | Lang::Cshtml) && hashes.iter().any(|h| fl.uses.binary_search(h).is_ok())
             })
             .collect();
+        found(&[]);
         let next = AtomicUsize::new(0);
         let out = Mutex::new(vec![]);
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8).min(files.len().div_ceil(4)).max(1);
@@ -111,7 +116,7 @@ impl Index {
         let complete = !cancel();
         targets.sort_by(|a, b| (!a.certain, &a.project, &a.path, a.line, a.column).cmp(&(!b.certain, &b.project, &b.path, b.line, b.column)));
         let certain = targets.iter().filter(|t| t.certain).count();
-        Usages { name: name.to_string(), possible: targets.len() - certain, certain, targets, complete }
+        Usages { name, possible: targets.len() - certain, certain, targets, complete }
     }
 
     /// Utilizzi in un file: ogni token o tag con il nome si risolve come Ctrl+clic.
@@ -163,11 +168,11 @@ impl Ctx<'_, '_> {
         let r = self.r;
         let Some((at, name, _)) = self.what(off) else { return Start::Fail(Lookup::none(NOT_CODE)) };
         match at {
-            At::Decl(d) => Start::Search(r.symbol(d), name),
+            At::Decl(d) => Start::Search(r.symbol(d)),
             At::LocalDecl(tok) | At::Hit(Hit::Local(tok)) => Start::Done(self.local_usages(texts, tok, &name)),
             At::Hit(Hit::Decls(f)) if f.certain && !f.cands.is_empty() => {
                 let sym = r.symbol(f.cands[0]);
-                if f.cands.iter().all(|c| sym.contains(c)) { Start::Search(sym, name) } else { Start::Fail(self.to_lookup(texts, At::Hit(Hit::Decls(f)), &name)) }
+                if f.cands.iter().all(|c| sym.contains(c)) { Start::Search(sym) } else { Start::Fail(self.to_lookup(texts, At::Hit(Hit::Decls(f)), &name)) }
             }
             at => Start::Fail(self.to_lookup(texts, at, &name)),
         }
