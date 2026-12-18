@@ -32,6 +32,7 @@ function use(u: Use, kind: Row["kind"]): HTMLElement {
   else if (r?.property) box.append(line("note", `Versione nella proprietà ${r.property}: versione non riconosciuta`));
   else if (r && !r.version) box.append(line("note", "versione non riconosciuta"));
   for (const c of r?.conditions ?? []) box.append(line("note", `solo se ${c}`));
+  if (u.transitive) box.append(line("note", "In questo progetto arriva tramite altri pacchetti o progetti"));
   return box;
 }
 

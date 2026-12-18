@@ -116,7 +116,8 @@ export async function startFeed(dir, notes = {}) {
 }
 
 /** Gestore delle credenziali finto (protocollo dei plug-in di NuGet): per il feed privato chiede l'accesso con un codice,
- * come l'accesso dal browser, aspetta che il feed lo confermi e dà le credenziali di prova. */
+ * come l'accesso dal browser, con un messaggio su più righe come quello dei gestori veri; aspetta che il feed lo confermi
+ * e dà le credenziali di prova. */
 const PLUGIN = `using System.Text.Json.Nodes;
 var output = Console.Out;
 var gate = new object();
@@ -142,7 +143,7 @@ while ((line = Console.In.ReadLine()) != null)
                 if (!uri.AbsolutePath.StartsWith("/privato/")) { Send(Reply(q, new() { ["ResponseCode"] = "NotFound" })); return; }
                 using var http = new HttpClient();
                 if (await http.GetStringAsync(site + "/accesso/stato") != "ok")
-                    Send(Request("Log", new() { ["LogLevel"] = "Minimal", ["Message"] = "[CredentialProvider]To sign in, use a web browser to open the page " + site + "/accesso and enter the code PROVA1234 to authenticate." }));
+                    Send(Request("Log", new() { ["LogLevel"] = "Minimal", ["Message"] = "[CredentialProvider]ATTENZIONE: serve l'accesso.\\n\\n**********\\n\\nTo sign in, use a web browser to open the page " + site + "/accesso and enter the code PROVA1234 to authenticate.\\n\\n**********" }));
                 while (await http.GetStringAsync(site + "/accesso/stato") != "ok") await Task.Delay(200);
                 Send(Reply(q, new() { ["ResponseCode"] = "Success", ["Username"] = "prova", ["Password"] = "segreto", ["Message"] = "", ["AuthenticationTypes"] = new JsonArray("Basic") }));
             });

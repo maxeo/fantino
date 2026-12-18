@@ -13,7 +13,8 @@ export interface Vulnerability { severity: string; url: string }
 export interface Deprecation { reasons: string[]; alternative: string | null }
 export interface Listed { id: string; requested: string | null; resolved: string | null; latest: string | null; vulnerabilities: Vulnerability[]; deprecation: Deprecation | null }
 export interface Framework { name: string; top: Listed[]; transitive: Listed[] }
-export interface Listing { projects: { file: string; frameworks: Framework[] }[] }
+/** `problems`: errori di un solo progetto .NET, che non fermano gli altri. */
+export interface Listing { projects: { file: string; frameworks: Framework[] }[]; problems: { file: string; text: string }[] }
 export interface Problem { feed: string; denied: boolean; reason: string }
 export interface Feed { name: string; source: string; enabled: boolean; config: string | null; line: number }
 export interface Feeds { feeds: Feed[]; mapping: boolean }

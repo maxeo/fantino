@@ -56,12 +56,17 @@ struct Source {
     shown: String,
 }
 
-/// Definizione senza condizioni di una proprietà.
+/// Definizione di una proprietà.
 struct Definition {
     name: String,
     value: String,
     place: Place,
+    /// La definizione, o il suo gruppo, ha una condizione: il valore non si sa senza valutarla.
+    conditional: bool,
 }
+
+/// Versione della gestione centralizzata di un pacchetto; `None` se dipende da una condizione.
+type Central = (String, Option<(String, Place)>);
 
 /// Percorso mostrato: relativo a `root` con `/` se è dentro, altrimenti assoluto.
 pub fn shown(root: &Path, path: &Path) -> String {
@@ -104,16 +109,14 @@ fn conditions(node: Node) -> Vec<String> {
     [node.parent_element(), Some(node)].into_iter().flatten().filter_map(condition).collect()
 }
 
-/// Definizioni delle proprietà senza condizioni, né sulla proprietà né sul gruppo.
+/// Definizioni delle proprietà, con o senza condizioni.
 fn definitions(source: &Source, out: &mut Vec<Definition>) {
     let Ok(doc) = Document::parse(&source.text) else { return };
     for group in doc.root_element().children().filter(|n| n.has_tag_name("PropertyGroup")) {
         for p in group.children().filter(Node::is_element) {
-            if !conditions(p).is_empty() {
-                continue;
-            }
             let place = Place { file: source.shown.clone(), line: line(&doc, p) };
-            out.push(Definition { name: p.tag_name().name().to_string(), value: p.text().unwrap_or_default().trim().to_string(), place });
+            let conditional = !conditions(p).is_empty();
+            out.push(Definition { name: p.tag_name().name().to_string(), value: p.text().unwrap_or_default().trim().to_string(), place, conditional });
         }
     }
 }
@@ -124,12 +127,14 @@ fn property_name(text: &str) -> Option<&str> {
     name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-').then_some(name).filter(|n| !n.is_empty())
 }
 
-/// Ultima definizione della proprietà, seguendo le proprietà che valgono solo un'altra proprietà.
+/// Ultima definizione della proprietà, seguendo le proprietà che valgono solo un'altra proprietà. Se l'ultima ha una
+/// condizione il valore non si sa (REQ-455).
 fn lookup<'a>(defs: &'a [Definition], name: &str) -> Option<&'a Definition> {
-    let mut at = defs.iter().rfind(|d| d.name.eq_ignore_ascii_case(name))?;
+    let last = |n: &str| defs.iter().rfind(|d| d.name.eq_ignore_ascii_case(n)).filter(|d| !d.conditional);
+    let mut at = last(name)?;
     for _ in 0..8 {
         match property_name(&at.value) {
-            Some(next) => at = defs.iter().rfind(|d| d.name.eq_ignore_ascii_case(next))?,
+            Some(next) => at = last(next)?,
             None => return Some(at),
         }
     }
@@ -151,41 +156,91 @@ fn resolve(reference: &mut Reference, written: String, place: Place, defs: &[Def
     reference.written = Some(written);
 }
 
-/// Versioni della gestione centralizzata: `PackageVersion` senza condizioni del `Directory.Packages.props`.
-fn central(source: &Source) -> Vec<(String, String, Place)> {
-    let Ok(doc) = Document::parse(&source.text) else { return vec![] };
-    doc.descendants()
-        .filter(|n| n.has_tag_name("PackageVersion") && conditions(*n).is_empty())
-        .filter_map(|n| {
-            let id = n.attribute("Include")?.trim().to_string();
-            let (version, at) = value(n, "Version")?;
-            Some((id, version, Place { file: source.shown.clone(), line: line(&doc, at) }))
-        })
-        .collect()
+/// Pacchetti di un attributo `Include`, `Update` o `Remove`, separati da `;`.
+fn ids<'a>(n: Node<'a, 'a>, attribute: &str) -> Vec<&'a str> {
+    n.attribute(attribute).map(|v| v.split(';').map(str::trim).filter(|i| !i.is_empty()).collect()).unwrap_or_default()
 }
 
-/// Riferimenti di un file MSBuild.
-fn references(source: &Source, cpm: bool, versions: &[(String, String, Place)], defs: &[Definition], out: &mut Vec<Reference>) {
+/// Versioni della gestione centralizzata del `Directory.Packages.props`, nell'ordine in cui MSBuild le valuta: `Update`
+/// e `Remove` cambiano quelle già lette; un elemento con una condizione rende la versione sconosciuta.
+fn central(source: &Source) -> Vec<Central> {
+    let Ok(doc) = Document::parse(&source.text) else { return vec![] };
+    let mut out: Vec<Central> = vec![];
+    let mut set = |id: &str, v: Option<(String, Place)>, add: bool| match out.iter_mut().find(|(i, _)| i.eq_ignore_ascii_case(id)) {
+        Some(e) => e.1 = v,
+        None if add => out.push((id.to_string(), v)),
+        None => {}
+    };
+    for n in doc.descendants().filter(|n| n.has_tag_name("PackageVersion")) {
+        let sure = conditions(n).is_empty();
+        let version = || value(n, "Version").map(|(v, at)| (v, Place { file: source.shown.clone(), line: line(&doc, at) }));
+        for id in ids(n, "Include") {
+            set(id, version().filter(|_| sure), true);
+        }
+        for id in ids(n, "Update") {
+            if !sure {
+                set(id, None, false);
+            } else if let Some(v) = version() {
+                set(id, Some(v), false);
+            }
+        }
+        for id in ids(n, "Remove") {
+            set(id, None, false);
+        }
+    }
+    out
+}
+
+/// La versione del riferimento dipende da una condizione: Fantino non la mostra (REQ-455).
+fn unsure(r: &mut Reference) {
+    r.version = None;
+    r.property_place = None;
+}
+
+/// Riferimenti di un file MSBuild, aggiunti a quelli dei file già letti nell'ordine in cui MSBuild li valuta: `Update`
+/// cambia la versione dei riferimenti già aggiunti, `Remove` li toglie.
+fn references(source: &Source, cpm: bool, versions: &[Central], defs: &[Definition], out: &mut Vec<Reference>) {
     let Ok(doc) = Document::parse(&source.text) else { return };
+    let at = |node: Node| Place { file: source.shown.clone(), line: line(&doc, node) };
     for n in doc.descendants().filter(|n| n.has_tag_name("PackageReference")) {
-        // `Update` cambia un riferimento che esiste già: non ne aggiunge uno.
-        let Some(id) = n.attribute("Include").map(str::trim).filter(|i| !i.is_empty()) else { continue };
-        let place = Place { file: source.shown.clone(), line: line(&doc, n) };
-        let mut r = Reference {
-            id: id.to_string(), written: None, version: None, property: None, property_place: None,
-            conditions: conditions(n), place: place.clone(), version_place: None,
-        };
-        let at = |node: Node| Place { file: source.shown.clone(), line: line(&doc, node) };
-        if let Some((v, node)) = value(n, "VersionOverride") {
-            resolve(&mut r, v, at(node), defs);
-        } else if cpm {
-            if let Some((_, v, p)) = versions.iter().find(|(i, ..)| i.eq_ignore_ascii_case(id)) {
+        let conds = conditions(n);
+        // Versione scritta sull'elemento: `VersionOverride`, o `Version` senza la gestione centralizzata.
+        let own = value(n, "VersionOverride").or_else(|| value(n, "Version").filter(|_| !cpm));
+        for id in ids(n, "Include") {
+            let mut r = Reference {
+                id: id.to_string(), written: None, version: None, property: None, property_place: None,
+                conditions: conds.clone(), place: at(n), version_place: None,
+            };
+            if let Some((v, node)) = &own {
+                resolve(&mut r, v.clone(), at(*node), defs);
+            } else if cpm && let Some((_, Some((v, p)))) = versions.iter().find(|(i, _)| i.eq_ignore_ascii_case(id)) {
+                // Senza versione certa il riferimento resta senza versione (REQ-455).
                 resolve(&mut r, v.clone(), p.clone(), defs);
             }
-        } else if let Some((v, node)) = value(n, "Version") {
-            resolve(&mut r, v, at(node), defs);
+            out.push(r);
         }
-        out.push(r);
+        for id in ids(n, "Update") {
+            for r in out.iter_mut().filter(|r| r.id.eq_ignore_ascii_case(id)) {
+                match &own {
+                    Some(_) if !conds.is_empty() => unsure(r),
+                    Some((v, node)) => {
+                        *r = Reference { written: None, version: None, property: None, property_place: None, ..r.clone() };
+                        resolve(r, v.clone(), at(*node), defs);
+                    }
+                    None => {}
+                }
+            }
+        }
+        for id in ids(n, "Remove") {
+            if conds.is_empty() {
+                out.retain(|r| !r.id.eq_ignore_ascii_case(id));
+            } else {
+                // Il riferimento resta solo quando la condizione è falsa.
+                for r in out.iter_mut().filter(|r| r.id.eq_ignore_ascii_case(id)) {
+                    r.conditions.extend(conds.iter().map(|c| format!("!({c})")));
+                }
+            }
+        }
     }
 }
 

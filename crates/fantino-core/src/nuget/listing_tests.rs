@@ -73,3 +73,30 @@ fn errors_come_from_problems_or_plain_text() {
         "projects": [ { "path": "C:/Prove/app/App.csproj", "frameworks": [] } ] }"#;
     assert_eq!(parse(classic, root()).map(|l| l.projects.len()), Ok(1));
 }
+
+/// REQ-441: l'errore di un solo progetto resta nell'elenco, con il file relativo, e si unisce agli altri comandi.
+#[test]
+fn keeps_errors_of_single_projects() {
+    let text = r#"{ "version": 1, "problems": [ { "project": "C:/Prove/lib/Lib.csproj", "text": "Restore mancante", "level": "error" }, { "project": "C:/Prove/app/App.csproj", "text": "avviso", "level": "warning" } ],
+        "projects": [ { "path": "C:/Prove/app/App.csproj", "frameworks": [] } ] }"#;
+    let l = parse(text, root()).unwrap();
+    assert_eq!(l.problems, [ProjectProblem { file: "lib/Lib.csproj".into(), text: "Restore mancante".into() }]);
+    let mut base = Listing { projects: l.projects.clone(), problems: vec![] };
+    merge(&mut base, l.clone(), Kind::Outdated);
+    merge(&mut base, l, Kind::Vulnerable);
+    assert_eq!(base.problems.len(), 1);
+}
+
+/// REQ-447: senza «Pre-release» una pre-release proposta da `--outdated` non conta.
+#[test]
+fn drops_prerelease_updates() {
+    let outdated = r#"{ "version": 1, "projects": [ { "path": "C:/Prove/app/App.csproj", "frameworks": [ { "framework": "net10.0", "topLevelPackages": [
+        { "id": "Alfa", "requestedVersion": "1.0.0-beta", "resolvedVersion": "1.0.0-beta", "latestVersion": "2.0.0-beta.1" },
+        { "id": "Beta", "requestedVersion": "1.*", "resolvedVersion": "1.0.0", "latestVersion": "1.1.0" } ] } ] } ] }"#;
+    let mut l = parse(outdated, root()).unwrap();
+    let top = &l.projects[0].frameworks[0].top;
+    assert_eq!((top[0].latest.as_deref(), top[1].latest.as_deref()), (Some("2.0.0-beta.1"), Some("1.1.0")));
+    stable_only(&mut l);
+    let top = &l.projects[0].frameworks[0].top;
+    assert_eq!((top[0].latest.as_deref(), top[1].latest.as_deref()), (None, Some("1.1.0")));
+}

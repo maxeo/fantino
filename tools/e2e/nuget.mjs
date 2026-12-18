@@ -1,11 +1,11 @@
 // Prova dal vivo del pannello NuGet (fase 4, blocco 1: REQ-430 - REQ-462, REQ-481, REQ-495): pacchetti installati,
 // aggiornabili, vulnerabili, deprecati e transitivi, proprietà e condizioni, packages.config, feed, richiesta di
 // accesso di un gestore delle credenziali, «Restore», «Annulla», esclusione con la compilazione e conferma alla
-// chiusura. Solo Windows, con il .NET SDK installato; pacchetti di prova creati con `dotnet pack` e serviti da un feed
+// chiusura. Windows e Linux, con il .NET SDK installato; pacchetti di prova creati con `dotnet pack` e serviti da un feed
 // finto avviato dalla prova, senza nuget.org né credenziali vere.
 // Uso: node tools/e2e/nuget.mjs   (FANTINO_EXE indica l'eseguibile; FANTINO_SHOTS la cartella delle schermate)
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { launchApp, sleep } from "../driver.mjs";
@@ -29,8 +29,9 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "OK  " : "NO  "} ${name}${ok || !detail ? "" : ` - ${detail}`}`);
 };
 
-// Pacchetti di prova: Beta dipende da Zeta, che arriva come transitivo.
-const packages = [["Alfa", "1.0.0"], ["Alfa", "1.1.0"], ["Alfa", "2.0.0-beta.1"], ["Beta", "1.0.0", "Zeta"], ["Gamma", "1.0.0"], ["Gamma", "1.2.0"], ["Delta", "1.0.0"], ["Delta", "1.5.0"], ["Zeta", "1.0.0"]];
+// Pacchetti di prova: Beta dipende da Zeta, che arriva come transitivo; Delta 1.0.0 da Kappa, transitivo nell'app e
+// diretto nella libreria.
+const packages = [["Alfa", "1.0.0"], ["Alfa", "1.1.0"], ["Alfa", "2.0.0-beta.1"], ["Beta", "1.0.0", "Zeta"], ["Gamma", "1.0.0"], ["Gamma", "1.2.0"], ["Delta", "1.0.0", "Kappa"], ["Delta", "1.5.0"], ["Zeta", "1.0.0"], ["Kappa", "1.0.0"], ["Kappa", "1.1.0"]];
 const feed = dir("feed");
 const pack = ([id, version, dep]) => new Promise((ok, ko) => {
   const src = dir(`sorgenti/${id}-${version}`);
@@ -45,8 +46,11 @@ const plugin = buildPlugin(dir("gestore"), { major, vars });
 const server = await startFeed(feed, {
   alfa: { "1.0.0": { vulnerable: 2, deprecated: { reasons: ["Legacy"], alternative: "Gamma" } } },
   zeta: { "1.0.0": { vulnerable: 1 } },
+  kappa: { "1.0.0": { vulnerable: 1 } },
 });
 const url = (path) => `${server.base}${path}v3/index.json`;
+// Indirizzo con utente, password e token, che Fantino non deve mostrare (REQ-432).
+const secretUrl = url("/negato/").replace("http://", "http://utente:chiave@") + "?token=riservato";
 
 // Soluzione con un'app su due framework, una libreria e un progetto classico con packages.config.
 const shop = dir("Negozio");
@@ -56,7 +60,7 @@ write(join(shop, "nuget.config"), `<?xml version="1.0" encoding="utf-8"?>
     <clear />
     <add key="pubblico" value="${url("/")}" allowInsecureConnections="true" />
     <add key="privato" value="${url("/privato/")}" allowInsecureConnections="true" />
-    <add key="negato" value="${url("/negato/")}" allowInsecureConnections="true" />
+    <add key="negato" value="${secretUrl}" allowInsecureConnections="true" />
     <add key="cartella" value="..\\feed" />
     <add key="assente" value="..\\non-esiste" />
     <add key="spento" value="${url("/spento/")}" allowInsecureConnections="true" />
@@ -70,6 +74,7 @@ write(join(shop, "src/App/App.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <Import Project="Versions.props" />
   <PropertyGroup>
     <TargetFrameworks>${tfm};${tfm}-windows</TargetFrameworks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AlfaVersion>1.0.0</AlfaVersion>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
@@ -87,7 +92,7 @@ write(join(shop, "src/App/App.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
 </Project>
 `);
 write(join(shop, "src/Lib/Lib.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>${tfm}</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
-  <ItemGroup><PackageReference Include="Alfa" Version="1.1.0" /></ItemGroup></Project>
+  <ItemGroup><PackageReference Include="Alfa" Version="1.1.0" /><PackageReference Include="Kappa" Version="1.1.0" /></ItemGroup></Project>
 `);
 write(join(shop, "src/Classico/Classico.csproj"), `<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
@@ -105,13 +110,18 @@ write(join(dir("Lento"), "nuget.config"), `<configuration><packageSources><clear
 write(join(dir("Lento"), "Lento.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>${tfm}</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Gamma" Version="1.0.0" /></ItemGroup></Project>\n`);
 write(join(dir("Lento"), "Program.cs"), "System.Console.WriteLine(1);\n");
 write(join(dir("Note"), "leggimi.txt"), "Nessun progetto .NET qui.\n");
+// Il primo controllo aspetta la fine di una compilazione; il feed è una cartella scritta con le barre inverse.
+write(join(dir("Attesa"), "nuget.config"), `<configuration><packageSources><clear /><add key="cartella" value="..\\feed" /></packageSources></configuration>\n`);
+write(join(dir("Attesa"), "Attesa.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>${tfm}</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Gamma" Version="1.*" /></ItemGroup></Project>\n`);
+write(join(dir("Attesa"), "Uno.cs"), "public class Uno { }\n");
 
-const projects = [join(shop, "Negozio.slnx"), dir("Mappato"), dir("Lento"), dir("Note")];
+const projects = [join(shop, "Negozio.slnx"), dir("Mappato"), dir("Lento"), dir("Attesa"), dir("Note")];
 const helpers = `
   window.qs = (s) => document.querySelector(s);
   window.names = (s) => [...document.querySelectorAll(s)].map((n) => n.textContent);
   window.byText = (s, t) => [...document.querySelectorAll(s)].find((b) => b.textContent.startsWith(t));
   window.bar = () => qs("#status").textContent;
+  window.bars = []; new MutationObserver(() => bars.push(bar())).observe(qs("#status"), { childList: true, subtree: true, characterData: true });
   window.activeTab = () => qs("#tabs .tab.on .name")?.textContent ?? "";
   window.pkg = (id) => [...document.querySelectorAll("#nuget .pkg")].find((p) => p.querySelector(".name").textContent === id);
   window.pkgs = () => [...document.querySelectorAll("#nuget .pkg")].map((p) => p.querySelector(".name").textContent);
@@ -131,8 +141,20 @@ const switchProject = async (js, until, name) => {
   await js(`byText("#projects .project .name", ${JSON.stringify(name)}).closest(".project").click()`);
   await until(`activeTab() === ${JSON.stringify(name)} && !!qs("#tree .row")`);
 };
-/** Processi `dotnet` partiti per un progetto di prova, dalla riga di comando. */
-const dotnets = (folder) => execFileSync("powershell", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" | Where-Object { $_.CommandLine -like '*${folder}*' }).Count`], { encoding: "utf8" }).trim();
+/** Processi `dotnet` partiti per un progetto di prova, dalla riga di comando. Su Linux da /proc: il primo argomento
+ * finisce con `dotnet` e un altro contiene la cartella. */
+const dotnets = (folder) => {
+  if (process.platform === "win32") return execFileSync("powershell", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" | Where-Object { $_.CommandLine -like '*${folder}*' }).Count`], { encoding: "utf8" }).trim();
+  let n = 0;
+  for (const pid of readdirSync("/proc").filter((p) => /^\d+$/.test(p))) {
+    let args;
+    try { args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean); } catch { continue; }
+    if (args[0]?.endsWith("dotnet") && args.slice(1).some((a) => a.includes(folder))) n++;
+  }
+  return String(n);
+};
+/** La scheda del progetto `name` ha il segno di un'operazione NuGet. */
+const nugetSign = (name) => `(byText("#tabs .tab .name", ${JSON.stringify(name)})?.closest(".tab").querySelector(".spin")?.title === "Operazione NuGet in corso")`;
 
 process.env.NUGET_PLUGIN_PATHS = plugin;
 Object.assign(process.env, { NUGET_PACKAGES: vars.NUGET_PACKAGES, NUGET_HTTP_CACHE_PATH: vars.NUGET_HTTP_CACHE_PATH });
@@ -169,6 +191,8 @@ try {
     await wait(`!!qs(".nuget-prompt")`, 60000);
     check("REQ-461 finestra «NuGet chiede di accedere» con il progetto", (await js(`qs(".nuget-prompt .title").textContent + "|" + qs(".nuget-prompt .project").textContent`)) === "NuGet chiede di accedere|Negozio");
     check("REQ-461 indirizzo cliccabile e «Copia codice»", await js(`qs(".nuget-prompt a")?.textContent.endsWith("/accesso") && names(".nuget-prompt button").join() === "Copia codice,Annulla"`));
+    const question = await js(`qs(".nuget-prompt .question").innerText`);
+    check("REQ-461 messaggio su più righe completo", question.startsWith("ATTENZIONE: serve l'accesso.") && question.includes("enter the code PROVA1234 to authenticate."), question);
     check("REQ-461 la finestra non blocca il programma", await js(`!document.body.inert && !qs("dialog[open]")`));
     await shot("nuget-1-accesso");
     await fetch(`${server.base}/accesso`);
@@ -209,6 +233,10 @@ try {
     check("REQ-453 transitivo con versione risolta e segno giallo", (await js(`rowText("Zeta")`)).startsWith("Zeta 1.0.0") && await js(`!!pkg("Zeta").querySelector(".vuln.low")`), await js(`rowText("Zeta")`));
     await js(`pkg("Zeta").click()`);
     check("REQ-453 dettaglio «Arriva tramite altri pacchetti o progetti»", (await js(`detail()`)).includes("Arriva tramite altri pacchetti o progetti"));
+    // Kappa è diretto in Lib e transitivo vulnerabile in App: nella soluzione la riga resta tra gli installati con il segno.
+    check("REQ-451 diretto in un progetto e transitivo vulnerabile in un altro", (await js(`rowText("Kappa")`)).startsWith("Kappa 1.1.0") && await js(`!!pkg("Kappa").querySelector(".vuln.low")`), await js(`rowText("Kappa")`));
+    await js(`pkg("Kappa").click()`);
+    check("REQ-453 il dettaglio dice dove è transitivo", (await js(`detail()`)).includes("In questo progetto arriva tramite altri pacchetti o progetti"), await js(`detail()`));
     check("REQ-457 gruppo «packages.config (sola lettura)» senza segni", (await js(`names("#nuget .section").includes("packages.config (sola lettura)") && rowText("Vecchio.Json") === "Vecchio.Json 12.0.3"`)), await js(`rowText("Vecchio.Json")`));
     await js(`pkg("Vecchio.Json").click()`);
     check("REQ-457 dettaglio di packages.config", (await js(`detail()`)).includes("Fantino non cambia i pacchetti dei progetti con packages.config: usa Visual Studio o passa a PackageReference"));
@@ -226,7 +254,8 @@ try {
     await wait(`!!qs("#nuget .feeds .feed")`, 30000);
     check("REQ-459 feed nell'ordine di NuGet", (await js(`names("#nuget .feed .name").join()`)) === "pubblico,privato,negato,cartella,assente,spento", await js(`names("#nuget .feed .name").join()`));
     check("REQ-459 «disattivato» e nuget.config", (await js(`qs("#nuget .feed.off .state")?.textContent + "|" + qs("#nuget .feed .config").textContent`)) === "disattivato|nuget.config");
-    check("REQ-432 nessuna credenziale mostrata", !(await js(`qs("#nuget .feeds").textContent`)).includes("segreto"));
+    const shown = (await js(`qs("#nuget .feeds").textContent`)) + (await js(`problems().join("|")`));
+    check("REQ-432 nessuna credenziale mostrata, neanche nell'indirizzo", !/segreto|chiave|riservato|utente/.test(shown) && shown.includes("/negato/v3/index.json"), shown);
     await shot("nuget-4-feed");
     await js(`qs("#nuget .feed .config").click()`);
     await until(`qs(".ftab.on .name")?.textContent === "nuget.config"`);
@@ -239,7 +268,8 @@ try {
 
     // Ambito e pre-release (REQ-445, REQ-447)
     await js(`(() => { const s = qs("#nuget .scope"); s.value = "src/Lib/Lib.csproj"; s.dispatchEvent(new Event("change")); })()`);
-    check("REQ-445 ambito di un progetto .NET", (await js(`pkgs().join() + "|" + rowText("Alfa")`)) === "Alfa|Alfa 1.1.0", await js(`pkgs().join() + "|" + rowText("Alfa")`));
+    check("REQ-445 ambito di un progetto .NET", (await js(`pkgs().join() + "|" + rowText("Alfa")`)) === "Alfa,Kappa|Alfa 1.1.0", await js(`pkgs().join() + "|" + rowText("Alfa")`));
+    check("REQ-451 nel solo progetto in cui è diretto Kappa non è vulnerabile", await js(`!pkg("Kappa").querySelector(".vuln")`));
     await js(`(() => { const s = qs("#nuget .scope"); s.value = ""; s.dispatchEvent(new Event("change")); })()`);
     await js(`qs("#nuget .pre input").click()`);
     await wait(`!!busyRow()`, 10000, 25);
@@ -247,11 +277,20 @@ try {
     check("REQ-447 con «Pre-release» compare «↑ 2.0.0-beta.1»", (await js(`pkg("Alfa").querySelector(".up")?.textContent`)) === "↑ 2.0.0-beta.1", await js(`pkg("Alfa").querySelector(".up")?.textContent`));
     check("REQ-447 la scelta resta per il progetto", await js(`localStorage.getItem("nuget-prerelease:" + ${JSON.stringify(join(shop, "Negozio.slnx"))}) === "1"`));
 
-    // Restore (REQ-481)
+    // Restore (REQ-481), poi un altro progetto: il controllo dopo il restore resta del progetto del restore (REQ-454)
     await js(`tool("restore").click()`);
-    await wait(`/^Restore completato in [\\d,]+ s$/.test(bar())`, 120000);
-    check("REQ-481 «Restore completato in <durata>»", true, await js(`bar()`));
-    await idle();
+    await wait(`!qs("#nugetop").hidden`, 10000, 25);
+    await js(`qs("#strip-nuget").click()`);
+    await switchProject(js, until, "Mappato");
+    check("REQ-433 cambiando progetto il segno resta sulla scheda", await js(nugetSign("Negozio")) && await js(`qs("#nugetop").hidden`));
+    await wait(`bars.some((t) => /^Negozio - Restore completato in [\\d,]+ s$/.test(t))`, 120000);
+    check("REQ-481 «Restore completato in <durata>»", true);
+    await sleep(500);
+    check("REQ-454 dopo il restore si controlla il progetto del restore, non quello attivo", await js(nugetSign("Negozio")) && await js(`qs("#nugetop").hidden && !${nugetSign("Mappato")}`));
+    await wait(`!${nugetSign("Negozio")}`, 120000);
+    await switchProject(js, until, "Negozio");
+    await js(`qs("#strip-nuget").click()`);
+    await wait(`!qs("#nuget").hidden && !!pkg("Alfa")`, 10000);
 
     // Clic destro (REQ-444)
     await js(`qs("#nuget .tools").parentElement && qs("#strip-nuget").click()`);
@@ -277,7 +316,6 @@ try {
     await switchProject(js, until, "Lento");
     await wait(`/^Restore in corso\\.\\.\\. [3-9] s/.test(qs("#nugetop .text").textContent)`, 30000);
     check("REQ-462 un feed lento non blocca: secondi che passano", true);
-    check("REQ-433 cambiando progetto il segno resta sulla scheda", true);
     await js(`qs("#tabs .tab:not(.on) .name") && byText("#tabs .tab .name", "Negozio").closest(".tab").querySelector("button").click()`);
     await wait(`!!qs("dialog.confirm[open]")`, 5000);
     const title = await js(`qs("dialog.confirm[open] .title").textContent`);
@@ -301,6 +339,20 @@ try {
     check("REQ-434 durante la compilazione «Restore» è disattivato", await js(`tool("restore").disabled && tool("restore").parentElement.title === "È in corso una compilazione"`));
     await js(`qs("#runbar button[aria-label=Ferma]").click()`);
     await wait(`qs("#buildop").hidden`, 60000);
+
+    // Pannello aperto durante una compilazione: il primo controllo parte alla fine (REQ-434, REQ-454)
+    await js(`qs("#nuget").hidden || qs("#strip-nuget").click()`);
+    await switchProject(js, until, "Attesa");
+    await js(`qs("#runbar button[aria-label=Compila]").click()`);
+    await wait(`!!qs("#tabs .tab.on .spin.step")`, 10000, 25);
+    await js(`qs("#strip-nuget").click()`);
+    await wait(`!!pkg("Gamma")`, 10000, 25);
+    check("REQ-434 durante la compilazione il controllo aspetta", await js(`qs("#nugetop").hidden && !busyRow() && !qs("#buildop").hidden`));
+    await wait(`qs("#buildop").hidden`, 120000);
+    await wait(`!qs("#nugetop").hidden || rowText("Gamma").includes("→")`, 30000, 25);
+    await idle();
+    check("REQ-454 finita la compilazione parte il controllo rimasto in attesa", (await js(`rowText("Gamma")`)).startsWith("Gamma 1.* → 1.2.0"), await js(`rowText("Gamma")`));
+    check("REQ-460 feed su una cartella scritta con le barre inverse", (await js(`problems().join("|")`)) === "", await js(`problems().join("|")`));
 
     // Progetto senza .NET (REQ-430)
     await switchProject(js, until, "Note");

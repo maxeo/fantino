@@ -3,6 +3,7 @@
 //! (REQ-461).
 use super::feeds::Feed;
 use serde::Serialize;
+use std::time::{Duration, Instant};
 
 /// Feed che non risponde o che rifiuta l'accesso (REQ-460).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -74,6 +75,7 @@ fn denied(text: &str) -> bool {
 /// Feed che non rispondono o rifiutano l'accesso, dai messaggi di NuGet: una riga con il codice o con `error:` che
 /// nomina il feed, seguita dalle righe che la continuano.
 pub fn problems(text: &str, feeds: &[Feed]) -> Vec<Problem> {
+    let text = redact(text);
     let mut out: Vec<(Problem, String)> = vec![];
     // Problema in corso e codice delle sue righe.
     let mut current: Option<(usize, String)> = None;
@@ -90,7 +92,7 @@ pub fn problems(text: &str, feeds: &[Feed]) -> Vec<Problem> {
             let at = match out.iter().position(|(p, _)| p.feed == feed.name) {
                 Some(at) => at,
                 None => {
-                    out.push((Problem { feed: feed.name.clone(), denied: false, reason: message.to_string() }, feed.source.clone()));
+                    out.push((Problem { feed: feed.name.clone(), denied: false, reason: message.to_string() }, redact(&feed.source)));
                     out.len() - 1
                 }
             };
@@ -113,6 +115,73 @@ pub fn problems(text: &str, feeds: &[Feed]) -> Vec<Problem> {
 pub fn credential(line: &str) -> Option<&str> {
     let at = line.find(CREDENTIALS)?;
     Some(line[at + CREDENTIALS.len()..].trim()).filter(|t| !t.is_empty())
+}
+
+/// Le righe che seguono il segno entro questo tempo sono il resto dello stesso messaggio: NuGet scrive un messaggio su
+/// più righe tutto insieme, e solo la prima ha il segno.
+const SAME_MESSAGE: Duration = Duration::from_millis(300);
+
+/// Cosa cambia nella finestra «NuGet chiede di accedere» (REQ-461).
+#[derive(Debug, PartialEq)]
+pub enum PromptLine {
+    /// Una riga in più del messaggio.
+    Text(String),
+    /// L'operazione va avanti: la richiesta non vale più.
+    End,
+}
+
+/// Richieste dei gestori delle credenziali nell'output di un comando, anche su più righe (REQ-461).
+#[derive(Default)]
+pub struct Prompts {
+    /// Ora dell'ultima riga del messaggio in corso.
+    last: Option<Instant>,
+}
+
+impl Prompts {
+    /// Una riga dell'output, arrivata in `now`.
+    pub fn line(&mut self, line: &str, now: Instant) -> Option<PromptLine> {
+        if let Some(m) = credential(line) {
+            self.last = Some(now);
+            return Some(PromptLine::Text(m.to_string()));
+        }
+        let last = self.last?;
+        if now.duration_since(last) <= SAME_MESSAGE {
+            self.last = Some(now);
+            return Some(line.trim()).filter(|l| !l.is_empty()).map(|l| PromptLine::Text(l.to_string()));
+        }
+        if line.trim().is_empty() {
+            return None;
+        }
+        self.last = None;
+        Some(PromptLine::End)
+    }
+
+    /// Fine del comando: la richiesta, se c'è, non vale più.
+    pub fn finish(&mut self) -> Option<PromptLine> {
+        self.last.take().map(|_| PromptLine::End)
+    }
+}
+
+/// Testo senza le credenziali scritte negli indirizzi: nome utente e password prima di `@` e la parte dopo `?`, che
+/// può contenere un token (REQ-432).
+pub fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        out.push_str(&rest[..at + 3]);
+        rest = &rest[at + 3..];
+        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`')).unwrap_or(rest.len());
+        let url = &rest[..end];
+        let host_end = url.find(['/', '?', '#']).unwrap_or(url.len());
+        let url = match url[..host_end].rfind('@') {
+            Some(i) => &url[i + 1..],
+            None => url,
+        };
+        out.push_str(url.find('?').map_or(url, |q| &url[..q]));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]

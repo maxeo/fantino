@@ -1,19 +1,27 @@
 //! Feed della configurazione NuGet del progetto (REQ-459): ordine e stato da `dotnet nuget list source --format short`,
 //! nome e `nuget.config` che li definisce letti dai file. Credenziali e chiavi non si leggono (REQ-432).
-use super::refs::shown;
+use super::{messages::redact, refs::shown};
 use roxmltree::Document;
-use serde::Serialize;
-use std::path::{Path, PathBuf};
+use serde::{Serialize, Serializer};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Feed {
     pub name: String,
-    /// Indirizzo o cartella, come lo usa NuGet.
+    /// Indirizzo o cartella, come lo usa NuGet. Alla finestra arriva senza credenziali nell'indirizzo (REQ-432).
+    #[serde(serialize_with = "without_secrets")]
     pub source: String,
     pub enabled: bool,
     /// `nuget.config` che lo definisce, relativo alla cartella del progetto di Fantino se è dentro, e riga.
     pub config: Option<String>,
     pub line: u32,
+    /// Cartella di un feed locale, assoluta se Fantino sa rispetto a cosa vale.
+    #[serde(skip)]
+    pub folder: Option<PathBuf>,
+}
+
+fn without_secrets<S: Serializer>(source: &str, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&redact(source))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -99,25 +107,42 @@ fn read(path: &Path) -> Option<Config> {
     Some(Config { path: path.to_path_buf(), entries, mapping })
 }
 
-/// Indirizzo o cartella in forma confrontabile: una cartella relativa vale rispetto al suo `nuget.config`, e `..` si
-/// toglie come fa NuGet.
-fn normal(value: &str, base: Option<&Path>) -> String {
-    let v = match base {
-        Some(base) if !value.contains("://") && !Path::new(value).is_absolute() => {
-            let mut path = PathBuf::new();
-            for c in base.join(value).components() {
-                match c {
-                    std::path::Component::ParentDir => { path.pop(); }
-                    std::path::Component::CurDir => {}
-                    c => path.push(c),
-                }
-            }
-            path.to_string_lossy().into_owned()
-        }
-        _ => value.to_string(),
+/// Cartella di un feed locale, senza `.` e `..`: una cartella relativa vale rispetto a `base`, la cartella del suo
+/// `nuget.config`. Come NuGet, anche su Linux le barre inverse separano le cartelle. `None` per un indirizzo.
+pub fn folder(value: &str, base: Option<&Path>) -> Option<PathBuf> {
+    if value.contains("://") {
+        return None;
+    }
+    let value = if cfg!(windows) { value.to_string() } else { value.replace('\\', "/") };
+    let value = Path::new(&value);
+    let full = match base {
+        Some(base) if value.is_relative() => base.join(value),
+        _ => value.to_path_buf(),
     };
+    let mut path = PathBuf::new();
+    for c in full.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => match path.components().next_back() {
+                Some(Component::Normal(_)) => { path.pop(); }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => path.push(".."),
+            },
+            c => path.push(c),
+        }
+    }
+    Some(path)
+}
+
+/// Testo confrontabile: barre normali, senza la barra finale, in minuscolo su Windows e negli indirizzi.
+fn comparable(v: &str) -> String {
     let v = v.replace('\\', "/").trim_end_matches('/').to_string();
     if cfg!(windows) || v.contains("://") { v.to_lowercase() } else { v }
+}
+
+/// Indirizzo o cartella in forma confrontabile, senza credenziali nell'indirizzo.
+fn normal(value: &str, base: Option<&Path>) -> String {
+    comparable(&folder(value, base).map_or_else(|| redact(value), |p| p.to_string_lossy().into_owned()))
 }
 
 /// Righe di `dotnet nuget list source --format short`: `E` o `D` e l'origine.
@@ -138,23 +163,28 @@ pub fn describe(root: &Path, configs: &[PathBuf], listed: Vec<(bool, String)>) -
         let key = normal(&source, None);
         let found = read.iter().find_map(|c| {
             let base = c.path.parent();
-            c.entries.iter().find(|e| normal(&e.value, base) == key || e.name == source).map(|e| (c, e))
+            c.entries.iter().find(|e| e.value == source || normal(&e.value, base) == key || e.name == source).map(|e| (c, e))
         });
         match found {
-            Some((c, e)) => Feed { name: e.name.clone(), source, enabled, config: Some(shown(root, &c.path)), line: e.line },
-            None => Feed { name: source.clone(), source, enabled, config: None, line: 0 },
+            Some((c, e)) => {
+                let folder = folder(&source, c.path.parent());
+                Feed { name: e.name.clone(), source, enabled, config: Some(shown(root, &c.path)), line: e.line, folder }
+            }
+            None => Feed { name: source.clone(), folder: folder(&source, None), source, enabled, config: None, line: 0 },
         }
     }).collect();
     Feeds { feeds, mapping: read.iter().any(|c| c.mapping) }
 }
 
 /// Il feed nominato nel testo di un messaggio di NuGet, che scrive l'indirizzo o la cartella.
+/// Vale la corrispondenza più lunga, con l'origine com'è scritta o con la cartella risolta.
 pub fn named_in<'a>(feeds: &'a [Feed], text: &str) -> Option<&'a Feed> {
-    let text = normal(text, None);
-    feeds.iter().filter(|f| f.enabled).max_by_key(|f| {
-        let key = normal(&f.source, None);
-        if text.contains(&key) { key.len() } else { 0 }
-    }).filter(|f| text.contains(&normal(&f.source, None)))
+    let text = comparable(&redact(text));
+    let longest = |f: &Feed| {
+        let keys = [Some(comparable(&redact(&f.source))), f.folder.as_ref().map(|p| comparable(&p.to_string_lossy()))];
+        keys.into_iter().flatten().filter(|k| !k.is_empty() && text.contains(k.as_str())).map(|k| k.len()).max()
+    };
+    feeds.iter().filter(|f| f.enabled).filter_map(|f| Some((longest(f)?, f))).max_by_key(|(n, _)| *n).map(|(_, f)| f)
 }
 
 #[cfg(test)]

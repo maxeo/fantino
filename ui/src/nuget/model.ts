@@ -1,9 +1,10 @@
 // Righe dell'elenco dei pacchetti di un ambito (REQ-448 - REQ-457): i riferimenti letti dai file e, quando arrivano,
 // versioni risolte, transitivi, versioni nuove, vulnerabilità e deprecazioni.
-import type { Deprecation, Listed, Listing, ProjectPackages, Reference, Vulnerability } from "./api";
+import type { Deprecation, Framework, Listed, Listing, ProjectPackages, Reference, Vulnerability } from "./api";
 
-/** Un pacchetto in un progetto .NET: il riferimento, se c'è, e le versioni risolte per framework. */
-export interface Use { project: string; file: string; ref?: Reference; shown: string; resolved: { framework: string; version: string }[] }
+/** Un pacchetto in un progetto .NET: il riferimento, se c'è, e le versioni risolte per framework. `transitive`: in
+ * questo progetto il pacchetto arriva tramite altri, anche se in altri progetti è diretto. */
+export interface Use { project: string; file: string; ref?: Reference; shown: string; resolved: { framework: string; version: string }[]; transitive?: boolean }
 
 export interface Row {
   key: string;
@@ -27,7 +28,6 @@ export interface Row {
 
 export interface Rows { direct: Row[]; transitive: Row[]; config: Row[] }
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const byId = (a: Row, b: Row) => a.id.localeCompare(b.id, "it", { sensitivity: "base" });
 
 /** Parti di una versione: numeri e suffisso pre-release. */
@@ -63,34 +63,63 @@ function blank(kind: Row["kind"], id: string): Row {
   return { key: `${kind}:${id.toLowerCase()}`, kind, id, version: "", unknown: false, vulnerabilities: [], uses: [] };
 }
 
-/** Versione mostrata e suggerimento: «più versioni» se i progetti .NET non sono d'accordo. */
+/** Versione mostrata e suggerimento: «più versioni» se i progetti .NET non sono d'accordo. In una riga di pacchetti
+ * diretti contano solo i progetti in cui il pacchetto è diretto. */
 function settle(row: Row): void {
-  const shown = [...new Set(row.uses.map((u) => u.shown))];
-  const resolved = [...new Set(row.uses.flatMap((u) => u.resolved.map((r) => r.version)))];
+  const uses = row.kind === "direct" ? row.uses.filter((u) => !u.transitive) : row.uses;
+  const shown = [...new Set(uses.map((u) => u.shown))];
+  const resolved = [...new Set(uses.flatMap((u) => u.resolved.map((r) => r.version)))];
   if (shown.length > 1) {
     row.version = "più versioni";
     // Più riferimenti nello stesso progetto, per esempio con condizioni diverse, contano una volta sola.
-    row.versionTitle = [...new Set(row.uses.map((u) => `${u.project}: ${u.shown}`))].join("\n");
+    row.versionTitle = [...new Set(uses.map((u) => `${u.project}: ${u.shown}`))].join("\n");
     return;
   }
   row.version = shown[0] ?? "";
   if (resolved.length === 1 && resolved[0] !== row.version && !row.unknown) row.resolved = resolved[0];
 }
 
+/** Pacchetti diretti dei comandi per progetto .NET e nome, in minuscolo: ogni riferimento li trova senza scorrere
+ * tutto l'elenco (REQ-496). */
+interface Indexed { frameworks: Framework[]; top: Map<string, { framework: string; t: Listed }[]> }
+
+function index(listing: Listing | undefined): Map<string, Indexed> {
+  const out = new Map<string, Indexed>();
+  for (const l of listing?.projects ?? []) {
+    const top = new Map<string, { framework: string; t: Listed }[]>();
+    for (const f of l.frameworks) {
+      for (const t of f.top) {
+        const key = t.id.toLowerCase();
+        if (!top.has(key)) top.set(key, []);
+        top.get(key)!.push({ framework: f.name, t });
+      }
+    }
+    out.set(l.file.toLowerCase(), { frameworks: l.frameworks, top });
+  }
+  return out;
+}
+
+/** Aggiunge l'uso transitivo del progetto `p` nel framework `framework`. */
+function transitiveUse(row: Row, p: ProjectPackages, framework: string, version: string): void {
+  const use = row.uses.find((u) => u.file === p.file && (row.kind === "transitive" || u.transitive));
+  if (use) use.resolved.push({ framework, version });
+  else row.uses.push({ project: p.name, file: p.file, shown: version, resolved: [{ framework, version }], transitive: row.kind === "direct" || undefined });
+}
+
 /** Righe dei progetti .NET di `scope` (il file del progetto, o vuoto per tutti). */
 export function rows(installed: ProjectPackages[], listing: Listing | undefined, scope: string): Rows {
   const projects = installed.filter((p) => !scope || p.file === scope);
+  const listed = index(listing);
   const direct = new Map<string, Row>();
   const transitive = new Map<string, Row>();
   const config = new Map<string, Row>();
   for (const p of projects) {
-    const listed = listing?.projects.find((l) => same(l.file, p.file));
-    const top = (id: string) => (listed?.frameworks ?? []).flatMap((f) => f.top.filter((t) => same(t.id, id)).map((t) => ({ framework: f.name, t })));
+    const top = listed.get(p.file.toLowerCase())?.top;
     for (const ref of p.references) {
       const key = ref.id.toLowerCase();
       const row = direct.get(key) ?? blank("direct", ref.id);
       direct.set(key, row);
-      const found = top(ref.id);
+      const found = top?.get(key) ?? [];
       const resolved = found.filter((f) => f.t.resolved).map((f) => ({ framework: f.framework, version: f.t.resolved! }));
       for (const f of found) mark(row, f.t);
       // REQ-455: una proprietà che non si trova mostra la versione risolta.
@@ -111,22 +140,20 @@ export function rows(installed: ProjectPackages[], listing: Listing | undefined,
     }
   }
   for (const p of projects) {
-    const listed = listing?.projects.find((l) => same(l.file, p.file));
-    for (const f of listed?.frameworks ?? []) {
+    for (const f of listed.get(p.file.toLowerCase())?.frameworks ?? []) {
       for (const t of f.transitive) {
         const key = t.id.toLowerCase();
-        if (direct.has(key)) continue;
-        const row = transitive.get(key) ?? blank("transitive", t.id);
-        transitive.set(key, row);
+        // Diretto in un altro progetto: la riga resta tra gli installati, con i segni e l'uso di questo (REQ-451).
+        const row = direct.get(key) ?? transitive.get(key) ?? blank("transitive", t.id);
+        if (row.kind === "transitive") transitive.set(key, row);
         mark(row, t);
-        const version = t.resolved ?? "";
-        const use = row.uses.find((u) => u.file === p.file);
-        if (use) use.resolved.push({ framework: f.name, version });
-        else row.uses.push({ project: p.name, file: p.file, shown: version, resolved: [{ framework: f.name, version }] });
+        transitiveUse(row, p, f.name, t.resolved ?? "");
       }
     }
   }
-  for (const row of transitive.values()) for (const u of row.uses) u.shown = [...new Set(u.resolved.map((r) => r.version))].join(", ");
+  for (const row of [...direct.values(), ...transitive.values()]) {
+    for (const u of row.uses) if (row.kind === "transitive" || u.transitive) u.shown = [...new Set(u.resolved.map((r) => r.version))].join(", ");
+  }
   const all = (m: Map<string, Row>) => [...m.values()].sort(byId);
   for (const m of [direct, transitive, config]) for (const row of m.values()) settle(row);
   return { direct: all(direct), transitive: all(transitive), config: all(config) };

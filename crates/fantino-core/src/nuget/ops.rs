@@ -5,10 +5,10 @@ use super::{
     NugetError, Step,
     feeds::{self, Feed, Feeds},
     listing::{self, Kind, Listing},
-    messages::{self, Problem},
+    messages::{self, Problem, PromptLine, Prompts, redact},
 };
 use crate::{build, process::{self, Cancel}};
-use std::{ffi::OsString, path::{Path, PathBuf}, time::SystemTime};
+use std::{ffi::OsString, path::{Path, PathBuf}, time::{Instant, SystemTime}};
 
 /// Cosa serve a un'operazione: `dotnet`, la cartella da cui si lancia e i file su cui lavora.
 pub struct Context {
@@ -38,38 +38,11 @@ struct Runner<'a> {
 impl Runner<'_> {
     /// Esegue `dotnet` con gli argomenti, legato a Fantino; manda alla finestra le richieste di accesso (REQ-461).
     fn dotnet(&mut self, args: Vec<OsString>) -> Result<Out, NugetError> {
-        let mut c = build::command(&self.ctx.exe, &self.ctx.dir);
-        c.args(args);
-        let (mut stdout, mut text) = (String::new(), String::new());
-        let mut prompting = false;
-        let step = &mut self.step;
-        let status = process::stream(c, self.cancel, |line, err| {
-            text.push_str(line);
-            text.push('\n');
-            if !err {
-                stdout.push_str(line);
-                stdout.push('\n');
-            }
-            if let Some(m) = messages::credential(line) {
-                step(Step::Prompt { text: m.to_string() });
-                prompting = true;
-            } else if prompting && !line.trim().is_empty() {
-                // L'operazione va avanti: la richiesta non vale più.
-                step(Step::PromptEnd);
-                prompting = false;
-            }
-        });
-        if prompting {
-            (self.step)(Step::PromptEnd);
-        }
-        if self.cancel.cancelled() {
-            return Err(NugetError::Cancelled);
-        }
-        match status {
-            Ok(status) => Ok(Out { ok: status.success(), stdout, text: text.trim_end().to_string() }),
-            Err(e) if e.kind() == std::io::ErrorKind::Other => Err(NugetError::Failed { reason: e.to_string(), details: String::new() }),
-            Err(e) => Err(NugetError::Failed { reason: format!("Il comando dotnet non è partito: {}", crate::document::message(&e)), details: String::new() }),
-        }
+        let mut prompts = Prompts::default();
+        let step = &mut *self.step;
+        let out = dotnet(self.ctx, args, self.cancel, |line| prompt(step, prompts.line(line, Instant::now())));
+        prompt(step, prompts.finish());
+        out
     }
 
     fn problem(&mut self, problem: Problem) {
@@ -98,25 +71,63 @@ impl Runner<'_> {
     }
 }
 
+fn prompt(step: &mut dyn FnMut(Step), line: Option<PromptLine>) {
+    match line {
+        Some(PromptLine::Text(text)) => step(Step::Prompt { text }),
+        Some(PromptLine::End) => step(Step::PromptEnd),
+        None => {}
+    }
+}
+
+/// Esegue `dotnet` con gli argomenti, legato a Fantino e interrotto da `cancel` (REQ-435); `line` riceve le righe man
+/// mano. Il testo restituito non ha le credenziali scritte negli indirizzi (REQ-432).
+fn dotnet(ctx: &Context, args: Vec<OsString>, cancel: &Cancel, mut line: impl FnMut(&str)) -> Result<Out, NugetError> {
+    let mut c = build::command(&ctx.exe, &ctx.dir);
+    c.args(args);
+    let (mut stdout, mut text) = (String::new(), String::new());
+    let status = process::stream(c, cancel, |l, err| {
+        text.push_str(l);
+        text.push('\n');
+        if !err {
+            stdout.push_str(l);
+            stdout.push('\n');
+        }
+        line(l);
+    });
+    if cancel.cancelled() {
+        return Err(NugetError::Cancelled);
+    }
+    match status {
+        Ok(status) => Ok(Out { ok: status.success(), stdout, text: redact(text.trim_end()) }),
+        Err(e) if e.kind() == std::io::ErrorKind::Other => Err(NugetError::Failed { reason: e.to_string(), details: String::new() }),
+        Err(e) => Err(NugetError::Failed { reason: format!("Il comando dotnet non è partito: {}", crate::document::message(&e)), details: String::new() }),
+    }
+}
+
 fn args(before: &[&str], target: &Path, after: &[&str]) -> Vec<OsString> {
     before.iter().map(OsString::from).chain([target.as_os_str().to_owned()]).chain(after.iter().map(OsString::from)).collect()
 }
 
 /// Feed della configurazione NuGet del progetto, nell'ordine di NuGet (REQ-459).
-pub(super) fn list_feeds(ctx: &Context, cancel: Option<&Cancel>) -> Result<Feeds, NugetError> {
-    let mut c = build::command(&ctx.exe, &ctx.dir);
-    c.args(["nuget", "list", "source", "--format", "short"]);
-    let out = process::run(c, None, cancel, |_| {}).map_err(|e| NugetError::Failed { reason: format!("Il comando dotnet non è partito: {}", crate::document::message(&e)), details: String::new() })?;
-    if cancel.is_some_and(Cancel::cancelled) {
-        return Err(NugetError::Cancelled);
-    }
-    let text = out.text();
+pub(super) fn list_feeds(ctx: &Context, cancel: &Cancel) -> Result<Feeds, NugetError> {
+    let out = dotnet(ctx, ["nuget", "list", "source", "--format", "short"].map(OsString::from).to_vec(), cancel, |_| {})?;
     if !out.ok {
-        let reason = messages::first_error(&text).map(|(_, t)| t).unwrap_or_else(|| "Impossibile leggere i feed".into());
-        return Err(NugetError::Failed { reason, details: text });
+        let reason = messages::first_error(&out.text).map(|(_, t)| t).unwrap_or_else(|| "Impossibile leggere i feed".into());
+        return Err(NugetError::Failed { reason, details: out.text });
     }
-    let listed = feeds::parse_short(&String::from_utf8_lossy(&out.stdout));
-    Ok(feeds::describe(&ctx.root, &feeds::configs(&ctx.dir), listed))
+    let mut found = feeds::describe(&ctx.root, &feeds::configs(&ctx.dir), feeds::parse_short(&out.stdout));
+    // Una cartella relativa senza `nuget.config` che la definisce vale rispetto alla cartella da cui si lancia `dotnet`.
+    for f in &mut found.feeds {
+        if let Some(p) = f.folder.as_mut().filter(|p| p.is_relative()) {
+            *p = feeds::folder(&p.to_string_lossy(), Some(&ctx.dir)).unwrap_or_default();
+        }
+    }
+    Ok(found)
+}
+
+/// Origine da passare a `dotnet` con `--source`: la cartella risolta per un feed locale.
+fn source(f: &Feed) -> OsString {
+    f.folder.as_ref().map_or_else(|| OsString::from(&f.source), |p| p.as_os_str().to_owned())
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -139,7 +150,7 @@ pub(super) fn stale(ctx: &Context) -> bool {
 
 /// «Restore» (REQ-481): restore della soluzione o dei progetti .NET della cartella, senza cambiare file di progetto.
 pub fn restore(ctx: &Context, cancel: &Cancel, step: &mut dyn FnMut(Step)) -> Result<(), NugetError> {
-    let feeds = list_feeds(ctx, Some(cancel))?;
+    let feeds = list_feeds(ctx, cancel)?;
     Runner { ctx, cancel, step }.restore(&feeds.feeds).map(|_| ())
 }
 
@@ -147,10 +158,10 @@ pub fn restore(ctx: &Context, cancel: &Cancel, step: &mut dyn FnMut(Step)) -> Re
 /// (con le pre-release se `prerelease`), vulnerabilità e deprecazioni. Un feed che non risponde si lascia fuori dai
 /// comandi successivi e si segnala (REQ-460).
 pub fn check(ctx: &Context, prerelease: bool, cancel: &Cancel, step: &mut dyn FnMut(Step)) -> Result<(), NugetError> {
-    let feeds = list_feeds(ctx, Some(cancel))?.feeds;
+    let feeds = list_feeds(ctx, cancel)?.feeds;
     let mut r = Runner { ctx, cancel, step };
     let mut failed = vec![];
-    for f in feeds.iter().filter(|f| f.enabled && !f.source.contains("://") && !Path::new(&f.source).is_dir()) {
+    for f in feeds.iter().filter(|f| f.enabled && f.folder.as_ref().is_some_and(|p| !p.is_dir())) {
         r.problem(Problem { feed: f.name.clone(), denied: false, reason: "la cartella non esiste".into() });
         failed.push(f.name.clone());
     }
@@ -162,7 +173,9 @@ pub fn check(ctx: &Context, prerelease: bool, cancel: &Cancel, step: &mut dyn Fn
     let mut all = Listing::default();
     for target in &ctx.targets {
         let out = r.dotnet(args(&["list"], target, &["package", "--format", "json", "--include-transitive"]))?;
-        all.projects.extend(parse(&out, &ctx.root)?.projects);
+        let l = parse(&out, ctx)?;
+        all.projects.extend(l.projects);
+        all.problems.extend(l.problems);
     }
     (r.step)(Step::Listing { listing: all.clone(), complete: false });
     let mut left: Vec<&Feed> = feeds.iter().filter(|f| f.enabled && !failed.contains(&f.name)).collect();
@@ -177,12 +190,15 @@ pub fn check(ctx: &Context, prerelease: bool, cancel: &Cancel, step: &mut dyn Fn
                 let mut a = args(&["list"], target, &extra);
                 if left.len() < feeds.iter().filter(|f| f.enabled).count() {
                     for f in &left {
-                        a.extend([OsString::from("--source"), OsString::from(&f.source)]);
+                        a.extend([OsString::from("--source"), source(f)]);
                     }
                 }
                 let out = r.dotnet(a)?;
-                let error = match parse(&out, &ctx.root) {
-                    Ok(l) => {
+                let error = match parse(&out, ctx) {
+                    Ok(mut l) => {
+                        if kind == Kind::Outdated && !prerelease {
+                            listing::stable_only(&mut l);
+                        }
                         listing::merge(&mut all, l, kind);
                         break;
                     }
@@ -203,11 +219,24 @@ pub fn check(ctx: &Context, prerelease: bool, cancel: &Cancel, step: &mut dyn Fn
     Ok(())
 }
 
-/// Elenco di un comando, o il suo errore con il motivo (REQ-441).
-fn parse(out: &Out, root: &Path) -> Result<Listing, NugetError> {
-    listing::parse(&out.stdout, root).map_err(|reason| {
+/// Elenco di un comando, o il suo errore con il motivo (REQ-441). Gli errori dei singoli progetti restano
+/// nell'elenco, tranne quelli dei progetti con packages.config, che `dotnet list package` non legge (REQ-457); un
+/// comando non riuscito senza nessun errore che lo spieghi è un errore.
+fn parse(out: &Out, ctx: &Context) -> Result<Listing, NugetError> {
+    let failed = |reason: String| {
+        let reason = redact(&reason);
         let reason = messages::first_error(&out.text).map(|(_, t)| t).filter(|_| reason.is_empty() || reason.starts_with("error")).unwrap_or(reason);
         let reason = if reason.is_empty() { "Il comando dotnet non è riuscito".into() } else { reason };
         NugetError::Failed { reason, details: out.text.clone() }
-    })
+    };
+    let mut l = listing::parse(&out.stdout, &ctx.root).map_err(failed)?;
+    let explained = !l.problems.is_empty();
+    l.problems.retain(|p| !ctx.root.join(&p.file).parent().is_some_and(|d| d.join("packages.config").is_file()));
+    for p in &mut l.problems {
+        p.text = redact(&p.text);
+    }
+    if !out.ok && !explained {
+        return Err(failed(String::new()));
+    }
+    Ok(l)
 }

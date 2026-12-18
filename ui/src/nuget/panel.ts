@@ -14,7 +14,7 @@ import { type Feeds, type Kind, type Listing, type Problem, type ProjectPackages
 import { drawDetail } from "./detail";
 import { drawFeeds } from "./feedsview";
 import { TRANSITIVE, drawList } from "./list";
-import { type Row, rows } from "./model";
+import { type Row, type Rows, rows } from "./model";
 import "./nuget.css";
 import { NUGET_BUSY, nugetBusy, paintOps, phaseOf, runOp, sayFor, setupOps } from "./ops";
 
@@ -42,6 +42,8 @@ interface State {
   transitiveOpen: boolean;
   feedsView: boolean;
   feeds?: Feeds | string;
+  /** Il primo controllo aspetta la fine della compilazione o dell'operazione in corso (REQ-454). */
+  pending?: Repo;
 }
 
 const states = new Map<string, State>();
@@ -49,6 +51,8 @@ let on: { repo: () => Repo | undefined; files: Files; tabs: Tabs; status: (text:
 const panel = document.createElement("div");
 const strip = document.createElement("button");
 let current: Row[] = [];
+/** Ultime righe calcolate: si rifanno solo se cambiano file, elenco o ambito (REQ-496). */
+let memo: { installed?: ProjectPackages[]; listing?: Listing; scope: string; rows: Rows } | undefined;
 
 const isNet = (r: Repo | undefined) => !!r && (/\.slnx?$/i.test(r.project.path) || r.files.some((f) => /\.(cs|fs|vb)proj$/i.test(f)));
 const prereleaseKey = (project: string) => `nuget-prerelease:${project}`;
@@ -62,7 +66,7 @@ function state(project: string): State {
 
 export function setupNuget(events: typeof on): void {
   on = events;
-  setupOps({ ...events, changed: () => { paint(); buildChanged(); } });
+  setupOps({ ...events, changed: () => { paint(); buildChanged(); resume(); } });
   panel.id = "nuget";
   panel.hidden = true;
   panel.innerHTML = `<div class="edge-top"></div><div class="head"><select class="scope" aria-label="Ambito"></select>
@@ -141,14 +145,28 @@ function close(): void {
   if (inside) on.files.focus();
 }
 
-/** Mostra il progetto attivo: i pacchetti diretti subito dai file (REQ-449), poi il controllo, la prima volta (REQ-454). */
+/** Mostra il progetto attivo: i pacchetti diretti subito dai file (REQ-449), poi il controllo, la prima volta (REQ-454).
+ * Durante una compilazione o un'operazione il controllo aspetta che finisca. */
 async function enter(): Promise<void> {
   const r = on.repo();
   if (!r) return;
   const s = state(r.project.path);
   if (!s.installed) await readFiles(r);
   paint();
-  if ((!s.checked || s.oldSdk) && !blocked(r)) void operate("check");
+  if (s.checked && !s.oldSdk) return;
+  if (blocked(r)) s.pending = r;
+  else void operate("check", r);
+}
+
+/** Fa partire i controlli rimasti in attesa nei progetti in cui non c'è più nulla in corso. */
+function resume(): void {
+  for (const s of states.values()) {
+    if (s.pending && !blocked(s.pending)) {
+      const r = s.pending;
+      s.pending = undefined;
+      void operate("check", r);
+    }
+  }
 }
 
 async function readFiles(r: Repo): Promise<void> {
@@ -160,7 +178,7 @@ async function readFiles(r: Repo): Promise<void> {
 function reload(): void {
   const r = on.repo();
   if (!r) return;
-  void readFiles(r).then(() => { paint(); void operate("check"); });
+  void readFiles(r).then(() => { paint(); void operate("check", r); });
 }
 
 /** Perché ora non si può fare un'operazione NuGet (REQ-433, REQ-434). */
@@ -171,13 +189,14 @@ function blocked(r: Repo | undefined): string | undefined {
   return undefined;
 }
 
-/** Restore (REQ-481) o controllo dei pacchetti (REQ-449 - REQ-454) del progetto attivo. */
-async function operate(kind: Kind): Promise<void> {
-  const r = on.repo();
+/** Restore (REQ-481) o controllo dei pacchetti (REQ-449 - REQ-454) del progetto `r`, all'inizio quello attivo: resta
+ * lo stesso anche se nel frattempo si cambia progetto. */
+async function operate(kind: Kind, r = on.repo()): Promise<void> {
   if (!r || blocked(r)) return;
   const project = r.project.path;
   const s = state(project);
   s.checked = true;
+  s.pending = undefined;
   s.oldSdk = undefined;
   s.problems = [];
   if (kind === "check") s.restoreFailed = undefined;
@@ -199,7 +218,7 @@ async function operate(kind: Kind): Promise<void> {
     if (kind === "restore") {
       say(`Restore completato in ${duration(result.millis)}`);
       // REQ-454: dopo ogni operazione NuGet si ricontrolla.
-      return void operate("check");
+      return void operate("check", r);
     }
     return;
   }
@@ -280,15 +299,21 @@ function paint(): void {
     drawFeeds(q(".feeds"), s.feeds, { back: () => { s.feedsView = false; paint(); q(".packages").focus(); }, open: (f, l) => void openConfig(f, l) });
     return;
   }
-  const all = rows(s.installed ?? [], s.listing, s.scope);
-  current = [...all.direct, ...all.transitive, ...all.config];
+  if (!memo || memo.installed !== s.installed || memo.listing !== s.listing || memo.scope !== s.scope) {
+    memo = { installed: s.installed, listing: s.listing, scope: s.scope, rows: rows(s.installed ?? [], s.listing, s.scope) };
+    current = [...memo.rows.direct, ...memo.rows.transitive, ...memo.rows.config];
+  }
+  const all = memo.rows;
   if (s.selected && s.selected !== TRANSITIVE && !current.some((x) => x.key === s.selected)) s.selected = undefined;
-  drawList(q(".packages"), { rows: all, busy: phaseOf(project), problems: s.problems, restoreFailed: s.restoreFailed, transitiveOpen: s.transitiveOpen, selected: s.selected }, {
+  // REQ-441: l'errore di un solo progetto .NET non ferma gli altri e si mostra in cima.
+  const nameOf = (file: string) => s.installed?.find((p) => p.file.toLowerCase() === file.toLowerCase())?.name ?? file;
+  const failures = (s.listing?.problems ?? []).filter((p) => !s.scope || p.file.toLowerCase() === s.scope.toLowerCase()).map((p) => `${nameOf(p.file)}: ${p.text}`);
+  drawList(q(".packages"), { rows: all, busy: phaseOf(project), problems: s.problems, failures, restoreFailed: s.restoreFailed, transitiveOpen: s.transitiveOpen, selected: s.selected }, {
     select: (key) => { s.selected = key; paint(); },
     toggleTransitive: () => { s.transitiveOpen = !s.transitiveOpen; paint(); },
     enter: () => q(".detail").focus(),
     details: showDetails,
-    retry: () => void operate("check"),
+    retry: () => void operate("check", r),
   });
   drawDetail(q(".detail"), current.find((x) => x.key === s.selected), { url: (u) => void openUrl(u).catch((e) => on.status(String(e))) });
 }
@@ -311,7 +336,9 @@ export function forgetNuget(project: string): void {
   states.delete(project);
 }
 
-/** È iniziata o finita una compilazione: i pulsanti cambiano (REQ-434). */
+/** È iniziata o finita una compilazione: i pulsanti cambiano (REQ-434) e un controllo in attesa può partire. */
 export function nugetChanged(): void {
-  if (on) paint();
+  if (!on) return;
+  paint();
+  resume();
 }

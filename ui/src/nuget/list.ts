@@ -11,6 +11,8 @@ export interface ListView {
   /** Operazione in corso, per esempio «Controllo dei feed». */
   busy?: string;
   problems: Problem[];
+  /** Errori di singoli progetti .NET, già con il nome del progetto. */
+  failures: string[];
   restoreFailed?: { reason: string; details: string };
   transitiveOpen: boolean;
   selected?: string;
@@ -89,6 +91,7 @@ export function drawList(host: HTMLElement, v: ListView, on: ListEvents): void {
   const items: HTMLElement[] = [];
   if (v.busy) items.push(span("busy", `${v.busy} in corso...`));
   for (const p of v.problems) items.push(span(`feed-problem${p.denied ? " denied" : ""}`, problemText(p)));
+  for (const f of v.failures) items.push(span("feed-problem project-problem", f));
   if (v.restoreFailed) {
     const bar = document.createElement("div");
     bar.className = "restore-failed";

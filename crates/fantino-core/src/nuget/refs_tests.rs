@@ -88,3 +88,32 @@ fn paths_outside_the_project_stay_absolute() {
     assert_eq!(shown(root, Path::new("/progetti/app/src/A.csproj")), "src/A.csproj");
     assert_eq!(shown(root, Path::new("/progetti/Directory.Build.props")), Path::new("/progetti/Directory.Build.props").to_string_lossy());
 }
+
+/// REQ-455: `Update` cambia la versione dei riferimenti già letti, anche da un altro file; `Remove` li toglie; con una
+/// condizione la versione non si sa e la rimozione diventa una condizione del riferimento.
+#[test]
+fn update_and_remove_change_references() {
+    let dir = folder("aggiorna");
+    write(&dir, "Directory.Build.targets", r#"<Project><ItemGroup><PackageReference Update="Alfa" Version="2.0.0" /><PackageReference Update="Beta" Version="3.0.0" Condition="'$(Os)' == 'x'" /><PackageReference Remove="Gamma" /><PackageReference Remove="Delta" Condition="'$(Os)' == 'y'" /></ItemGroup></Project>"#);
+    write(&dir, "A.csproj", r#"<Project><ItemGroup><PackageReference Include="Alfa" Version="1.0.0" /><PackageReference Include="Beta" Version="1.0.0" /><PackageReference Include="Gamma;Delta" Version="1.0.0" /></ItemGroup></Project>"#);
+    let p = read(&dir, "A.csproj");
+    let ids: Vec<_> = p.references.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["Alfa", "Beta", "Delta"]);
+    assert_eq!((p.references[0].version.as_deref(), p.references[0].version_place.as_ref().map(|v| v.file.as_str())), (Some("2.0.0"), Some("Directory.Build.targets")));
+    assert_eq!(p.references[1].version, None);
+    assert_eq!(p.references[2].conditions, ["!('$(Os)' == 'y')"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// REQ-455: una proprietà o un `PackageVersion` definiti per ultimi sotto condizione non danno una versione sbagliata.
+#[test]
+fn conditional_versions_are_unknown() {
+    let dir = folder("condizioni");
+    write(&dir, "Directory.Packages.props", r#"<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally><AlfaVersion>1.0.0</AlfaVersion><AlfaVersion Condition="'$(Os)' == 'x'">2.0.0</AlfaVersion><BetaVersion Condition="'$(Os)' == 'x'">2.0.0</BetaVersion><BetaVersion>1.0.0</BetaVersion></PropertyGroup>
+<ItemGroup><PackageVersion Include="Alfa" Version="$(AlfaVersion)" /><PackageVersion Include="Beta" Version="$(BetaVersion)" /><PackageVersion Include="Gamma" Version="1.0.0" /><PackageVersion Include="Gamma" Version="2.0.0" Condition="'$(Os)' == 'x'" /><PackageVersion Include="Delta" Version="1.0.0" /><PackageVersion Update="Delta" Version="1.5.0" /></ItemGroup></Project>"#);
+    write(&dir, "A.csproj", r#"<Project><ItemGroup><PackageReference Include="Alfa" /><PackageReference Include="Beta" /><PackageReference Include="Gamma" /><PackageReference Include="Delta" /></ItemGroup></Project>"#);
+    let p = read(&dir, "A.csproj");
+    let versions: Vec<_> = p.references.iter().map(|r| r.version.as_deref()).collect();
+    assert_eq!(versions, [None, Some("1.0.0"), None, Some("1.5.0")]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -73,4 +73,5 @@
 #nuget .feed .source { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 12px; user-select: text; -webkit-user-select: text; }
 #nuget .feed.off .name, #nuget .feed .state { color: var(--faint); }
 #nuget .feed .config { margin-left: auto; flex: none; font-size: 12px; }
+.nuget-prompt .question { white-space: pre-line; }
 .nuget-prompt .question a { color: var(--blue); }

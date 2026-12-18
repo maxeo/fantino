@@ -152,25 +152,41 @@ fn sdk_key(exe: &Path, dir: &Path) -> Option<SdkKey> {
 /// Versione del .NET SDK scelta in `dir`, rispettando il `global.json` (REQ-311, REQ-313). Si chiede a `dotnet` solo
 /// se da allora è cambiato qualcosa da cui dipende: risparmia circa 200 ms a ogni compilazione (REQ-416).
 pub(crate) fn sdk_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
-    let Some(key) = sdk_key(exe, dir) else { return ask_version(exe, dir) };
+    sdk_version_until(exe, dir, &Cancel::default())
+}
+
+/// Come `sdk_version`, con il comando interrotto da `cancel` (REQ-435).
+pub(crate) fn sdk_version_until(exe: &Path, dir: &Path, cancel: &Cancel) -> Result<String, BuildError> {
+    let Some(key) = sdk_key(exe, dir) else { return ask_version(exe, dir, cancel) };
     if let Some(v) = SDKS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
         return Ok(v.clone());
     }
-    let version = ask_version(exe, dir)?;
+    let version = ask_version(exe, dir, cancel)?;
     SDKS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, version.clone());
     Ok(version)
 }
 
-fn ask_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
+/// Chiede la versione a `dotnet`, legato a Fantino come gli altri comandi (REQ-320).
+fn ask_version(exe: &Path, dir: &Path, cancel: &Cancel) -> Result<String, BuildError> {
     let mut c = command(exe, dir);
     c.arg("--version");
-    let out = process::run(c, None, None, |_| {}).map_err(|_| BuildError::NoSdk)?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (mut stdout, mut details) = (String::new(), String::new());
+    let status = process::stream(c, cancel, |line, err| {
+        if !err {
+            stdout.push_str(line);
+            stdout.push('\n');
+        }
+        details.push_str(line);
+        details.push('\n');
+    }).map_err(|_| BuildError::NoSdk)?;
+    if cancel.cancelled() {
+        return Err(BuildError::Failed { message: "Interrotto".into() });
+    }
     let version = stdout.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default();
-    if out.ok && version.starts_with(|c: char| c.is_ascii_digit()) {
+    if status.success() && version.starts_with(|c: char| c.is_ascii_digit()) {
         return Ok(version.to_string());
     }
-    let details = out.text();
+    let details = details.trim_end().to_string();
     match requested(&details).or_else(|| global_json(dir)) {
         Some(version) => Err(BuildError::GlobalJson { version, details }),
         None => Err(BuildError::NoSdk),

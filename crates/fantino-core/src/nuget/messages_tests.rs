@@ -1,7 +1,7 @@
 use super::*;
 
 fn feed(name: &str, source: &str) -> Feed {
-    Feed { name: name.into(), source: source.into(), enabled: true, config: None, line: 0 }
+    Feed { name: name.into(), source: source.into(), enabled: true, config: None, line: 0, folder: None }
 }
 
 #[test]
@@ -37,4 +37,36 @@ fn reads_credential_messages() {
     let line = "  [CredentialProvider]To sign in, use a web browser to open the page https://example.org/devicelogin and enter the code ABCD1234 to authenticate.";
     assert_eq!(credential(line), Some("To sign in, use a web browser to open the page https://example.org/devicelogin and enter the code ABCD1234 to authenticate."));
     assert_eq!(credential("  App.csproj ripristinato (in 2,93 sec)."), None);
+}
+
+/// REQ-461: un messaggio su più righe arriva tutto, solo la prima riga ha il segno; la riga che arriva dopo, quando
+/// l'operazione va avanti, chiude la richiesta.
+#[test]
+fn credential_messages_on_more_lines() {
+    let t = Instant::now();
+    let ms = |n| t + Duration::from_millis(n);
+    let mut p = Prompts::default();
+    assert_eq!(p.line("  Individuazione dei progetti da ripristinare...", ms(0)), None);
+    assert_eq!(p.line("  [CredentialProvider]ATTENZIONE: serve l'accesso.", ms(10)), Some(PromptLine::Text("ATTENZIONE: serve l'accesso.".into())));
+    assert_eq!(p.line("  ", ms(11)), None);
+    assert_eq!(p.line("  To sign in, open https://example.org/devicelogin and enter the code ABCD1234.", ms(12)), Some(PromptLine::Text("To sign in, open https://example.org/devicelogin and enter the code ABCD1234.".into())));
+    assert_eq!(p.line("", ms(5000)), None);
+    assert_eq!(p.line("  Ripristinato App.csproj (in 2 sec).", ms(9000)), Some(PromptLine::End));
+    assert_eq!(p.line("  altro", ms(9001)), None);
+    assert_eq!(p.finish(), None);
+    assert_eq!(p.line("  [CredentialProvider]Di nuovo", ms(9100)), Some(PromptLine::Text("Di nuovo".into())));
+    assert_eq!(p.finish(), Some(PromptLine::End));
+}
+
+/// REQ-432: utente, password e token scritti negli indirizzi non arrivano alla finestra.
+#[test]
+fn hides_credentials_in_addresses() {
+    let text = "error: origine https://utente:segreto@pkgs.example.org/v3/index.json?token=riservato non raggiunta; vedi http://example.org/a.";
+    assert_eq!(redact(text), "error: origine https://pkgs.example.org/v3/index.json non raggiunta; vedi http://example.org/a.");
+    let feeds = [feed("privato", "https://utente:segreto@pkgs.example.org/v3/index.json?token=riservato")];
+    let p = problems("error: Non è possibile caricare l'indice del servizio per l'origine https://utente:segreto@pkgs.example.org/v3/index.json?token=riservato.\nerror:   Response status code does not indicate success: 401 (Unauthorized).", &feeds);
+    assert_eq!((p.len(), p[0].denied), (1, true));
+    assert!(!p[0].reason.contains("segreto") && !p[0].reason.contains("riservato"), "{}", p[0].reason);
+    let json = serde_json::to_string(&feeds[0]).unwrap();
+    assert!(!json.contains("segreto") && !json.contains("riservato") && json.contains("pkgs.example.org"), "{json}");
 }

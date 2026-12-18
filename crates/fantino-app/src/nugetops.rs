@@ -1,7 +1,7 @@
 //! Operazioni NuGet di Fantino (REQ-433 - REQ-435): al massimo una per progetto e mai insieme a una compilazione dello
 //! stesso progetto (REQ-434), fuori dal thread dell'interfaccia (REQ-496), con l'avanzamento mandato alla finestra man
 //! mano. Un progetto si riconosce dal percorso con cui è aperto, come per la compilazione.
-use crate::{App, buildops::Builds};
+use crate::App;
 use fantino_core::{
     nuget::{self, NugetError, Step, feeds::Feeds, refs::ProjectPackages},
     process::Cancel,
@@ -23,15 +23,45 @@ struct Running {
     cancel_asked: Option<u64>,
 }
 
+/// Lavoro che scrive nella cartella `obj` di un progetto (REQ-434).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Work {
+    Build,
+    Nuget,
+}
+
 #[derive(Default)]
 pub struct Nugets {
     projects: Mutex<HashMap<PathBuf, Running>>,
+    /// Progetti con una compilazione o un'operazione NuGet in corso: una sola per progetto.
+    reserved: Mutex<HashMap<PathBuf, Work>>,
+}
+
+/// Prenotazione di un progetto, che finisce quando si lascia.
+pub struct Reserved<'a> {
+    owner: &'a Nugets,
+    project: PathBuf,
+}
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        self.owner.reserved.lock().unwrap().remove(&self.project);
+    }
 }
 
 impl Nugets {
-    /// Nel progetto aperto con `project` è in corso un'operazione NuGet (REQ-434).
-    pub fn busy(&self, project: &Path) -> bool {
-        self.projects.lock().unwrap().get(project).is_some_and(|r| r.op.is_some())
+    /// Prenota il progetto aperto con `project` per `work`, se non c'è già una compilazione o un'operazione NuGet
+    /// (REQ-433, REQ-434): controllo e prenotazione avvengono insieme, così due richieste non partono entrambe.
+    pub fn reserve(&self, project: &Path, work: Work) -> Result<Reserved<'_>, &'static str> {
+        let mut all = self.reserved.lock().unwrap();
+        match all.get(project) {
+            Some(Work::Build) => Err("È in corso una compilazione"),
+            Some(Work::Nuget) => Err("È in corso un'operazione NuGet"),
+            None => {
+                all.insert(project.to_path_buf(), work);
+                Ok(Reserved { owner: self, project: project.to_path_buf() })
+            }
+        }
     }
 }
 
@@ -63,19 +93,13 @@ pub fn nuget_read(app: State<App>, project: PathBuf, root: PathBuf) -> Result<Ve
 /// `id`: numero della richiesta, per «Annulla».
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-pub fn nuget_run(app: State<App>, nugets: State<Nugets>, builds: State<Builds>, project: PathBuf, root: PathBuf, kind: Kind, prerelease: bool, id: u64, steps: Channel<Step>) -> Result<Done, NugetError> {
+pub fn nuget_run(app: State<App>, nugets: State<Nugets>, project: PathBuf, root: PathBuf, kind: Kind, prerelease: bool, id: u64, steps: Channel<Step>) -> Result<Done, NugetError> {
     let root = app.known(&root).map_err(|reason| NugetError::Failed { reason, details: String::new() })?;
-    let busy = |reason: &str| Err(NugetError::Failed { reason: reason.into(), details: String::new() });
-    if builds.busy(&project) {
-        return busy("È in corso una compilazione");
-    }
+    let _reserved = nugets.reserve(&project, Work::Nuget).map_err(|reason| NugetError::Failed { reason: reason.into(), details: String::new() })?;
     let cancel = Arc::new(Cancel::default());
     {
         let mut all = nugets.projects.lock().unwrap();
         let r = all.entry(project.clone()).or_default();
-        if r.op.is_some() {
-            return busy("È in corso un'operazione NuGet");
-        }
         r.op = Some((id, cancel.clone()));
         // «Annulla» è arrivato mentre la richiesta era in viaggio.
         if r.cancel_asked.take() == Some(id) {
@@ -84,7 +108,7 @@ pub fn nuget_run(app: State<App>, nugets: State<Nugets>, builds: State<Builds>, 
     }
     let started = Instant::now();
     let mut send = |s: Step| { let _ = steps.send(s); };
-    let result = nuget::prepare(&root, &project).and_then(|ctx| match kind {
+    let result = nuget::prepare(&root, &project, &cancel).and_then(|ctx| match kind {
         Kind::Restore => nuget::restore(&ctx, &cancel, &mut send),
         Kind::Check => nuget::check(&ctx, prerelease, &cancel, &mut send),
     });
@@ -116,5 +140,35 @@ pub fn nuget_cancel(nugets: State<Nugets>, project: PathBuf, id: u64) {
 #[tauri::command(async)]
 pub fn nuget_feeds(app: State<App>, project: PathBuf, root: PathBuf) -> Result<Feeds, NugetError> {
     let root = app.known(&root).map_err(|reason| NugetError::Failed { reason, details: String::new() })?;
-    nuget::describe_feeds(&nuget::prepare(&root, &project)?)
+    nuget::describe_feeds(&nuget::prepare(&root, &project, &Cancel::default())?)
+}
+
+/// REQ-434: compilazione e operazione NuGet dello stesso progetto si escludono; da prenotazioni prese insieme da più
+/// thread ne riesce una sola.
+#[test]
+fn one_reservation_per_project() {
+    let nugets = Nugets::default();
+    let (a, b) = (Path::new("a.slnx"), Path::new("b.slnx"));
+    let build = nugets.reserve(a, Work::Build).unwrap();
+    assert_eq!(nugets.reserve(a, Work::Nuget).err(), Some("È in corso una compilazione"));
+    let other = nugets.reserve(b, Work::Nuget).unwrap();
+    assert_eq!(nugets.reserve(b, Work::Build).err(), Some("È in corso un'operazione NuGet"));
+    drop((build, other));
+    // Tutti provano insieme e chi riesce tiene la prenotazione finché tutti hanno provato.
+    let taken = std::sync::atomic::AtomicUsize::new(0);
+    let (start, end) = (std::sync::Barrier::new(8), std::sync::Barrier::new(8));
+    std::thread::scope(|s| {
+        for i in 0..8 {
+            let (nugets, taken, start, end) = (&nugets, &taken, &start, &end);
+            s.spawn(move || {
+                start.wait();
+                let r = nugets.reserve(a, if i % 2 == 0 { Work::Build } else { Work::Nuget });
+                if r.is_ok() {
+                    taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                end.wait();
+            });
+        }
+    });
+    assert_eq!(taken.into_inner(), 1);
 }

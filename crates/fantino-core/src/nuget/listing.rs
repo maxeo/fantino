@@ -44,9 +44,18 @@ pub struct ListedProject {
     pub frameworks: Vec<Framework>,
 }
 
+/// Errore di un solo progetto .NET: gli altri sono elencati lo stesso.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProjectProblem {
+    /// File del progetto come in `refs`.
+    pub file: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Listing {
     pub projects: Vec<ListedProject>,
+    pub problems: Vec<ProjectProblem>,
 }
 
 /// Cosa aggiunge un comando all'elenco di base.
@@ -149,7 +158,7 @@ fn relative(root: &Path, path: &str) -> String {
 }
 
 /// Legge il JSON di un comando; un problema di livello `error` che non riguarda un solo progetto, o senza progetti
-/// elencati, è il motivo dell'errore.
+/// elencati, è il motivo dell'errore. Gli errori dei singoli progetti restano nell'elenco.
 pub fn parse(text: &str, root: &Path) -> Result<Listing, String> {
     let start = text.find('{').ok_or_else(|| text.trim().to_string())?;
     let raw: RawReport = serde_json::from_str(&text[start..]).map_err(|_| text.trim().to_string())?;
@@ -157,6 +166,10 @@ pub fn parse(text: &str, root: &Path) -> Result<Listing, String> {
     if let Some(p) = errors.clone().find(|p| p.project.is_none()).or_else(|| errors.next().filter(|_| raw.projects.is_empty())) {
         return Err(p.text.clone());
     }
+    let problems = raw.problems.iter()
+        .filter(|p| p.level.eq_ignore_ascii_case("error"))
+        .filter_map(|p| Some(ProjectProblem { file: relative(root, p.project.as_deref()?), text: p.text.trim().to_string() }))
+        .collect();
     let projects = raw.projects.into_iter().map(|p| ListedProject {
         file: relative(root, &p.path),
         frameworks: p.frameworks.into_iter().map(|f| Framework {
@@ -165,15 +178,33 @@ pub fn parse(text: &str, root: &Path) -> Result<Listing, String> {
             transitive: f.transitive_packages.into_iter().filter_map(listed).collect(),
         }).collect(),
     }).collect();
-    Ok(Listing { projects })
+    Ok(Listing { projects, problems })
 }
 
 fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
-/// Aggiunge a `base` ciò che dice il comando `kind`, per gli stessi progetti, framework e pacchetti.
+/// Toglie le versioni più recenti che sono pre-release: con `--outdated` senza `--include-prerelease` il .NET SDK le
+/// propone lo stesso se la versione risolta è una pre-release (REQ-447).
+pub fn stable_only(listing: &mut Listing) {
+    for f in listing.projects.iter_mut().flat_map(|p| p.frameworks.iter_mut()) {
+        for p in f.top.iter_mut().chain(f.transitive.iter_mut()) {
+            if p.latest.as_ref().is_some_and(|l| l.contains('-')) {
+                p.latest = None;
+            }
+        }
+    }
+}
+
+/// Aggiunge a `base` ciò che dice il comando `kind`, per gli stessi progetti, framework e pacchetti, e gli errori dei
+/// singoli progetti.
 pub fn merge(base: &mut Listing, extra: Listing, kind: Kind) {
+    for p in extra.problems {
+        if !base.problems.contains(&p) {
+            base.problems.push(p);
+        }
+    }
     for project in extra.projects {
         let Some(target) = base.projects.iter_mut().find(|p| same(&p.file, &project.file)) else { continue };
         for framework in project.frameworks {
