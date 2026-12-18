@@ -162,7 +162,7 @@ impl Index {
 }
 
 /// Ogni quante occorrenze di un file si controlla l'annullamento (REQ-570).
-const CHECK: usize = 256;
+const CHECK: usize = 64;
 
 /// Vero se il risultato `c` è il simbolo: una sua parte o, per un tipo, un suo costruttore (REQ-568).
 fn belongs(r: &Resolver, c: D, sym: &[D]) -> bool {

@@ -125,6 +125,9 @@ impl Ctx<'_, '_> {
         let Some(o) = self.enclosing(i, "[", "]") else { return false };
         let before = o.checked_sub(1).and_then(|p| self.t(p));
         let section = before.is_none_or(|b| ["{", "}", ";", "]", "(", ",", ")"].contains(&b.t) && b.k == super::lex::K::Punct) && !before.is_some_and(|b| b.is(")"));
+        // Dopo `(` o `,` un attributo precede il parametro che decora; `F([a, b])` è un'espressione di raccolta.
+        let close = super::lex::matching(&self.s.toks, o);
+        let section = section && (before.is_none_or(|b| !b.is("(") && !b.is(",")) || self.t(close + 1).is_none_or(|t| t.k != super::lex::K::Punct || t.is("[")));
         let head = self.is(i - 1, "[") || self.is(i - 1, ",") && self.enclosing(i, "(", ")").is_none_or(|p| p < o) || self.is(i - 1, ":") && i >= 3 && self.is(i - 3, "[");
         section && head && (self.is(i + 1, "]") || self.is(i + 1, "(") || self.is(i + 1, ","))
     }

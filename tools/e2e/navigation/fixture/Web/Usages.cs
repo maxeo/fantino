@@ -17,3 +17,15 @@ public class Ticket
     public Ticket(int n) { } // utilizzi Ticket: certo Web/Usages.cs:18
     Ticket Copy() => new Ticket(1);
 }
+
+public class Chain
+{
+    Chain Add<T, U>() => this;
+    void Use() { var c = new Chain().Add<Order, Ticket>(), d = c; } // vai Ticket: certo Web/Usages.cs:15
+}
+
+public class Lists
+{
+    static int First => 1;
+    List<int> All() => new List<int>([First, 2]); // vai First: certo Web/Usages.cs:29
+}

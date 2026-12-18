@@ -102,13 +102,21 @@ impl<'a> Scan<'_, 'a> {
         if self.is(k, "(") { matching(self.toks, k) + 1 } else { k }
     }
 
-    /// Fine di un'espressione: `;` o una parentesi chiusa senza la sua aperta; con `comma` anche `,`.
+    /// Fine di un'espressione: `;` o una parentesi chiusa senza la sua aperta; con `comma` anche `,`. Le virgole degli
+    /// argomenti di tipo di una chiamata, come in `Aggiungi<A, B>()`, non chiudono l'espressione: come per il
+    /// compilatore, `<` dopo un nome apre argomenti di tipo se la `>` che lo chiude è seguita da `(`.
     fn expr_end(&self, mut i: usize, limit: usize, comma: bool) -> usize {
         while i < limit {
             let t = &self.toks[i];
             if t.k == K::Punct {
                 match t.t {
                     ";" => return i,
+                    "<" if i > 0 && self.ident(i - 1) => {
+                        if let Some(e) = super::typ::type_args(self.toks, i).filter(|&e| e < limit && self.is(e, "(")) {
+                            i = e;
+                            continue;
+                        }
+                    }
                     "," if comma => return i,
                     "(" | "[" | "{" => {
                         i = matching(self.toks, i) + 1;
