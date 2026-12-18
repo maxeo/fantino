@@ -63,13 +63,18 @@ pub(crate) const R_IF: &str = "Dichiarato in più rami di #if";
 pub(crate) struct Resolver<'i> {
     pub idx: &'i Index,
     usings: RefCell<HashMap<u32, Rc<Vec<IUsing>>>>,
+    /// Parametri di tipo e parametri dichiarati direttamente in una dichiarazione, letti una volta: cercarli tra tutti i
+    /// figli di un tipo con migliaia di membri a ogni nome renderebbe la ricerca degli utilizzi quadratica (REQ-591).
+    params: RefCell<HashMap<D, Rc<Vec<D>>>>,
+    /// Figli di una dichiarazione per nome, letti una volta, per lo stesso motivo.
+    kids: RefCell<HashMap<D, Rc<HashMap<u32, Vec<D>>>>>,
     /// Vero mentre si risolve la parte destra di un alias, che non vede gli alias del file: `using A = A;` è valido.
     in_alias: Cell<bool>,
 }
 
 impl<'i> Resolver<'i> {
     pub fn new(idx: &'i Index) -> Self {
-        Resolver { idx, usings: RefCell::default(), in_alias: Cell::new(false) }
+        Resolver { idx, usings: RefCell::default(), params: RefCell::default(), kids: RefCell::default(), in_alias: Cell::new(false) }
     }
 
     pub fn decl(&self, d: D) -> &'i IDecl {
@@ -160,6 +165,32 @@ impl<'i> Resolver<'i> {
         (d.1 + 1..x.end.min(f.decls.len() as u32)).filter(move |&i| f.decls[i as usize].parent == d.1).map(move |i| (d.0, i))
     }
 
+    /// Figli di `d` che sono parametri di tipo o parametri.
+    pub fn params_of(&self, d: D) -> Rc<Vec<D>> {
+        if let Some(v) = self.params.borrow().get(&d) {
+            return v.clone();
+        }
+        let v: Rc<Vec<D>> = Rc::new(self.children(d).filter(|&c| matches!(self.decl(c).kind, Kind::TypeParameter | Kind::Parameter)).collect());
+        self.params.borrow_mut().insert(d, v.clone());
+        v
+    }
+
+    /// Figli di `d` con un nome, nell'ordine delle dichiarazioni.
+    pub fn children_named(&self, d: D, name: &str) -> Vec<D> {
+        let Some(sym) = self.idx.strs.find(name) else { return vec![] };
+        let cached = self.kids.borrow().get(&d).cloned();
+        let kids = cached.unwrap_or_else(|| {
+            let mut by: HashMap<u32, Vec<D>> = HashMap::new();
+            for c in self.children(d) {
+                by.entry(self.decl(c).name).or_default().push(c);
+            }
+            let by = Rc::new(by);
+            self.kids.borrow_mut().insert(d, by.clone());
+            by
+        });
+        kids.get(&sym).cloned().unwrap_or_default()
+    }
+
     /// `using` che valgono in un file: del file, globali del progetto, del file di progetto e, per i file Razor, degli
     /// `_Imports.razor` della cartella e di quelle superiori fino al progetto (REQ-538, REQ-542).
     pub fn usings(&self, file: u32) -> Rc<Vec<IUsing>> {
@@ -220,7 +251,7 @@ impl<'i> Resolver<'i> {
         let owners = scope.member.into_iter().chain(scope.chain.iter().copied());
         for o in owners {
             for p in self.parts(o) {
-                if let Some(c) = self.children(p).find(|&c| self.decl(c).kind == Kind::TypeParameter && self.name(c) == name) {
+                if let Some(&c) = self.params_of(p).iter().find(|&&c| self.decl(c).kind == Kind::TypeParameter && self.name(c) == name) {
                     return Some(c);
                 }
             }

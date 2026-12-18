@@ -7,6 +7,7 @@ pub mod csproj;
 pub mod discard;
 pub mod document;
 pub mod entries;
+mod excerpt;
 pub mod files;
 pub mod git;
 pub mod history;

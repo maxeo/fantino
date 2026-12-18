@@ -293,9 +293,9 @@ impl Resolver<'_> {
         for _ in 0..16 {
             let mut found = vec![];
             for &t in &level {
-                for c in self.children(t) {
+                for c in self.children_named(t, name) {
                     let x = self.decl(c);
-                    if self.s(x.name) == name && x.kind != Kind::TypeParameter && (first || x.mods & m::PRIVATE == 0 || x.kind == Kind::Parameter) {
+                    if x.kind != Kind::TypeParameter && (first || x.mods & m::PRIVATE == 0 || x.kind == Kind::Parameter) {
                         // I parametri del costruttore primario si cercano a parte (REQ-537, passo 3).
                         if x.kind != Kind::Parameter {
                             found.push(c);

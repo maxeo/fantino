@@ -1,6 +1,7 @@
 //! Lettura di un file per l'indice: dal testo alla forma compatta, senza toccare l'indice (si fa in parallelo).
 use super::intern::hash;
-use super::lex::{K, tokens};
+use super::build::Cancel;
+use super::lex::{K, Lexer};
 use super::project::{self, ProjectFile};
 use super::razor::{self, RazorInfo};
 use super::syntax::{Decl, Parser, Syntax, Using};
@@ -102,15 +103,35 @@ pub(crate) fn text_hash(text: &str) -> u64 {
 
 /// Struttura di un file C# o Razor dal suo testo.
 pub(crate) fn syntax<'a>(rel: &str, lang: Lang, text: &'a str) -> (Syntax<'a>, Option<RazorInfo>) {
-    match lang {
+    fn never() -> bool {
+        false
+    }
+    syntax_until(rel, lang, text, &never).expect("senza annullamento la lettura finisce")
+}
+
+/// Come `syntax`, ma la lettura dei token si ferma con `stop` (REQ-570): allora il risultato è `None`.
+pub(crate) fn syntax_until<'a>(rel: &str, lang: Lang, text: &'a str, stop: Cancel<'a>) -> Option<(Syntax<'a>, Option<RazorInfo>)> {
+    let out = match lang {
         Lang::Razor | Lang::Cshtml => {
             let name = rel.rsplit('/').next().unwrap_or(rel);
             let stem = name.split('.').next().unwrap_or(name);
-            let (s, info) = razor::parse(text, stem, lang == Lang::Razor);
+            let (s, info) = razor::parse_until(text, stem, lang == Lang::Razor, Some(stop));
             (s, Some(info))
         }
-        _ => (Parser::new(tokens(text)).file(), None),
-    }
+        _ => {
+            let mut l = Lexer::new(text);
+            l.stop = Some(stop);
+            let mut toks = Vec::with_capacity(text.len() / 5);
+            while let Some(t) = l.next_tok() {
+                toks.push(t);
+            }
+            if stop() {
+                return None;
+            }
+            (Parser::new(toks).file(), None)
+        }
+    };
+    (!stop()).then_some(out)
 }
 
 /// Nomi usati nel file, come hash ordinati: bastano per sapere in quali file cercare gli utilizzi (REQ-568).

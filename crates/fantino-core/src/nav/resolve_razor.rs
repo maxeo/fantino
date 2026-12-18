@@ -139,7 +139,7 @@ impl Ctx<'_, '_> {
         if types.is_empty() {
             return Hit::None(format!("Nessun parametro {name} in {}", tag.name));
         }
-        let tp: Vec<D> = types.iter().flat_map(|&t| r.parts(t)).flat_map(|p| r.children(p).collect::<Vec<_>>()).filter(|&c| r.decl(c).kind == Kind::TypeParameter && r.name(c) == name).collect();
+        let tp: Vec<D> = types.iter().flat_map(|&t| r.parts(t)).flat_map(|p| r.params_of(p).to_vec()).filter(|&c| r.decl(c).kind == Kind::TypeParameter && r.name(c) == name).collect();
         if !tp.is_empty() {
             return Hit::Decls(Found { cands: tp, certain: comp.certain, reason: comp.reason.clone() });
         }
@@ -160,19 +160,12 @@ impl Ctx<'_, '_> {
     /// Nome di tag o di attributo di componente nel byte `off`, se c'è.
     pub fn at_razor(&self, off: u32) -> Option<(At, String, u32)> {
         let info = self.razor?;
-        for (ti, tag) in info.tags.iter().enumerate() {
-            let len = tag.name.len() as u32;
-            let on = |p: u32| p != NONE && p <= off && off <= p + len;
-            if on(tag.pos) || on(tag.close) {
-                let start = if on(tag.pos) { tag.pos } else { tag.close };
-                return Some((At::Hit(self.tag_component(info, ti)), tag.name.clone(), start));
-            }
-            for a in &tag.attrs {
-                if a.pos <= off && off <= a.pos + a.name.len() as u32 {
-                    return Some((At::Hit(self.tag_attribute(info, ti, &a.name)), a.name.clone(), a.pos));
-                }
-            }
+        let (ti, slot, start) = self.tag_name_at(off)?;
+        let (ti, tag) = (ti as usize, &info.tags[ti as usize]);
+        if slot == 0 {
+            return Some((At::Hit(self.tag_component(info, ti)), tag.name.clone(), start));
         }
-        None
+        let a = &tag.attrs[slot as usize - 1];
+        Some((At::Hit(self.tag_attribute(info, ti, &a.name)), a.name.clone(), a.pos))
     }
 }

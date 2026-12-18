@@ -65,7 +65,7 @@ impl Ctx<'_, '_> {
             }
         }
         for &t in &scope.chain {
-            let p: Vec<D> = r.parts(t).into_iter().flat_map(|p| r.children(p).collect::<Vec<_>>()).filter(|&c| r.decl(c).kind == Kind::Parameter && r.name(c) == name).collect();
+            let p: Vec<D> = r.parts(t).into_iter().flat_map(|p| r.params_of(p).to_vec()).filter(|&c| r.decl(c).kind == Kind::Parameter && r.name(c) == name).collect();
             if !p.is_empty() {
                 return Hit::Decls(Found::certain(p));
             }

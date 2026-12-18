@@ -3,7 +3,7 @@
 use super::ctx::Ctx;
 use super::eval::Hit;
 use super::lookup::{D, Found, Ty};
-use super::syntax::{Kind, NONE};
+use super::syntax::Kind;
 use super::typ::{generic_in_expr, parse_type, text, type_args};
 
 /// Esito per un token.
@@ -83,7 +83,7 @@ impl Ctx<'_, '_> {
         }
         // Intestazione di un tipo: basi e vincoli.
         let iu = i as u32;
-        if self.s.decls.iter().any(|d| d.kind.is_type() && d.tok != NONE && d.tok < iu && d.body.0 != NONE && iu < d.body.0 && self.after_colon(d.tok as usize, i)) {
+        if self.headers.at(iu).into_iter().any(|k| self.after_colon(self.s.decls[k as usize].tok as usize, i)) {
             return true;
         }
         // Vincoli `where T : Tipo` di un metodo.
@@ -178,8 +178,8 @@ impl Ctx<'_, '_> {
             if let Some(l) = self.local(new - 2, name).filter(|l| l.tok as usize == new - 2) {
                 return l.ty.as_ref().map(|t| vec![self.r.resolve_text(t, scope)]);
             }
-            if let Some(d) = self.s.decls.iter().position(|d| d.tok as usize == new - 2) {
-                return Some(vec![self.member_type((self.file, d as u32))]);
+            if let Some(d) = self.decl_at(new as u32 - 2) {
+                return Some(vec![self.member_type((self.file, d))]);
             }
         }
         None
@@ -204,10 +204,10 @@ impl Ctx<'_, '_> {
                 return hit;
             }
         }
-        if let Some(d) = self.s.decls.iter().position(|d| d.tok == iu) {
-            return At::Decl((self.file, d as u32));
+        if let Some(d) = self.decl_at(iu) {
+            return At::Decl((self.file, d));
         }
-        if self.locals.iter().any(|l| l.tok == iu) {
+        if self.local_of(iu).is_some() {
             return At::LocalDecl(iu);
         }
         let name = self.s.toks[i].t;
@@ -449,37 +449,26 @@ impl Ctx<'_, '_> {
     /// Token dentro il valore di un attributo di componente senza `@`: è codice solo se il parametro non è `string`
     /// (REQ-541); per un parametro di tipo generico il valore è un tipo.
     fn attribute_value(&self, info: &super::razor::RazorInfo, i: usize) -> Option<At> {
-        let pos = self.s.toks[i].s;
-        for (ti, tag) in info.tags.iter().enumerate() {
-            for a in &tag.attrs {
-                let Some((vs, ve)) = a.value else { continue };
-                if pos < vs || pos >= ve {
-                    continue;
-                }
-                let param = self.tag_attribute(info, ti, &a.name);
-                let msg = || At::Hit(Hit::None("La navigazione vale solo per il codice C# e Razor".into()));
-                let Hit::Decls(f) = param else { return Some(msg()) };
-                let r = self.r;
-                if f.cands.iter().any(|&d| r.decl(d).kind == Kind::TypeParameter) {
-                    // `TItem="Spazio.Tipo"`: dopo il punto il tipo qualificato si risolve come gli altri.
-                    if i > 0 && self.is(i - 1, ".") {
-                        return None;
-                    }
-                    let scope = self.scope_at(i);
-                    let found = r.find_types(self.s.toks[i].t, self.generic_arity(i), &scope);
-                    return Some(At::Hit(if found.is_empty() { Hit::absent(self.s.toks[i].t) } else { Hit::Decls(found) }));
-                }
-                let text = |d: D| {
-                    let ty = r.s(r.decl(d).ty).trim_end_matches('?');
-                    matches!(ty.strip_prefix("global::").unwrap_or(ty), "string" | "System.String")
-                };
-                if f.cands.iter().all(|&d| text(d)) {
-                    return Some(msg());
-                }
+        // Il primo attributo il cui valore contiene il token decide.
+        let (ti, k) = self.value_at(self.s.toks[i].s)?;
+        let param = self.tag_attribute(info, ti, &info.tags[ti].attrs[k].name);
+        let msg = || At::Hit(Hit::None("La navigazione vale solo per il codice C# e Razor".into()));
+        let Hit::Decls(f) = param else { return Some(msg()) };
+        let r = self.r;
+        if f.cands.iter().any(|&d| r.decl(d).kind == Kind::TypeParameter) {
+            // `TItem="Spazio.Tipo"`: dopo il punto il tipo qualificato si risolve come gli altri.
+            if i > 0 && self.is(i - 1, ".") {
                 return None;
             }
+            let scope = self.scope_at(i);
+            let found = r.find_types(self.s.toks[i].t, self.generic_arity(i), &scope);
+            return Some(At::Hit(if found.is_empty() { Hit::absent(self.s.toks[i].t) } else { Hit::Decls(found) }));
         }
-        None
+        let text = |d: D| {
+            let ty = r.s(r.decl(d).ty).trim_end_matches('?');
+            matches!(ty.strip_prefix("global::").unwrap_or(ty), "string" | "System.String")
+        };
+        f.cands.iter().all(|&d| text(d)).then(msg)
     }
 }
 

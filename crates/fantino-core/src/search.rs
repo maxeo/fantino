@@ -1,4 +1,5 @@
 //! Ricerca nel testo di tutta la repo, con il motore di ripgrep.
+use crate::excerpt::excerpt;
 use crate::files::{relative, resolve, skipped};
 use grep_matcher::Matcher;
 use grep_regex::RegexMatcherBuilder;
@@ -13,10 +14,6 @@ use std::{
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
 };
-
-const MAX_TEXT: usize = 300;
-/// Caratteri lasciati prima della parte trovata quando la riga va tagliata per mostrarla.
-const CONTEXT: usize = 30;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -45,46 +42,6 @@ pub struct Hit {
     pub text: String,
     /// Parte trovata dentro `text`, in unità UTF-16 come le stringhe dell'interfaccia (REQ-145).
     pub mark: Option<[usize; 2]>,
-}
-
-/// Prima riga non vuota di `block`, senza spazi ai lati, e parte trovata `found` (byte di `block`) dentro di essa.
-/// Una riga lunga si taglia a `MAX_TEXT` caratteri; se la parte trovata resterebbe fuori, la riga mostrata parte poco
-/// prima di essa, preceduta da «…».
-pub(crate) fn excerpt(block: &str, found: Option<std::ops::Range<usize>>) -> (String, Option<[usize; 2]>) {
-    let mut offset = 0;
-    let mut first = ("", 0);
-    for line in block.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            first = (trimmed, offset + line.len() - line.trim_start().len());
-            break;
-        }
-        offset += line.len();
-    }
-    let (line, start) = first;
-    // Parte trovata in caratteri della riga, se cade almeno in parte su di essa.
-    let chars = |byte: usize| line[..byte].chars().count();
-    let part = found
-        .map(|f| (f.start.clamp(start, start + line.len()) - start, f.end.clamp(start, start + line.len()) - start))
-        .filter(|&(a, b)| a < b && line.is_char_boundary(a) && line.is_char_boundary(b))
-        .map(|(a, b)| (chars(a), chars(b)));
-    let skip = match part {
-        Some((a, b)) if b > MAX_TEXT && a > CONTEXT => a - CONTEXT,
-        _ => 0,
-    };
-    let mut text = String::new();
-    if skip > 0 {
-        text.push('…');
-    }
-    let room = MAX_TEXT - usize::from(skip > 0);
-    text.extend(line.chars().skip(skip).take(room));
-    let mark = part.and_then(|(a, b)| {
-        let shift = usize::from(skip > 0);
-        let (a, b) = (a - skip + shift, (b - skip).min(room) + shift);
-        let utf16 = |n: usize| text.chars().take(n).map(char::len_utf16).sum::<usize>();
-        (a < b).then(|| [utf16(a), utf16(b)])
-    });
-    (text, mark)
 }
 
 /// Pattern da cercare e se può occupare più righe. Un a capo nel testo trova sia CRLF sia LF.
@@ -292,6 +249,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::excerpt::{CONTEXT, MAX_TEXT};
     use std::sync::Mutex;
 
     #[test]

@@ -1,5 +1,6 @@
 //! Variabili locali, parametri, funzioni locali e variabili delle lambda, dei pattern e delle query, con il tratto di
 //! codice in cui sono visibili (REQ-537, passo 1). Si leggono solo per il file su cui si lavora.
+use super::build::{Cancel, STOP_EVERY};
 use super::lex::{K, Tok, matching};
 use super::syntax::{Kind, NONE, Syntax};
 use super::typ::{parse_type, text};
@@ -21,12 +22,24 @@ pub(crate) struct Local {
 struct Scan<'s, 'a> {
     toks: &'s [Tok<'a>],
     out: Vec<Local>,
+    /// Annullamento, controllato ogni `STOP_EVERY` passi; quando è vero la lettura smette (REQ-570).
+    stop: Option<Cancel<'s>>,
+    steps: u32,
+    stopped: bool,
 }
 
 /// Locali di tutti i corpi del file.
 pub(crate) fn locals(s: &Syntax) -> Vec<Local> {
-    let mut sc = Scan { toks: &s.toks, out: vec![] };
+    locals_until(s, None).expect("senza annullamento la lettura finisce")
+}
+
+/// Come `locals`; `None` se `stop` diventa vero durante la lettura.
+pub(crate) fn locals_until<'s>(s: &'s Syntax, stop: Option<Cancel<'s>>) -> Option<Vec<Local>> {
+    let mut sc = Scan { toks: &s.toks, out: vec![], stop, steps: 0, stopped: false };
     for b in &s.bodies {
+        if sc.stopped {
+            return None;
+        }
         let (from, to) = (b.from as usize, (b.to as usize).min(s.toks.len()));
         if b.owner != NONE {
             let d = &s.decls[b.owner as usize];
@@ -44,7 +57,7 @@ pub(crate) fn locals(s: &Syntax) -> Vec<Local> {
         }
         sc.block(from, to);
     }
-    sc.out
+    (!sc.stopped).then_some(sc.out)
 }
 
 impl<'a> Scan<'_, 'a> {
@@ -163,6 +176,13 @@ impl<'a> Scan<'_, 'a> {
         let mut i = from;
         let mut start = true;
         while i < to {
+            self.steps += 1;
+            if self.steps % STOP_EVERY == 0 && self.stop.is_some_and(|stop| stop()) {
+                self.stopped = true;
+            }
+            if self.stopped {
+                return;
+            }
             while blocks.len() > 1 && i >= blocks.last().unwrap().0 {
                 blocks.pop();
             }

@@ -1,5 +1,6 @@
 //! Lettura di un file Razor con le stesse regole della colorazione (REQ-117, `ui/src/editor/razor.ts`): markup, tag,
 //! attributi, commenti e parti C# (REQ-541). Le parti C# diventano token con la loro posizione reale; il markup no.
+use super::build::{Cancel, STOP_EVERY};
 use super::lex::{K, Lexer, Tok};
 use super::syntax::NONE;
 
@@ -49,6 +50,9 @@ pub(crate) struct Scan<'a> {
     depth: u32,
     /// Ultimo `*@` del testo: un `@*` dopo non si chiude, senza cercarlo ogni volta.
     pub last_close: Option<usize>,
+    /// Annullamento (REQ-570): lo controllano i lexer delle parti C# e il ciclo del markup.
+    pub stop: Option<Cancel<'a>>,
+    steps: u32,
 }
 
 /// Livelli di blocchi annidati letti come codice; oltre, il blocco si salta fino alla graffa che lo chiude, così la
@@ -69,7 +73,12 @@ fn word_at(s: &str) -> &str {
 
 impl<'a> Scan<'a> {
     pub fn new(src: &'a str, cshtml: bool) -> Self {
-        Scan { src, pos: 0, members: vec![], render: vec![], tags: vec![], head: vec![], directives: vec![], open: vec![], to: To::Render, cshtml, depth: 0, last_close: src.rfind("*@") }
+        Scan { src, pos: 0, members: vec![], render: vec![], tags: vec![], head: vec![], directives: vec![], open: vec![], to: To::Render, cshtml, depth: 0, last_close: src.rfind("*@"), stop: None, steps: 0 }
+    }
+
+    /// Lo stesso lettore, che si ferma con `stop`.
+    pub fn until(self, stop: Option<Cancel<'a>>) -> Self {
+        Scan { stop, ..self }
     }
 
     fn rest(&self) -> &'a str {
@@ -95,6 +104,11 @@ impl<'a> Scan<'a> {
     fn markup(&mut self, inner: bool) {
         let mut nest = 0i32;
         while self.pos < self.src.len() {
+            self.steps += 1;
+            if self.steps % STOP_EVERY == 0 && self.stop.is_some_and(|stop| stop()) {
+                self.pos = self.src.len();
+                return;
+            }
             let r = self.rest();
             if r.starts_with("<!--") {
                 self.pos += r.find("-->").map_or(r.len(), |i| i + 3);
@@ -170,7 +184,9 @@ impl<'a> Scan<'a> {
     }
 
     fn lexer(&self) -> Lexer<'a> {
-        Lexer::at(self.src, self.pos)
+        let mut l = Lexer::at(self.src, self.pos);
+        l.stop = self.stop;
+        l
     }
 
     /// `@nome.membro(argomenti)[indice]`, senza spazi fuori dalle parentesi.

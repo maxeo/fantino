@@ -1,4 +1,5 @@
 //! Comandi di navigazione sull'indice: dichiarazione (REQ-560), con il testo delle schede non salvate (REQ-515).
+use super::build::Cancel;
 use super::ctx::Ctx;
 use super::eval::Hit;
 use super::file::{self, Lang, State};
@@ -14,6 +15,8 @@ use std::collections::HashMap;
 pub type Unsaved = HashMap<String, String>;
 
 pub(crate) const NOT_CODE: &str = "La navigazione vale solo per il codice C# e Razor";
+/// Esito di una richiesta fermata: lo stesso testo dell'app, che l'interfaccia non mostra (REQ-570).
+pub(crate) const CANCELLED: &str = "Richiesta annullata";
 /// Parole chiave contestuali di C#: sono nomi solo dove qualcosa le dichiara (REQ-523).
 const CONTEXTUAL: &[&str] = &[
     "add", "allows", "alias", "and", "args", "ascending", "async", "await", "by", "descending", "dynamic", "equals",
@@ -78,6 +81,14 @@ impl Index {
     where
         R: From<Lookup>,
     {
+        self.with_file_until(path, line, column, unsaved, &|| false, f)
+    }
+
+    /// Come `with_file`; se `cancel` diventa vero mentre si legge il file l'esito è `CANCELLED` (REQ-570).
+    pub(crate) fn with_file_until<R>(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, cancel: Cancel, f: impl FnOnce(&Ctx, &Texts, u32) -> R) -> R
+    where
+        R: From<Lookup>,
+    {
         let Some(lang) = Lang::of(path).filter(|l| matches!(l, Lang::Cs | Lang::Razor | Lang::Cshtml)) else { return Lookup::none(NOT_CODE).into() };
         let Some(fi) = self.file(path) else { return Lookup::none(NOT_CODE).into() };
         match self.files[fi as usize].state {
@@ -88,9 +99,9 @@ impl Index {
         let texts = Texts::new(self, unsaved);
         let Some(text) = texts.get(path) else { return Lookup::none("File non leggibile per la navigazione").into() };
         let Some(off) = offset(&text, line, column) else { return Lookup::none(NOT_CODE).into() };
-        let (syntax, info) = file::syntax(path, lang, &text);
+        let Some((syntax, info)) = file::syntax_until(path, lang, &text, cancel) else { return Lookup::none(CANCELLED).into() };
         let r = Resolver::new(self);
-        let cx = Ctx::new(&r, fi, &text, &syntax, info.as_ref());
+        let Some(cx) = Ctx::new(&r, fi, &text, &syntax, info.as_ref(), Some(cancel)).filter(|_| !cancel()) else { return Lookup::none(CANCELLED).into() };
         f(&cx, &texts, off as u32)
     }
 }
@@ -147,7 +158,7 @@ impl Ctx<'_, '_> {
 
     pub(crate) fn local_target(&self, texts: &Texts, tok: u32, certain: bool) -> Target {
         let r = self.r;
-        let l = self.locals.iter().find(|l| l.tok == tok);
+        let l = self.local_of(tok);
         let kind = l.map_or(Kind::Local, |l| l.kind);
         let t = self.s.toks[tok as usize];
         let path = &r.idx.files[self.file as usize].path;

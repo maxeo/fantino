@@ -40,7 +40,8 @@ impl Usages {
     }
 }
 
-/// Punto di partenza: utilizzi già trovati (variabile locale), dichiarazioni da cercare, oppure un esito da mostrare.
+/// Punto di partenza: utilizzi già trovati e mandati (variabile locale), dichiarazioni da cercare, oppure un esito da
+/// mostrare.
 enum Start {
     Done(Usages),
     Search(Vec<D>),
@@ -56,17 +57,15 @@ impl From<Lookup> for Start {
 impl Index {
     /// Utilizzi del simbolo in riga e colonna (REQ-567). Su un uso si cerca prima la dichiarazione: se non è certa
     /// si restituisce `Err` con le dichiarazioni possibili, e la ricerca riparte da quella scelta.
-    /// `found` riceve un elenco vuoto quando la ricerca nei file comincia, poi le righe man mano, file per file
-    /// (REQ-570); `cancel` ferma la ricerca e si controlla dopo ogni file, dopo la lettura di ogni file e ogni
-    /// `CHECK` occorrenze dentro un file.
+    /// `found` riceve un elenco vuoto quando la ricerca comincia, poi le righe man mano, file per file (REQ-570).
+    /// `cancel` ferma la ricerca: si controlla nella lettura di ogni file, ogni `STOP_EVERY` token, dopo il suo
+    /// contesto, nella raccolta delle occorrenze e ogni `CHECK` occorrenze; fermata durante la lettura del file di
+    /// partenza, la ricerca dà `CANCELLED`.
     pub fn usages(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Result<Usages, Lookup> {
         let view = self.view(unsaved, path);
-        let start = view.with_file(path, line, column, unsaved, |cx, texts, off| cx.start(texts, off, cancel));
+        let start = view.with_file_until(path, line, column, unsaved, cancel, |cx, texts, off| cx.start(texts, off, cancel, found));
         let sym = match start {
-            Start::Done(u) => {
-                found(&u.targets);
-                return Ok(u);
-            }
+            Start::Done(u) => return Ok(u),
             Start::Fail(l) => return Err(l),
             Start::Search(sym) => sym,
         };
@@ -126,13 +125,18 @@ impl Index {
         let f = &self.files[fi as usize];
         let texts = Texts::new(self, unsaved);
         let Some(text) = texts.get(&f.path) else { return vec![] };
-        let (syntax, info) = file::syntax(&f.path, f.lang, &text);
-        let cx = Ctx::new(r, fi, &text, &syntax, info.as_ref());
-        if cancel() {
-            return vec![];
-        }
+        let Some((syntax, info)) = file::syntax_until(&f.path, f.lang, &text, cancel) else { return vec![] };
+        let Some(cx) = Ctx::new(r, fi, &text, &syntax, info.as_ref(), Some(cancel)).filter(|_| !cancel()) else { return vec![] };
         let is = |s: &str| names.iter().any(|n| n == s);
-        let mut offs: Vec<u32> = syntax.toks.iter().filter(|t| t.k == K::Ident && !t.synth() && is(t.t.trim_start_matches('@'))).map(|t| t.s).collect();
+        let mut offs: Vec<u32> = vec![];
+        for (k, t) in syntax.toks.iter().enumerate() {
+            if k % SCAN == SCAN - 1 && cancel() {
+                return vec![];
+            }
+            if t.k == K::Ident && !t.synth() && is(t.t.trim_start_matches('@')) {
+                offs.push(t.s);
+            }
+        }
         if let Some(info) = &info {
             for tag in &info.tags {
                 let last = tag.name.rsplit('.').next().unwrap_or("");
@@ -161,8 +165,11 @@ impl Index {
     }
 }
 
-/// Ogni quante occorrenze di un file si controlla l'annullamento (REQ-570).
+/// Ogni quante occorrenze di un file si controlla l'annullamento e, per una variabile locale, si mandano le righe
+/// trovate (REQ-570).
 const CHECK: usize = 64;
+/// Ogni quanti token si controlla l'annullamento mentre si cercano le occorrenze.
+const SCAN: usize = 65_536;
 
 /// Vero se il risultato `c` è il simbolo: una sua parte o, per un tipo, un suo costruttore (REQ-568).
 fn belongs(r: &Resolver, c: D, sym: &[D]) -> bool {
@@ -175,12 +182,12 @@ fn belongs(r: &Resolver, c: D, sym: &[D]) -> bool {
 
 impl Ctx<'_, '_> {
     /// Simbolo da cui partono gli utilizzi; per una variabile locale gli utilizzi sono già qui, nel file.
-    fn start(&self, texts: &Texts, off: u32, cancel: Cancel) -> Start {
+    fn start(&self, texts: &Texts, off: u32, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Start {
         let r = self.r;
         let Some((at, name, _)) = self.what(off) else { return Start::Fail(Lookup::none(NOT_CODE)) };
         match at {
             At::Decl(d) => Start::Search(r.symbol(d)),
-            At::LocalDecl(tok) | At::Hit(Hit::Local(tok)) => Start::Done(self.local_usages(texts, tok, &name, cancel)),
+            At::LocalDecl(tok) | At::Hit(Hit::Local(tok)) => Start::Done(self.local_usages(texts, tok, &name, cancel, found)),
             At::Hit(Hit::Decls(f)) if f.certain && !f.cands.is_empty() => {
                 let sym = r.symbol(f.cands[0]);
                 if f.cands.iter().all(|c| sym.contains(c)) { Start::Search(sym) } else { Start::Fail(self.to_lookup(texts, At::Hit(Hit::Decls(f)), &name)) }
@@ -189,27 +196,43 @@ impl Ctx<'_, '_> {
         }
     }
 
-    /// Utilizzi di una variabile locale o di un parametro: solo nel file, sempre certi (REQ-563).
-    fn local_usages(&self, texts: &Texts, tok: u32, name: &str, cancel: Cancel) -> Usages {
+    /// Utilizzi di una variabile locale o di un parametro: solo nel file, sempre certi (REQ-563). Le righe vanno a
+    /// `found` man mano, come per gli altri simboli.
+    fn local_usages(&self, texts: &Texts, tok: u32, name: &str, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Usages {
+        found(&[]);
         let mut targets = vec![];
+        let mut sent = 0;
         let mut seen = 0;
         let mut complete = true;
         for (i, t) in self.s.toks.iter().enumerate() {
+            if i % SCAN == SCAN - 1 && cancel() {
+                complete = false;
+                break;
+            }
             if t.k != K::Ident || t.synth() || t.t.trim_start_matches('@') != name.trim_start_matches('@') || i as u32 == tok {
                 continue;
             }
             seen += 1;
-            if seen % CHECK == 0 && cancel() {
-                complete = false;
-                break;
+            if seen % CHECK == 0 {
+                if sent < targets.len() {
+                    found(&targets[sent..]);
+                    sent = targets.len();
+                }
+                if cancel() {
+                    complete = false;
+                    break;
+                }
             }
             if let Some((At::Hit(Hit::Local(l)), n, start)) = self.what(t.s)
                 && l == tok
             {
                 let path = &self.r.idx.files[self.file as usize].path;
-                let kind = self.locals.iter().find(|x| x.tok == tok).map_or(Kind::Local, |x| x.kind);
+                let kind = self.local_of(tok).map_or(Kind::Local, |x| x.kind);
                 targets.push(target(texts, path, start, n.len(), kind, true, None, self.r.project_name(self.file), self.container_at(start)));
             }
+        }
+        if sent < targets.len() {
+            found(&targets[sent..]);
         }
         Usages { name: name.to_string(), certain: targets.len(), possible: 0, targets, complete }
     }
