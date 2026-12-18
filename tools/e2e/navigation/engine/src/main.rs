@@ -133,12 +133,12 @@ fn command_times(root: &Path, idx: &nav::Index, listed: &[String]) {
         let first = FirstRows::new();
         let n = idx.usages(rel, *row, *column, &empty, &|| false, &|v| first.seen(v));
         let n = n.map_or(0, |u| u.targets.len());
-        uses.push((t.elapsed().as_secs_f64() * 1000.0, first.ms().unwrap_or(0.0), n));
+        uses.push((t.elapsed().as_secs_f64() * 1000.0, first.ms(), n));
     }
     let max = uses.iter().map(|u| u.0).fold(0.0, f64::max);
-    let first_rows = uses.iter().map(|u| u.1).fold(0.0, f64::max);
+    let first_rows = first_rows_text(uses.iter().filter_map(|u| u.1), "prime righe entro");
     let lines = uses.iter().map(|u| u.2).max().unwrap_or(0);
-    println!("utilizzi di {} simboli: completi al più in {max:.0} ms, prime righe entro {first_rows:.0} ms, fino a {lines} righe", uses.len());
+    println!("utilizzi di {} simboli: completi al più in {max:.0} ms, {first_rows}, fino a {lines} righe", uses.len());
     if let Some((rel, ..)) = points.first() {
         let mut text = std::fs::read_to_string(root.join(rel)).unwrap_or_default();
         text.push_str("\n// cambiato\n");
@@ -175,7 +175,7 @@ fn go(root: &Path, path: &str, line: u32, column: u32, what: &str) {
             let found = idx.usages(path, line, column, &empty, &|| false, &|v| first.seen(v));
             let total = t.elapsed().as_secs_f64() * 1000.0;
             let rows = found.as_ref().map_or(0, |u| u.targets.len());
-            eprintln!("utilizzi: {rows} righe in {total:.0} ms, prime righe dopo {:.0} ms", first.ms().unwrap_or(total));
+            eprintln!("utilizzi: {rows} righe in {total:.0} ms, {}", first_rows_text(first.ms(), "prime righe dopo"));
             match found {
                 Ok(u) => serde_json::to_string_pretty(&u),
                 Err(l) => serde_json::to_string_pretty(&l),
@@ -186,9 +186,24 @@ fn go(root: &Path, path: &str, line: u32, column: u32, what: &str) {
     println!("{}", outcome.unwrap());
 }
 
+/// Tempo massimo delle prime righe con la frase `what`, o «nessuna riga» se nessuna ricerca ne ha date.
+pub(crate) fn first_rows_text(times: impl IntoIterator<Item = f64>, what: &str) -> String {
+    match times.into_iter().reduce(f64::max) {
+        Some(ms) => format!("{what} {ms:.0} ms"),
+        None => "nessuna riga".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::FirstRows;
+    use super::{FirstRows, first_rows_text};
+
+    /// Senza righe non si scrive un tempo.
+    #[test]
+    fn no_rows_no_time() {
+        assert_eq!(first_rows_text(None, "prime righe dopo"), "nessuna riga");
+        assert_eq!(first_rows_text([12.4, 30.6], "prime righe entro"), "prime righe entro 31 ms");
+    }
 
     /// Il pacchetto vuoto di inizio ricerca non conta come prima riga.
     #[test]
