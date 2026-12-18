@@ -104,6 +104,8 @@ L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senz
 - Licenze delle DLL Roslyn incluse con netcoredbg, prima di una release della fase 3.
 
 **Limiti noti:**
+- navigazione: durante la prima costruzione dell'indice gli eventi della sorveglianza dei file si accumulano nel canale finché dura; le richieste (una sola in sospeso, numerate) e la scansione oltre 200 file non hanno test dedicati;
+- prova `goto.mjs`: su un PC veloce l'indice del progetto lento è pronto prima di Esc, e il passo sull'annullamento durante la costruzione lo segnala con «NOTA» invece di verificarlo;
 - installer di Windows (`installer/setup.iss`, Inno Setup): provati installazione, aggiornamento, PATH, Fantino aperto e disinstallazione, e lo scaricamento di Git e WebView2; l'installazione vera di Git e WebView2 va ancora provata su un PC che non li ha. Si installa l'ultima versione di Git; in cima al file c'è quella di riserva, se GitHub non risponde;
 - memoria: 171 MB al massimo con la cronologia di 130.000 commit, 157 con 79 file di linguaggi diversi, sotto il limite di 200 ma sopra l'obiettivo di 150. Su Windows dipende anche da due opzioni di WebView2 in `tauri.conf.json`, spiegate in `docs/piano.md`;
 - trascinando in fretta la barra della cronologia, in circa un fotogramma su tre il testo non è ancora arrivato: al suo posto c'è una traccia grigia;
