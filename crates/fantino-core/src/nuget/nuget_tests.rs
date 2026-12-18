@@ -48,7 +48,7 @@ fn restore_is_needed_when_results_are_old() {
     write(&dir, "App/App.csproj", "<Project />");
     write(&dir, "Classico/Classico.csproj", "<Project />");
     write(&dir, "Classico/packages.config", "<packages />");
-    let ctx = Context { exe: PathBuf::new(), root: dir.clone(), dir: dir.clone(), targets: vec![], files: vec!["App/App.csproj".into(), "Classico/Classico.csproj".into()] };
+    let ctx = Context { exe: PathBuf::new(), root: dir.clone(), dir: dir.clone(), targets: vec![], no_restore: true, files: vec!["App/App.csproj".into(), "Classico/Classico.csproj".into()] };
     assert!(ops::stale(&ctx));
     let now = SystemTime::now();
     write(&dir, "App/obj/project.assets.json", "{}");
@@ -59,4 +59,32 @@ fn restore_is_needed_when_results_are_old() {
     touch(&dir.join("Directory.Packages.props"), now);
     assert!(ops::stale(&ctx));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// REQ-449: un restore che ha lasciato errori nei risultati va rifatto, anche se i risultati sono più recenti dei file.
+#[test]
+fn restore_is_needed_after_errors() {
+    let dir = folder("errori");
+    write(&dir, "App/App.csproj", "<Project />");
+    let ctx = Context { exe: PathBuf::new(), root: dir.clone(), dir: dir.clone(), targets: vec![], no_restore: true, files: vec!["App/App.csproj".into()] };
+    let now = SystemTime::now();
+    write(&dir, "App/obj/project.assets.json", r#"{ "version": 3, "logs": [ { "code": "NU1301", "level": "Error", "message": "manca" } ] }"#);
+    touch(&dir.join("App/App.csproj"), now - Duration::from_secs(60));
+    touch(&dir.join("App/obj/project.assets.json"), now - Duration::from_secs(30));
+    assert!(ops::stale(&ctx));
+    write(&dir, "App/obj/project.assets.json", r#"{ "version": 3, "logs": [ { "code": "NU1603", "level": "Warning" } ] }"#);
+    touch(&dir.join("App/obj/project.assets.json"), now - Duration::from_secs(30));
+    assert!(!ops::stale(&ctx));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// REQ-460: una cartella di un feed che non esiste resta fuori dal restore: si passano solo gli altri feed attivi.
+#[test]
+fn missing_folders_are_left_out() {
+    let feed = |name: &str, source: &str, enabled, folder: Option<&str>| feeds::Feed { name: name.into(), source: source.into(), enabled, config: None, line: 0, folder: folder.map(PathBuf::from) };
+    let all = [feed("web", "https://example.org/v3/index.json", true, None), feed("assente", "../non-esiste", true, Some("/prova/non-esiste")), feed("spento", "https://spento.example.org/", false, None)];
+    let args: Vec<String> = ops::only(&all, &["assente".into()]).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args, ["--source", "https://example.org/v3/index.json"]);
+    assert!(ops::only(&all, &[]).is_empty());
+    assert!(ops::only(&all, &["web".into(), "assente".into()]).is_empty());
 }

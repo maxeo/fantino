@@ -19,6 +19,9 @@ pub struct Context {
     pub(super) targets: Vec<PathBuf>,
     /// Progetti .NET relativi a `root`.
     pub(super) files: Vec<String>,
+    /// Il .NET SDK fa da solo il restore prima di `dotnet list package` (dal 10.0.100): si spegne con `--no-restore`,
+    /// perché lo rifarebbe con tutti i feed del `nuget.config`, anche quelli lasciati fuori (REQ-460).
+    pub(super) no_restore: bool,
 }
 
 /// Testo di un comando finito.
@@ -52,13 +55,27 @@ impl Runner<'_> {
         (self.step)(Step::Problem { problem });
     }
 
-    /// Restore di tutto ciò su cui lavora l'operazione; i feed che non rispondono non lo fermano (REQ-460). Restituisce
-    /// i nomi di quei feed.
-    fn restore(&mut self, feeds: &[Feed]) -> Result<Vec<String>, NugetError> {
+    /// Feed attivi su una cartella che non esiste, segnalati (REQ-460); i loro nomi.
+    fn missing(&mut self, feeds: &[Feed]) -> Vec<String> {
+        let mut out = vec![];
+        for f in feeds.iter().filter(|f| f.enabled && f.folder.as_ref().is_some_and(|p| !p.is_dir())) {
+            self.problem(Problem { feed: f.name.clone(), denied: false, reason: "la cartella non esiste".into() });
+            out.push(f.name.clone());
+        }
+        out
+    }
+
+    /// Restore di tutto ciò su cui lavora l'operazione, senza i feed `skip`; i feed che non rispondono non lo fermano
+    /// (REQ-460). Restituisce i nomi di quei feed.
+    fn restore(&mut self, feeds: &[Feed], skip: &[String]) -> Result<Vec<String>, NugetError> {
         (self.step)(Step::Phase { name: "Restore" });
-        let mut failed: Vec<String> = vec![];
+        let mut failed: Vec<String> = skip.to_vec();
         for target in &self.ctx.targets {
-            let out = self.dotnet(args(&["restore"], target, &["--interactive", "--ignore-failed-sources"]))?;
+            let mut a = args(&["restore"], target, &["--interactive", "--ignore-failed-sources"]);
+            // Su Linux una cartella che non esiste fa fallire il restore anche con `--ignore-failed-sources`: si
+            // passano solo gli altri feed.
+            a.extend(only(feeds, skip));
+            let out = self.dotnet(a)?;
             for p in messages::problems(&out.raw, feeds) {
                 if !failed.contains(&p.feed) {
                     failed.push(p.feed.clone());
@@ -70,8 +87,19 @@ impl Runner<'_> {
                 return Err(NugetError::Restore { reason, details: out.text });
             }
         }
+        failed.retain(|f| !skip.contains(f));
         Ok(failed)
     }
+}
+
+/// Argomenti `--source` dei feed attivi tranne `skip`; nessuno se non c'è nulla da togliere, o se si toglierebbe tutto.
+pub(super) fn only(feeds: &[Feed], skip: &[String]) -> Vec<OsString> {
+    let enabled: Vec<&Feed> = feeds.iter().filter(|f| f.enabled).collect();
+    let left: Vec<&&Feed> = enabled.iter().filter(|f| !skip.contains(&f.name)).collect();
+    if left.len() == enabled.len() || left.is_empty() {
+        return vec![];
+    }
+    left.into_iter().flat_map(|f| [OsString::from("--source"), source(f)]).collect()
 }
 
 fn prompt(step: &mut dyn FnMut(Step), line: Option<PromptLine>) {
@@ -128,6 +156,16 @@ pub(super) fn list_feeds(ctx: &Context, cancel: &Cancel) -> Result<Feeds, NugetE
     Ok(found)
 }
 
+/// Argomenti di `dotnet list <target> package --format json`, con `--no-restore` se serve, seguiti da `extra`.
+fn list(ctx: &Context, target: &Path, extra: &[&str]) -> Vec<OsString> {
+    let mut a = args(&["list"], target, &["package", "--format", "json"]);
+    if ctx.no_restore {
+        a.push("--no-restore".into());
+    }
+    a.extend(extra.iter().map(OsString::from));
+    a
+}
+
 /// Origine da passare a `dotnet` con `--source`: la cartella risolta per un feed locale.
 fn source(f: &Feed) -> OsString {
     f.folder.as_ref().map_or_else(|| OsString::from(&f.source), |p| p.as_os_str().to_owned())
@@ -137,15 +175,34 @@ fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// I risultati del restore mancano o sono più vecchi dei file di progetto (REQ-449). I progetti con packages.config
-/// non hanno risultati del restore del .NET SDK.
+/// Il risultato del restore contiene errori, per esempio di un restore non riuscito.
+fn failed_restore(assets: &Path) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Assets {
+        #[serde(default)]
+        logs: Vec<Log>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Log {
+        #[serde(default)]
+        level: String,
+    }
+    std::fs::read(assets).ok().and_then(|b| serde_json::from_slice::<Assets>(&b).ok()).is_some_and(|a| a.logs.iter().any(|l| l.level.eq_ignore_ascii_case("error")))
+}
+
+/// I risultati del restore mancano, sono più vecchi dei file di progetto o contengono errori (REQ-449). I progetti con
+/// packages.config non hanno risultati del restore del .NET SDK.
 pub(super) fn stale(ctx: &Context) -> bool {
     ctx.files.iter().map(|f| ctx.root.join(f)).any(|project| {
         let dir = project.parent().unwrap_or(&ctx.root);
         if dir.join("packages.config").is_file() {
             return false;
         }
-        let Some(assets) = modified(&dir.join("obj").join("project.assets.json")) else { return true };
+        let path = dir.join("obj").join("project.assets.json");
+        let Some(assets) = modified(&path) else { return true };
+        if failed_restore(&path) {
+            return true;
+        }
         let inputs = ["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"].into_iter().filter_map(|n| super::refs::nearest(dir, n));
         std::iter::once(project.clone()).chain(inputs).filter_map(|p| modified(&p)).any(|m| m > assets)
     })
@@ -153,8 +210,10 @@ pub(super) fn stale(ctx: &Context) -> bool {
 
 /// «Restore» (REQ-481): restore della soluzione o dei progetti .NET della cartella, senza cambiare file di progetto.
 pub fn restore(ctx: &Context, cancel: &Cancel, step: &mut dyn FnMut(Step)) -> Result<(), NugetError> {
-    let feeds = list_feeds(ctx, cancel)?;
-    Runner { ctx, cancel, step }.restore(&feeds.feeds).map(|_| ())
+    let feeds = list_feeds(ctx, cancel)?.feeds;
+    let mut r = Runner { ctx, cancel, step };
+    let missing = r.missing(&feeds);
+    r.restore(&feeds, &missing).map(|_| ())
 }
 
 /// Controllo dei pacchetti (REQ-449 - REQ-454): restore se serve, versioni risolte e transitivi, poi versioni nuove
@@ -163,19 +222,16 @@ pub fn restore(ctx: &Context, cancel: &Cancel, step: &mut dyn FnMut(Step)) -> Re
 pub fn check(ctx: &Context, prerelease: bool, cancel: &Cancel, step: &mut dyn FnMut(Step)) -> Result<(), NugetError> {
     let feeds = list_feeds(ctx, cancel)?.feeds;
     let mut r = Runner { ctx, cancel, step };
-    let mut failed = vec![];
-    for f in feeds.iter().filter(|f| f.enabled && f.folder.as_ref().is_some_and(|p| !p.is_dir())) {
-        r.problem(Problem { feed: f.name.clone(), denied: false, reason: "la cartella non esiste".into() });
-        failed.push(f.name.clone());
-    }
+    let mut failed = r.missing(&feeds);
     // Un feed che non ha risposto al restore non si contatta di nuovo: ogni tentativo può durare decine di secondi.
     if stale(ctx) {
-        failed.extend(r.restore(&feeds)?);
+        let skip = failed.clone();
+        failed.extend(r.restore(&feeds, &skip)?);
     }
     (r.step)(Step::Phase { name: "Controllo dei feed" });
     let mut all = Listing::default();
     for target in &ctx.targets {
-        let out = r.dotnet(args(&["list"], target, &["package", "--format", "json", "--include-transitive"]))?;
+        let out = r.dotnet(list(ctx, target, &["--include-transitive"]))?;
         let l = parse(&out, ctx)?;
         all.projects.extend(l.projects);
         all.problems.extend(l.problems);
@@ -185,12 +241,12 @@ pub fn check(ctx: &Context, prerelease: bool, cancel: &Cancel, step: &mut dyn Fn
     let kinds = [(Kind::Outdated, "--outdated"), (Kind::Vulnerable, "--vulnerable"), (Kind::Deprecated, "--deprecated")];
     for (i, (kind, flag)) in kinds.into_iter().enumerate() {
         for target in &ctx.targets {
-            let mut extra = vec!["package", "--format", "json", flag, "--interactive"];
+            let mut extra = vec![flag, "--interactive"];
             extra.push(if kind == Kind::Outdated { if prerelease { "--include-prerelease" } else { "" } } else { "--include-transitive" });
             extra.retain(|a| !a.is_empty());
             // Senza più feed da contattare non c'è nulla da controllare.
             while !left.is_empty() {
-                let mut a = args(&["list"], target, &extra);
+                let mut a = list(ctx, target, &extra);
                 if left.len() < feeds.iter().filter(|f| f.enabled).count() {
                     for f in &left {
                         a.extend([OsString::from("--source"), source(f)]);

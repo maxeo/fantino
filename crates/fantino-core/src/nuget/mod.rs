@@ -85,7 +85,7 @@ fn numbers(version: &str) -> (u64, u64, u64) {
 }
 
 /// `dotnet` e la versione dell'SDK che vale nella cartella `dir`, almeno 8.0.200 (REQ-431).
-fn sdk(dir: &Path, cancel: &Cancel) -> Result<PathBuf, NugetError> {
+fn sdk(dir: &Path, cancel: &Cancel) -> Result<(PathBuf, (u64, u64, u64)), NugetError> {
     let exe = build::find_dotnet().ok_or(NugetError::NoSdk)?;
     let version = build::sdk_version_until(&exe, dir, cancel).map_err(|e| match e {
         _ if cancel.cancelled() => NugetError::Cancelled,
@@ -96,7 +96,7 @@ fn sdk(dir: &Path, cancel: &Cancel) -> Result<PathBuf, NugetError> {
     if numbers(&version) < MIN_SDK {
         return Err(NugetError::OldSdk { version });
     }
-    Ok(exe)
+    Ok((exe, numbers(&version)))
 }
 
 /// Prepara un'operazione nel progetto aperto con `path` nella cartella `root`; `cancel` interrompe la richiesta della
@@ -108,10 +108,10 @@ pub fn prepare(root: &Path, path: &Path, cancel: &Cancel) -> Result<Context, Nug
     }
     let solution = crate::solution::is_solution(path) && path.is_file();
     let dir = if solution { path.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
-    let exe = sdk(&dir, cancel)?;
+    let (exe, version) = sdk(&dir, cancel)?;
     // In una cartella senza soluzione si lavora su un progetto .NET alla volta.
     let targets = if solution { vec![path.to_path_buf()] } else { files.iter().map(|f| root.join(f)).collect() };
-    Ok(Context { exe, root: root.to_path_buf(), dir, targets, files })
+    Ok(Context { exe, root: root.to_path_buf(), dir, targets, files, no_restore: version >= (10, 0, 100) })
 }
 
 /// Restituisce i feed già descritti, per la vista «Feed» (REQ-459); `cancel` interrompe la lettura.
