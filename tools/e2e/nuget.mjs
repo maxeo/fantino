@@ -80,7 +80,7 @@ write(join(shop, "src/App/App.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <Import Project="Versions.props" />
   <PropertyGroup>
     <TargetFrameworks>${tfm};${tfm2}</TargetFrameworks>
-    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    ${windows ? "<EnableWindowsTargeting>true</EnableWindowsTargeting>" : ""}
     <AlfaVersion>1.0.0</AlfaVersion>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
