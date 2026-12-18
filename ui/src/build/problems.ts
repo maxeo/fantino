@@ -51,6 +51,7 @@ export class Problems {
     this.selected = -1;
     this.list.replaceChildren();
     this.add(items, 0);
+    this.paintCounts();
   }
 
   /** Aggiunge in fondo gli errori dal numero `from` in poi, saltando quelli già presenti. */

@@ -17,7 +17,7 @@ import { closeGuard } from "./git/ops";
 import { GitView } from "./git/view";
 import { HistoryPanel } from "./history/panel";
 import { setupSelection } from "./history/selection";
-import { setupBuild } from "./build/runner";
+import { buildChanged, forgetBuild, setupBuild } from "./build/runner";
 import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
 import { setupNavigation } from "./nav/goto";
@@ -129,13 +129,12 @@ const tabs = new Tabs(el("tabs"), {
   closing: (action) => closing(async () => { await switching; await action(); }),
   close: async (projects, next) => {
     // REQ-201: prima l'operazione Git in corso, poi il testo non salvato.
-    const roots = projects.map((p) => p.root);
-    if (!(await closeGuard(roots))) return false;
+    if (!(await closeGuard(projects))) return false;
     if (!(await files.canCloseProject(projects))) return false;
     const started = performance.now();
     const ready = next ? await readProject(next) : undefined;
     if (next && !ready) return false;
-    for (const { path } of projects) files.forgetProject(path);
+    for (const { path } of projects) { files.forgetProject(path); forgetBuild(path); }
     if (ready) switching = showProject(ready, started).catch((e) => status(String(e)));
     for (const { path } of projects) left.delete(path);
     return true;
@@ -321,6 +320,7 @@ async function onChanged(structure: boolean): Promise<void> {
     if (id !== structureId || now.project.path !== repo.project.path) return;
     const same = JSON.stringify(now) === JSON.stringify(repo);
     repo = now;
+    if (!same) buildChanged();
     if (!same || all) {
       if (!same && names.isOpen) names.refresh();
       tree.load(repo, false);

@@ -1,9 +1,10 @@
 // Output di un pannello in basso: testo da selezionare, copiare e cercare (REQ-329), con le ultime righe (REQ-330), lo
-// scorrimento che segue le righe nuove (REQ-331) e i collegamenti a file e siti (REQ-332).
+// scorrimento che segue le righe nuove (REQ-331) e i collegamenti a file e siti (REQ-332). Le righe lunghe arrivano già
+// spezzate dal programma; i collegamenti delle righe visibili li trova il programma, che controlla anche i file.
 import { selectAll, standardKeymap } from "@codemirror/commands";
 import { type ChangeSpec, EditorState, RangeSetBuilder, StateEffect } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, drawSelection, keymap } from "@codemirror/view";
-import { filesExist } from "../api";
+import { type Span, buildLinks } from "./api";
 import { find, openFind } from "../editor/find";
 import { theme } from "../editor/setup";
 import { type MenuItem, addMenu } from "../menu/context";
@@ -22,30 +23,16 @@ export interface OutputEvents {
 }
 
 const recheck = StateEffect.define<null>();
-
-/** `<file>(<riga>,<colonna>)`, anche con spazi nel percorso. */
-const PLACE = /([A-Za-z]:[\\/][^\r\n"*?<>|:(]*?|\/[^\r\n"*?<>|:(]*?|[^\s"*?<>|:()]+)\((\d+)(?:,(\d+))?(?:[,-]\d+)*\)/g;
-/** `<file>:line <riga>` delle eccezioni e `<file>:<riga>`. */
-const COLON = /((?:[A-Za-z]:)?[^\s"*?<>|:()]+):(?:line )?(\d+)/g;
-const URL = /https?:\/\/[^\s"'<>()[\]{}]+[^\s"'<>()[\]{}.,;:!?]/g;
-
-/** Percorso relativo alla cartella del progetto, se il file è dentro; su Windows senza badare alle maiuscole. */
-export function inProject(root: string, path: string): string | undefined {
-  const norm = (s: string) => s.replaceAll("\\", "/").replace(/\/+$/, "");
-  const [r, f] = [norm(root), norm(path)];
-  if (!/^([A-Za-z]:)?\//.test(f)) return f.split("/").includes("..") ? undefined : f.replace(/^\.\//, "") || undefined;
-  const windows = /^[A-Za-z]:/.test(r);
-  const [a, b] = windows ? [r.toLowerCase(), f.toLowerCase()] : [r, f];
-  const rest = b.startsWith(a + "/") ? f.slice(r.length + 1) : "";
-  return rest && !rest.split("/").includes("..") ? rest : undefined;
-}
+/** Righe di cui si ricordano i collegamenti; oltre, si ricomincia. */
+const REMEMBERED = 20_000;
 
 export class OutputView {
   readonly view: EditorView;
   private count = 0;
   private trimmed = 0;
-  /** Esistenza dei file citati, per non chiederla a ogni ridisegno. */
-  private known = new Map<string, boolean>();
+  /** Collegamenti per testo della riga, per non chiederli a ogni ridisegno; `asking`: chiesti e non ancora arrivati. */
+  private known = new Map<string, Span[]>();
+  private asking = new Set<string>();
   private bottom: HTMLButtonElement;
 
   constructor(host: HTMLElement, private on: OutputEvents) {
@@ -82,13 +69,19 @@ export class OutputView {
     return this.count === 0 && this.trimmed === 0;
   }
 
-  /** Sostituisce tutto il testo. */
+  /** Sostituisce tutto il testo; con righe tolte la prima riga lo dice (REQ-330). */
   set(lines: string[], trimmed: number): void {
     this.known.clear();
     this.count = 0;
     this.trimmed = 0;
     this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: "" } });
-    this.append(lines, trimmed);
+    if (trimmed > 0 && lines.length) {
+      const kept = lines.slice(-MAX);
+      this.count = kept.length;
+      this.trimmed = trimmed;
+      this.view.dispatch({ changes: { from: 0, insert: [`Righe precedenti tolte: ${trimmed}`, ...kept].join("\n") } });
+      this.toEnd();
+    } else this.append(lines, trimmed);
   }
 
   /** Righe nuove in fondo; oltre il massimo quelle più vecchie lasciano il posto a «Righe precedenti tolte». */
@@ -137,46 +130,36 @@ export class OutputView {
     requestAnimationFrame(() => { this.bottom.hidden = this.empty || this.atEnd(); });
   }
 
-  /** Collegamenti nelle righe visibili; dei file non ancora controllati si chiede se esistono, poi si ridisegna. */
+  /** Collegamenti nelle righe visibili; quelli delle righe nuove si chiedono al programma, poi si ridisegna. */
   private links(view: EditorView): DecorationSet {
     const root = this.on.root();
-    const marks: { from: number; to: number; link: Link }[] = [];
+    const b = new RangeSetBuilder<Decoration>();
     const ask = new Set<string>();
     for (const { from, to } of view.visibleRanges) {
       for (let pos = from; pos <= to;) {
         const line = view.state.doc.lineAt(pos);
-        const taken: [number, number][] = [];
-        const add = (at: number, length: number, link: Link) => {
-          if (taken.some(([a, b]) => at < b && at + length > a)) return;
-          taken.push([at, at + length]);
-          marks.push({ from: line.from + at, to: line.from + at + length, link });
-        };
-        for (const m of line.text.matchAll(URL)) add(m.index, m[0].length, { url: m[0] });
-        for (const re of [PLACE, COLON]) {
-          for (const m of line.text.matchAll(re)) {
-            const path = root ? inProject(root, m[1].trim()) : undefined;
-            if (!path) continue;
-            const known = this.known.get(path);
-            if (known === undefined) ask.add(path);
-            if (!known) continue;
-            const start = m.index + m[0].indexOf(m[1].trim());
-            add(start, m[0].length - (start - m.index), { path, line: Number(m[2]), column: m[3] ? Number(m[3]) : undefined });
-          }
+        const spans = this.known.get(line.text);
+        if (!spans && line.text && !this.asking.has(line.text)) ask.add(line.text);
+        for (const s of spans ?? []) {
+          const link: Link = s.url ? { url: s.url } : { path: s.path!, line: s.line!, column: s.column ?? undefined };
+          b.add(line.from + s.from, line.from + s.to, Decoration.mark({ class: "cm-link", link, attributes: s.url ? { title: s.url } : undefined }));
         }
         pos = line.to + 1;
       }
     }
     if (ask.size && root) {
-      const paths = [...ask];
-      for (const p of paths) this.known.set(p, false);
-      void filesExist(root, paths).then((found) => {
-        paths.forEach((p, i) => this.known.set(p, found[i]));
-        if (found.some(Boolean) && root === this.on.root()) this.view.dispatch({ effects: recheck.of(null) });
-      }, () => {});
+      const texts = [...ask];
+      for (const t of texts) this.asking.add(t);
+      const done = (found: Span[][]) => {
+        for (const t of texts) this.asking.delete(t);
+        // Una risposta per un altro progetto non vale più.
+        if (root !== this.on.root()) return;
+        if (this.known.size > REMEMBERED) this.known.clear();
+        texts.forEach((t, i) => this.known.set(t, found[i] ?? []));
+        if (found.some((f) => f?.length)) this.view.dispatch({ effects: recheck.of(null) });
+      };
+      void buildLinks(root, texts).then(done, () => done([]));
     }
-    marks.sort((a, b) => a.from - b.from);
-    const b = new RangeSetBuilder<Decoration>();
-    for (const m of marks) b.add(m.from, m.to, Decoration.mark({ class: "cm-link", link: m.link, attributes: "url" in m.link ? { title: m.link.url } : undefined }));
     return b.finish();
   }
 

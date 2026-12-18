@@ -1,5 +1,7 @@
 // Compilazione del progetto attivo (REQ-310 - REQ-340): barra di esecuzione con «Compila» e «Ferma», menu «Esegui»,
-// scorciatoie, barra di stato, segno sulla scheda del progetto, riquadro di avviso e conferma alla chiusura.
+// scorciatoie, barra di stato, segno sulla scheda del progetto, riquadro di avviso e conferma alla chiusura. Una
+// compilazione appartiene al progetto aperto con un certo percorso (`project.path`): due soluzioni nella stessa cartella
+// sono due progetti.
 import { listen } from "@tauri-apps/api/event";
 import { type Repo, el, filesExist, fullPath, openUrl, span } from "../api";
 import { confirm } from "../dialogs/confirm";
@@ -7,7 +9,7 @@ import type { Files } from "../files/session";
 import { type Alert, clearAlert, showAlert } from "../git/alert";
 import type { MenuItem } from "../menu/context";
 import type { Tabs } from "../projects/tabs";
-import { type Batch, type BuildError, type Diagnostic, type Finished, buildRun, buildStop } from "./api";
+import { type Batch, type BuildError, type Diagnostic, type Finished, buildForget, buildRun, buildStop } from "./api";
 import "./build.css";
 import type { Link } from "./output";
 import { BuildPanel } from "./panel";
@@ -20,7 +22,8 @@ export interface BuildEvents {
   status: (text: string) => void;
 }
 
-interface Run { project: string; started: number; done: Promise<void> }
+/** Compilazione chiesta: `id` è il numero della richiesta; `stopped`: «Ferma» è arrivato, anche durante il salvataggio. */
+interface Run { name: string; root: string; started: number; done: Promise<void>; id: number; stopped: boolean }
 
 const NOT_NET = "Il progetto non contiene progetti .NET";
 const BUSY = "È in corso una compilazione";
@@ -29,7 +32,11 @@ const CLASSIC = "La soluzione contiene progetti nel formato classico: per compil
 const HAMMER = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="m9.2 6.8-6.6 6.6a1.1 1.1 0 0 0 1.5 1.5l6.6-6.6M7.4 3.6l2.3-2.1 4.9 4.9-2.1 2.3-1.6-1.6-.9.9-2.6-2.6.9-.9z"/></svg>';
 const SQUARE = '<svg width="16" height="16" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="currentColor"/></svg>';
 
+/** Compilazioni in corso, per percorso del progetto. */
 const running = new Map<string, Run>();
+let requests = 0;
+/** Ultima apertura chiesta da un errore o da un collegamento: una risposta più vecchia non sposta nulla. */
+let opening = 0;
 let on: BuildEvents;
 let panel: BuildPanel;
 let compileButton: HTMLButtonElement;
@@ -49,7 +56,7 @@ function target(r: Repo): { path?: string; why?: string } {
 function compileBlock(): string | undefined {
   const r = on.repo();
   if (!r) return "Nessun progetto aperto";
-  return target(r).why ?? (running.has(r.project.root) ? BUSY : undefined);
+  return target(r).why ?? (running.has(r.project.path) ? BUSY : undefined);
 }
 
 /** «Ferma» è attivo solo con una compilazione in corso nel progetto attivo (REQ-321). */
@@ -57,7 +64,7 @@ function stopBlock(): string | undefined {
   const r = on.repo();
   if (!r) return "Nessun progetto aperto";
   if (target(r).why === NOT_NET) return NOT_NET;
-  return running.has(r.project.root) ? undefined : "Nessuna compilazione in corso";
+  return running.has(r.project.path) ? undefined : "Nessuna compilazione in corso";
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -98,7 +105,8 @@ export function setupBuild(events: BuildEvents): void {
   progress.firstElementChild!.className = "spin step";
   el("gitop").after(progress);
   on.tabs.activated(() => {
-    void panel.enter(on.repo()?.project.root);
+    const r = on.repo();
+    void panel.enter(r?.project.path, r?.project.root);
     paint();
   });
   void listen<Batch>("build-output", (e) => panel.batch(e.payload));
@@ -117,7 +125,7 @@ function paint(): void {
   stopButton.disabled = !!s;
   (stopButton.parentElement as HTMLElement).title = "Ferma (Ctrl+F2)";
   on.tabs.setBuilding(new Set(running.keys()));
-  const run = r && running.get(r.project.root);
+  const run = r && running.get(r.project.path);
   el("buildop").hidden = !run;
   clearInterval(timer);
   if (!run) return;
@@ -130,36 +138,39 @@ function paint(): void {
 async function compile(): Promise<void> {
   const r = on.repo();
   if (!r || compileBlock()) return;
-  const { root, name } = r.project;
+  const { root, name, path: project } = r.project;
   const path = target(r).path!;
   let end = () => {};
-  running.set(root, { project: name, started: Date.now(), done: new Promise((ok) => (end = ok)) });
+  const run: Run = { name, root, started: Date.now(), done: new Promise((ok) => (end = ok)), id: ++requests, stopped: false };
+  running.set(project, run);
   clearAlert(root);
   paint();
-  const say = (text: string) => on.status(on.repo()?.project.root === root ? text : `${name} - ${text}`);
+  const say = (text: string) => on.status(on.repo()?.project.path === project ? text : `${name} - ${text}`);
   try {
     const saved = await on.files.saveFiles();
+    // «Ferma» durante il salvataggio: la compilazione non parte.
+    if (run.stopped) return say("Compilazione fermata");
     if (saved.failed.length) {
       showAlert(root, { title: "Compilazione non avviata: alcuni file non sono stati salvati", items: saved.failed });
       return;
     }
-    const f = await buildRun(root, path, new Date().toLocaleTimeString("it-IT"));
-    report(root, f, say);
+    const f = await buildRun(project, root, path, new Date().toLocaleTimeString("it-IT"), run.id);
+    report(project, root, f, say);
   } catch (e) {
     failed(root, e as BuildError, say);
   } finally {
-    running.delete(root);
+    running.delete(project);
     end();
     paint();
   }
 }
 
 /** Barra di stato, pannello e riquadro di avviso alla fine (REQ-334, REQ-339, REQ-340, REQ-314). */
-function report(root: string, f: Finished, say: (text: string) => void): void {
+function report(project: string, root: string, f: Finished, say: (text: string) => void): void {
   if (f.stopped) return say("Compilazione fermata");
   if (f.ok) return say(`Compilazione riuscita in ${duration(f.millis)}${f.warnings ? `: ${warnings(f.warnings)}` : ""}`);
   say(`Compilazione non riuscita: ${errors(f.errors)}, ${warnings(f.warnings)}`);
-  if (on.repo()?.project.root === root) panel.show(false);
+  if (on.repo()?.project.path === project) panel.show(false);
   const alert: Alert | undefined = f.locked
     ? { title: "Compilazione non riuscita: alcuni file di output sono usati da un altro programma", items: f.lockers, text: f.classic ? CLASSIC : undefined }
     : f.classic ? { title: "Compilazione non riuscita", text: CLASSIC } : undefined;
@@ -174,35 +185,63 @@ function failed(root: string, e: BuildError, say: (text: string) => void): void 
   else showAlert(root, { title: "Compilazione non avviata", text: e?.kind === "failed" ? e.message : String(e) });
 }
 
-/** «Ferma» (REQ-339). */
+/** «Ferma» (REQ-339): vale anche durante il salvataggio e mentre la richiesta va al programma. */
 function stop(): void {
-  const root = on.repo()?.project.root;
-  if (root && running.has(root)) void buildStop(root);
+  const project = on.repo()?.project.path;
+  const run = project ? running.get(project) : undefined;
+  if (!project || !run) return;
+  run.stopped = true;
+  void buildStop(project, run.id);
+}
+
+/** Apertura chiesta ora nel progetto attivo: vera finché non cambiano progetto o richiesta. */
+function request(): { root: string; current: () => boolean } | undefined {
+  const r = on.repo();
+  if (!r) return undefined;
+  const id = ++opening;
+  const project = r.project.path;
+  return { root: r.project.root, current: () => id === opening && on.repo()?.project.path === project };
 }
 
 /** Apre il file di un errore alla sua riga e colonna (REQ-337). */
 async function openDiagnostic(d: Diagnostic, focus: boolean): Promise<void> {
   if (!d.file) return;
-  const r = on.repo();
-  if (!r || !d.path) return on.status(`Il file è fuori dal progetto: ${d.file}`);
-  const [exists] = await filesExist(r.project.root, [d.path]).catch(() => [false]);
+  const asked = request();
+  if (!asked) return;
+  if (!d.path) return on.status(`Il file è fuori dal progetto: ${d.file}`);
+  const [exists] = await filesExist(asked.root, [d.path]).catch(() => [false]);
+  if (!asked.current()) return;
   if (!exists) return on.status(`File non trovato: ${d.file}`);
-  await openAt(d.path, d.line ?? undefined, d.column ?? undefined);
-  if (!focus) panel.panel.querySelector<HTMLElement>(".list")?.focus();
+  if (await openAt(asked, d.path, d.line ?? undefined, d.column ?? undefined) && !focus) panel.panel.querySelector<HTMLElement>(".list")?.focus();
 }
 
-/** Collegamento nell'output (REQ-332): i file li ha già controllati l'output. */
+/** Collegamento nell'output (REQ-332): i file li ha già controllati il programma. */
 async function openLink(l: Link): Promise<void> {
   if ("url" in l) return void openUrl(l.url).catch((e) => on.status(String(e)));
-  await openAt(l.path, l.line, l.column);
+  const asked = request();
+  if (asked) await openAt(asked, l.path, l.line, l.column);
 }
 
-async function openAt(path: string, line?: number, column?: number): Promise<void> {
+/** Apre il file e, se nel frattempo non è cambiato nulla, porta il cursore alla posizione; vero se ci è riuscito. */
+async function openAt(asked: { root: string; current: () => boolean }, path: string, line?: number, column?: number): Promise<boolean> {
   await on.files.open(path, line);
   const view = on.files.view;
-  if (!view || !line || !column) return;
+  const active = on.files.active;
+  if (!asked.current() || !view || active?.root !== asked.root || active.path !== path) return false;
+  if (!line || !column) return true;
   const at = view.state.doc.line(Math.min(line, view.state.doc.lines));
   view.dispatch({ selection: { anchor: Math.min(at.from + column - 1, at.to) }, scrollIntoView: true });
+  return true;
+}
+
+/** L'elenco dei file del progetto attivo è cambiato: «Compila» può cambiare (REQ-310, REQ-333). */
+export function buildChanged(): void {
+  if (on) paint();
+}
+
+/** Il progetto aperto con `project` è stato chiuso: il suo output non serve più (REQ-330). */
+export function forgetBuild(project: string): void {
+  void buildForget(project).catch(() => {});
 }
 
 /** Menu «Esegui» (REQ-325). */
@@ -232,17 +271,19 @@ export function buildKey(e: KeyboardEvent, blocked: boolean): boolean {
   return true;
 }
 
-/** REQ-319: prima di chiudere i progetti `roots`, o la finestra, si fermano le loro compilazioni con una conferma. */
-export async function runGuard(roots?: string[]): Promise<boolean> {
-  const list = [...running].filter(([root]) => !roots || roots.includes(root));
+/** REQ-319: prima di chiudere i progetti aperti con i percorsi `projects`, o la finestra, si fermano le loro
+ * compilazioni con una conferma. */
+export async function runGuard(projects?: string[]): Promise<boolean> {
+  const list = [...running].filter(([project]) => !projects || projects.includes(project));
   if (!list.length) return true;
-  const one = (project: string) => `Nel progetto ${project} è in corso una compilazione`;
-  const ok = roots?.length === 1
-    ? await confirm({ title: one(list[0][1].project), ok: "Ferma e chiudi" })
-    : await confirm({ title: "Compilazioni in corso", groups: [{ items: list.map(([, r]) => one(r.project)) }], ok: "Ferma e chiudi" });
+  const one = (name: string) => `Nel progetto ${name} è in corso una compilazione`;
+  const ok = projects?.length === 1
+    ? await confirm({ title: one(list[0][1].name), ok: "Ferma e chiudi" })
+    : await confirm({ title: "Compilazioni in corso", groups: [{ items: list.map(([, r]) => one(r.name)) }], ok: "Ferma e chiudi" });
   if (!ok) return false;
-  for (const [root, r] of list) {
-    void buildStop(root);
+  for (const [project, r] of list) {
+    r.stopped = true;
+    void buildStop(project, r.id);
     await r.done;
   }
   return true;

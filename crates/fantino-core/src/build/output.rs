@@ -57,8 +57,27 @@ impl Output {
 
     /// Righe dal numero `from` in poi, o dalla prima ancora tenuta.
     pub fn since(&self, from: usize) -> Lines {
+        self.since_limited(from, usize::MAX)
+    }
+
+    /// Come `since`, ma con al massimo `bytes` di testo circa e, se `bytes` non è zero, almeno una riga se ce n'è: un
+    /// pacchetto per la finestra non deve essere troppo grande (REQ-413).
+    pub fn since_limited(&self, from: usize, bytes: usize) -> Lines {
         let start = from.max(self.dropped);
-        let lines = self.lines.iter().skip(start - self.dropped).cloned().collect();
+        let mut left = bytes;
+        let lines = self
+            .lines
+            .iter()
+            .skip(start - self.dropped)
+            .enumerate()
+            .take_while(|(i, l)| {
+                let size = l.len() + 8;
+                let fits = (*i == 0 && bytes > 0) || size <= left;
+                left = left.saturating_sub(size);
+                fits
+            })
+            .map(|(_, l)| l.clone())
+            .collect();
         Lines { start, lines, trimmed: self.trimmed }
     }
 }

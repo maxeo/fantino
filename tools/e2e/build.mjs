@@ -1,10 +1,10 @@
 // Prova dal vivo della compilazione (REQ-310 - REQ-340, REQ-413, REQ-415, REQ-416): barra di esecuzione, menu «Esegui»,
 // Ctrl+F9 e Ctrl+F2, pannello «Compilazione» con elenco ed output, file salvati prima, «Ferma», SDK mancante,
-// global.json, progetti classici, file bloccati, 5.000 avvisi. Solo Windows, con il .NET SDK installato, su progetti
-// finti in una cartella temporanea.
+// global.json, progetti classici, file bloccati, 5.000 avvisi, più di 50.000 righe, due soluzioni nella stessa cartella.
+// Solo Windows, con il .NET SDK installato, su progetti finti in una cartella temporanea.
 // Uso: node tools/e2e/build.mjs   (FANTINO_EXE indica l'eseguibile; FANTINO_SHOTS la cartella delle schermate)
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { launchApp, sleep } from "../driver.mjs";
@@ -50,12 +50,19 @@ write(join(dir("Classico"), "Classico.csproj"), `<?xml version="1.0" encoding="u
 </Project>
 `);
 write(join(dir("Classico"), "Classe.cs"), "namespace Classico { public class Classe { } }\n");
+// Più righe di quelle che si tengono (REQ-330).
+write(join(dir("Lungo"), "Lungo.csproj"), csproj(`<Target Name="Righe" BeforeTargets="Build"><Exec Command="for /l %%i in (1,1,50100) do @echo riga %%i" StandardOutputImportance="high" /></Target>`, false));
+// Due soluzioni nella stessa cartella: due progetti distinti; la prima compila a lungo.
+write(join(dir("Gemelle"), "Prima.slnx"), `<Solution><Project Path="Prima/Prima.csproj" /></Solution>\n`);
+write(join(dir("Gemelle"), "Prima/Prima.csproj"), csproj(`<Target Name="Attesa" BeforeTargets="Build"><Exec Command="ping -n 31 127.0.0.1 &gt; nul" /></Target>`, false));
+write(join(dir("Gemelle"), "Seconda.slnx"), `<Solution><Project Path="Seconda/Seconda.csproj" /></Solution>\n`);
+write(join(dir("Gemelle"), "Seconda/Seconda.csproj"), csproj("", false));
 // SDK mancante: un `dotnet` senza SDK, primo nel PATH.
 const fake = dir("finto-dotnet");
 mkdirSync(fake);
 copyFileSync(join(process.env.ProgramFiles, "dotnet", "dotnet.exe"), join(fake, "dotnet.exe"));
 
-const projects = ["Officina", "Note", "Doppio", "Lento", "Avvisi", "Bloccato", "Vecchio", "Classico"].map(dir);
+const projects = ["Officina", "Note", "Doppio", "Lento", "Avvisi", "Bloccato", "Vecchio", "Classico", "Lungo", "Gemelle\\Prima.slnx", "Gemelle\\Seconda.slnx"].map(dir);
 let failed = 0;
 const check = (name, ok, detail = "") => {
   if (!ok) failed++;
@@ -76,6 +83,13 @@ const helpers = `
   window.alertTitle = () => qs("#alert:not([hidden]) .title")?.textContent ?? "";
   window.compileButton = () => qs("#runbar button[aria-label=Compila]");
   window.stopButton = () => qs("#runbar button[aria-label=Ferma]");
+  window.counts = () => names("#build .bar button").join();
+  window.tabNames = () => names("#tabs .tab .name");
+  window.press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, ctrlKey: true, bubbles: true, cancelable: true }));
+  // REQ-416: dal tasto alla barra di stato con l'esito, misurati nella pagina.
+  window.timing = { start: 0, end: 0 };
+  addEventListener("keydown", (e) => { if (e.key === "F9" && e.ctrlKey) timing = { start: performance.now(), end: 0 }; }, true);
+  new MutationObserver(() => { if (timing.start && !timing.end && /^Compilazione (riuscita|non riuscita)/.test(bar())) timing.end = performance.now(); }).observe(qs("#status"), { childList: true, subtree: true, characterData: true });
   window.errors = []; addEventListener("error", (e) => errors.push(e.message)); addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
 `;
 
@@ -209,6 +223,18 @@ try {
     await fkey(cdp, "F9", 120);
     await finished("Compilazione riuscita");
     check("REQ-334 esito riuscito", /^Compilazione riuscita in \d+,\d s(: \d+ avvis[oi])?$/.test(await js(`bar()`)), await js(`bar()`));
+    check("REQ-335 i contatori ripartono da zero con la nuova compilazione", (await js(`counts()`)).startsWith("Errori 0,"), await js(`counts()`));
+
+    // REQ-317, REQ-339: «Ferma» mentre si salva prima di compilare: si salva, ma la compilazione non parte.
+    const before = await js(`output().split("\\n")[0]`);
+    await js(`qs("#editor .cm-content").focus()`);
+    await key("End", { ctrl: true });
+    await type("// fermata durante il salvataggio");
+    await js(`press("F9"); press("F2")`);
+    await wait(`bar() === "Compilazione fermata" && qs("#buildop").hidden`, 20000);
+    await sleep(1500);
+    check("REQ-339 «Ferma» durante il salvataggio: la compilazione non parte", (await js(`output().split("\\n")[0]`)) === before && (await js(`bar()`)) === "Compilazione fermata", await js(`output().split("\\n")[0]`));
+    check("REQ-317 il file si salva lo stesso", readFileSync(join(dir("Officina"), "src/Officina.Lib/Totali.cs"), "utf8").includes("fermata durante il salvataggio"));
     // REQ-416: tre compilazioni da Fantino e tre da terminale, alternate, della stessa soluzione con i due progetti
     // da ricompilare ogni volta.
     const terminal = [], inside = [], clock = [];
@@ -216,24 +242,25 @@ try {
       write(join(dir("Officina"), "src/Officina App/Program.cs"), `Console.WriteLine(new Officina.Lib.Totali().Somma()); // ${n}\n`);
       write(join(dir("Officina"), "src/Officina.Lib/Totali.cs"), `namespace Officina.Lib;\n\npublic class Totali\n{\n    public int Somma() => ${n};\n}\n`);
     };
+    // Si confrontano i tempi completi, dal comando alla fine, misurati allo stesso modo: in Fantino dal tasto alla barra di
+    // stato, nella pagina; da terminale dall'avvio di `dotnet build` alla sua uscita. Il tempo della sola compilazione
+    // in Fantino resta come misura in più.
+    const run = (args) => new Promise((done) => { const t = performance.now(); spawn("dotnet", args, { env, stdio: "ignore" }).on("exit", () => done(performance.now() - t)); });
     for (let i = 0; i < 3; i++) {
       touch(i * 2);
-      let t = performance.now();
-      execFileSync("dotnet", ["build", join(dir("Officina"), "Officina.slnx")], { env, stdio: "ignore" });
-      terminal.push(performance.now() - t);
+      terminal.push(await run(["build", join(dir("Officina"), "Officina.slnx")]));
       touch(i * 2 + 1);
       await sleep(400);
-      t = performance.now();
       await fkey(cdp, "F9", 120);
-      await wait(`!qs("#buildop").hidden`, 10000, 10);
-      await wait(`qs("#buildop").hidden`, 120000, 10);
-      clock.push(performance.now() - t);
+      await wait(`timing.end > 0`, 120000, 50);
+      clock.push(await js(`timing.end - timing.start`));
       inside.push(Number((await js(`bar()`)).match(/in (\d+,\d) s/)[1].replace(",", ".")) * 1000);
+      await wait(`qs("#buildop").hidden`, 10000, 50);
     }
     // Il tempo migliore di ciascuno: il meno toccato dagli altri programmi del PC.
     const best = (l) => Math.min(...l);
-    const detail = `Fantino ${inside.map(Math.round).join(", ")} ms (dal tasto alla fine ${clock.map(Math.round).join(", ")}), terminale ${terminal.map(Math.round).join(", ")} ms`;
-    check("REQ-416 non più del 10% in più del terminale", best(inside) <= best(terminal) * 1.1, detail);
+    const detail = `Fantino ${clock.map(Math.round).join(", ")} ms (compilazione ${inside.map(Math.round).join(", ")}), terminale ${terminal.map(Math.round).join(", ")} ms`;
+    check("REQ-416 non più del 10% in più del terminale", best(clock) <= best(terminal) * 1.1, detail);
     console.log(`     durata: ${detail}`);
     await shot("compilazione-riuscita");
 
@@ -247,10 +274,38 @@ try {
     check("REQ-310 voci disattivate con il motivo", await js(`[...document.querySelectorAll("#menu button")].every((b) => b.disabled && b.title === "Il progetto non contiene progetti .NET")`));
     await key("Escape");
     check("REQ-328 il pannello mostra il progetto attivo", (await js(`qs("#build .none").hidden`)) === false && (await js(`problems().length`)) === 0);
+    // REQ-310, REQ-333: un progetto .NET aggiunto dall'esterno fa comparire la barra, toglierlo la nasconde.
+    write(join(dir("Note"), "Nuovo.csproj"), csproj("", false));
+    await wait(`!qs("#runbar").hidden && !compileButton().disabled`, 15000);
+    check("REQ-310 la barra segue i progetti aggiunti nella cartella", true);
+    rmSync(join(dir("Note"), "Nuovo.csproj"));
+    await wait(`qs("#runbar").hidden`, 15000);
+    check("REQ-310 e quelli tolti", true);
 
     // REQ-333: cartella con più progetti .NET.
     await switchTo("Doppio");
     check("REQ-333 più progetti senza configurazione: «Compila» disattivato", await js(`compileButton().disabled && compileButton().parentElement.title === "La cartella contiene più progetti .NET: crea una configurazione"`));
+
+    // Due soluzioni nella stessa cartella sono due progetti: compilazione, segno, pannello e conferme sono di ciascuna.
+    await switchTo("Prima");
+    await fkey(cdp, "F9", 120);
+    await until(`!qs("#buildop").hidden`);
+    await switchTo("Seconda");
+    check("REQ-315 nell'altra soluzione della stessa cartella si può compilare", await js(`!compileButton().disabled && stopButton().disabled && qs("#buildop").hidden`), await js(`compileButton().parentElement.title`));
+    check("REQ-318 il segno è solo sulla scheda della soluzione che compila", await js(`!qs("#tabs .tab.on .spin") && [...document.querySelectorAll("#tabs .tab")].some((t) => t.textContent.includes("Prima") && t.querySelector(".spin.step"))`));
+    await sleep(1500);
+    check("REQ-328 il pannello non mostra la compilazione dell'altra soluzione", await js(`!qs("#build .none").hidden && !output().includes("Prima")`), JSON.stringify(await js(`output().slice(0, 200)`)));
+    // Chiudendo l'altra soluzione resta solo la conferma di sempre, non quella della compilazione.
+    await js(`[...document.querySelectorAll("#tabs .tab")].find((t) => t.textContent.includes("Seconda")).querySelector("button").click()`);
+    await wait(`!!qs("dialog.confirm[open]")`, 10000);
+    const asked = await js(`qs("dialog.confirm .title").textContent`);
+    await js(`byText("dialog.confirm button", "Chiudi")?.click()`);
+    await wait(`!tabNames().includes("Seconda")`, 10000);
+    check("REQ-319 chiudendo l'altra soluzione non si chiede di fermare la compilazione", asked === "Chiudere il progetto Seconda?", asked);
+    await switchTo("Prima");
+    await js(`stopButton().click()`);
+    await finished();
+    check("REQ-339 «Ferma» nella soluzione che compila", (await js(`bar()`)) === "Compilazione fermata", await js(`bar()`));
 
     // REQ-339: «Ferma» durante una compilazione lunga, con i processi partiti per essa.
     await switchTo("Lento");
@@ -324,6 +379,18 @@ try {
     check("REQ-313 «Dettagli» mostra il testo di dotnet", (await js(`qs("dialog.details textarea").value`)).includes("7.0.100"));
     await shot("compilazione-global-json");
     await js(`byText("dialog.details button", "Chiudi").click()`);
+
+    // REQ-330: oltre 50.000 righe la prima dice quante se ne sono tolte, anche tornando al progetto.
+    await switchTo("Lungo");
+    await fkey(cdp, "F9", 120);
+    await until(`!qs("#buildop").hidden`);
+    await finished();
+    const head = /^Righe precedenti tolte: \d+$/;
+    check("REQ-330 la prima riga dice quante righe si sono tolte", head.test(await js(`output().split("\\n")[0]`)), await js(`output().split("\\n")[0]`));
+    await switchTo("Note");
+    await switchTo("Lungo");
+    await wait(`output().length > 0`, 10000);
+    check("REQ-330 e lo dice anche tornando al progetto", head.test(await js(`output().split("\\n")[0]`)) && (await js(`cmOf("#build .output").state.doc.lines`)) === 50001, await js(`output().split("\\n")[0] + " / " + cmOf("#build .output").state.doc.lines`));
 
     // REQ-314: progetto classico con MSBuild di Visual Studio, se c'è.
     await switchTo("Classico");

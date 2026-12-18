@@ -83,8 +83,9 @@ export class Tabs {
     this.draw();
   }
 
-  setBuilding(roots: Set<string>): void {
-    this.building = roots;
+  /** Progetti con una compilazione in corso, per percorso. */
+  setBuilding(paths: Set<string>): void {
+    this.building = paths;
     this.draw();
   }
 
@@ -159,7 +160,7 @@ export class Tabs {
         spin.title = "È in corso un'operazione Git";
         tab.append(spin);
       }
-      if (this.building.has(t.root)) {
+      if (this.building.has(t.path)) {
         const spin = span("spin step", "");
         spin.title = "Compilazione in corso";
         tab.append(spin);

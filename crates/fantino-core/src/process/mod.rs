@@ -1,0 +1,222 @@
+//! Comandi Git avviati per le operazioni (REQ-190): senza finestre di console, senza le variabili di un Git che
+//! avesse lanciato Fantino, e interrompibili insieme a tutti i processi che avviano (REQ-247). Anche la compilazione
+//! (REQ-320, REQ-339) passa da qui.
+use std::{
+    ffi::OsString,
+    io::{Read, Write},
+    path::Path,
+    process::{Command, ExitStatus, Stdio},
+    sync::{Mutex, atomic::{AtomicBool, Ordering}},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+#[cfg(target_os = "linux")]
+pub mod guard;
+mod lines;
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod sys;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod sys;
+
+pub use lines::{LONG_LINE, Splitter};
+#[cfg(all(test, windows))]
+pub(crate) use sys::REFUSE_JOB;
+
+/// Variabili aggiunte ai comandi, per esempio per le richieste di password o per le prove.
+pub type Env = Vec<(String, OsString)>;
+
+/// Legano Git a un'altra repository o a un altro indice: valgono solo per chi le ha impostate.
+const INHERITED: [&str; 6] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"];
+
+/// `git -C root` con le variabili `env`.
+pub fn command(root: &Path, env: &Env) -> Command {
+    let mut c = Command::new("git");
+    for v in INHERITED {
+        c.env_remove(v);
+    }
+    c.envs(env.iter().map(|(k, v)| (k, v)));
+    c.arg("-C").arg(root);
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c
+}
+
+pub struct Output {
+    pub ok: bool,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl Output {
+    /// Tutto il testo scritto dal comando, come in un terminale: è quello di «Dettagli» (REQ-193).
+    pub fn text(&self) -> String {
+        let mut t = String::from_utf8_lossy(&self.stderr).into_owned();
+        let out = String::from_utf8_lossy(&self.stdout);
+        if !out.trim().is_empty() {
+            if !t.is_empty() && !t.ends_with('\n') {
+                t.push('\n');
+            }
+            t.push_str(&out);
+        }
+        t.trim_end().to_string()
+    }
+}
+
+/// Interruzione di un'operazione in corso, chiesta da un altro thread.
+#[derive(Default)]
+pub struct Cancel {
+    asked: AtomicBool,
+    tree: Mutex<Option<sys::Tree>>,
+}
+
+impl Cancel {
+    /// Ferma il comando in corso e tutti i suoi figli; quelli successivi non partono.
+    pub fn cancel(&self) {
+        self.asked.store(true, Ordering::SeqCst);
+        if let Some(t) = self.tree.lock().unwrap().as_ref() {
+            t.kill();
+        }
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+/// Esegue il comando; `line` riceve una per una le righe di stderr, per esempio l'avanzamento.
+pub fn run(c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, mut line: impl FnMut(&str)) -> std::io::Result<Output> {
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut start = 0;
+    let status = drive(c, input, cancel, false, |err, bytes| {
+        if !err {
+            return stdout.extend(bytes);
+        }
+        stderr.extend(bytes);
+        while let Some(n) = stderr[start..].iter().position(|b| matches!(b, b'\n' | b'\r')) {
+            line(&String::from_utf8_lossy(&stderr[start..start + n]));
+            start += n + 1;
+        }
+    })?;
+    Ok(Output { ok: status.success(), stdout, stderr })
+}
+
+/// Comando lungo legato a Fantino, per la compilazione (REQ-320, REQ-339): se Fantino termina in modo improvviso
+/// termina anche lui con i processi che ha avviato. `line` riceve man mano le righe di stdout (`false`) e di stderr
+/// (`true`), senza il ritorno a capo; una riga troppo lunga arriva a pezzi (`Splitter`).
+pub fn stream(c: Command, cancel: &Cancel, mut line: impl FnMut(&str, bool)) -> std::io::Result<ExitStatus> {
+    let mut parts = [Splitter::default(), Splitter::default()];
+    let status = drive(c, None, Some(cancel), true, |err, bytes| parts[usize::from(err)].push(bytes, |l| line(l, err)))?;
+    for (i, part) in parts.iter_mut().enumerate() {
+        part.finish(|l| line(l, i == 1));
+    }
+    Ok(status)
+}
+
+/// Avvia il comando e passa a `data` i byte di stdout (`false`) e di stderr (`true`) appena arrivano. `bound`: il
+/// comando termina con Fantino.
+fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: bool, mut data: impl FnMut(bool, &[u8])) -> std::io::Result<ExitStatus> {
+    if input.is_some() {
+        c.stdin(Stdio::piped());
+    }
+    if cancel.is_some_and(Cancel::cancelled) {
+        return Err(std::io::ErrorKind::Interrupted.into());
+    }
+    // Su Linux il comando legato a Fantino parte attraverso il guardiano, che resta collegato a Fantino dal suo stdin.
+    #[cfg(target_os = "linux")]
+    let guarded = bound && guard::wrap(&mut c);
+    #[cfg(not(target_os = "linux"))]
+    let guarded = false;
+    let mut child = sys::start(&mut c, cancel.is_some(), bound && !guarded)?;
+    // Chiuso solo alla fine: se Fantino termina prima, il guardiano vede la fine del suo stdin e ferma il gruppo.
+    let _link = if guarded { child.stdin.take() } else { None };
+    if let Some(k) = cancel {
+        let t = sys::Tree::attach(&mut child, bound)?;
+        *k.tree.lock().unwrap() = Some(t);
+        // Chiesta mentre partiva: il processo esiste solo adesso.
+        if k.cancelled() {
+            k.tree.lock().unwrap().as_ref().unwrap().kill();
+        }
+    }
+    // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
+    if let (Some(bytes), Some(mut stdin)) = (input.map(<[u8]>::to_vec), child.stdin.take()) {
+        thread::spawn(move || { let _ = stdin.write_all(&bytes); });
+    }
+    // Un processo lasciato in esecuzione da un hook, o un server della compilazione, può ereditare i canali del comando.
+    // Attendiamo il comando, poi solo i dati già in transito, senza aspettare quel processo.
+    enum Event {
+        Data(bool, Vec<u8>),
+        End(std::io::Result<ExitStatus>),
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let read = |mut pipe: Box<dyn Read + Send>, err| {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let mut buf = [0; 16384];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => if tx.send(Event::Data(err, buf[..n].to_vec())).is_err() { break; },
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+        })
+    };
+    let readers = [read(Box::new(child.stdout.take().unwrap()), false), read(Box::new(child.stderr.take().unwrap()), true)];
+    thread::spawn(move || {
+        let _ = tx.send(Event::End(child.wait()));
+    });
+    // Dopo la fine del comando basta un secondo senza dati per smettere, e comunque dieci in tutto.
+    const QUIET: Duration = Duration::from_secs(1);
+    const LAST: Duration = Duration::from_secs(10);
+    let mut end: Option<(std::io::Result<ExitStatus>, Instant)> = None;
+    loop {
+        let event = match &end {
+            Some((_, at)) if at.elapsed() >= LAST => break,
+            Some(_) => rx.recv_timeout(QUIET).ok(),
+            None => rx.recv().ok(),
+        };
+        match event {
+            Some(Event::End(status)) => {
+                if let Some(k) = cancel && let Some(t) = k.tree.lock().unwrap().as_ref() {
+                    t.mark_finished();
+                }
+                end = Some((status, Instant::now()));
+            }
+            Some(Event::Data(err, bytes)) => data(err, &bytes),
+            None => break,
+        }
+    }
+    // Fino a qui «Ferma» vale anche per i processi rimasti dopo il comando (REQ-339).
+    if let Some(k) = cancel {
+        *k.tree.lock().unwrap() = None;
+    }
+    finish_readers(readers);
+    end.ok_or_else(|| std::io::Error::other("Attesa del comando interrotta"))?.0
+}
+
+/// Smette di leggere i canali ereditati da un processo rimasto: su Windows si interrompe la lettura in corso, su Linux
+/// i canali si chiudono quando termina il gruppo. Si attende ogni lettore per al massimo un secondo.
+fn finish_readers(readers: [JoinHandle<()>; 2]) {
+    const WAIT: Duration = Duration::from_secs(1);
+    let until = Instant::now() + WAIT;
+    for r in readers {
+        while !r.is_finished() && Instant::now() < until {
+            sys::interrupt_read(&r);
+            thread::sleep(Duration::from_millis(10));
+        }
+        if r.is_finished() {
+            let _ = r.join();
+        }
+    }
+}
+
+pub(crate) fn spawn(c: &mut Command, cancel: Option<&Cancel>) -> std::io::Result<std::process::Child> {
+    sys::start(c, cancel.is_some(), false)
+}
+
+#[cfg(test)]
+#[path = "process_tests.rs"]
+mod tests;

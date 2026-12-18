@@ -23,10 +23,15 @@ export class BuildPanel {
   private none = document.createElement("div");
   private output: OutputView;
   private problems: Problems;
+  /** Percorso con cui è aperto il progetto mostrato, e la sua cartella. */
+  private project?: string;
   private root?: string;
-  /** Numero della riga dopo l'ultima mostrata. */
+  /** Numero della compilazione mostrata e della riga dopo l'ultima mostrata. */
+  private build = 0;
   private end = 0;
   private asked = 0;
+  /** Pacchetti arrivati mentre si carica lo stato del progetto: si applicano dopo, sopra lo stato. */
+  private queue?: Batch[];
   /** Nel progetto c'è stata una compilazione. */
   private built = false;
 
@@ -102,30 +107,48 @@ export class BuildPanel {
     this.output.find();
   }
 
-  /** Progetto attivo: si mostrano la sua compilazione e il suo output (REQ-328). */
-  async enter(root: string | undefined): Promise<void> {
+  /** Progetto attivo, aperto con il percorso `project` nella cartella `root`: si mostrano la sua compilazione e il suo
+   * output (REQ-328). */
+  async enter(project: string | undefined, root: string | undefined): Promise<void> {
+    this.project = project;
     this.root = root;
     const asked = ++this.asked;
-    this.end = 0;
+    this.build = this.end = 0;
     this.built = false;
     this.output.set([], 0);
     this.problems.set([]);
     this.paint();
-    if (!root) return;
-    const s = await buildState(root).catch(() => undefined);
-    if (!s || asked !== this.asked) return;
-    this.end = s.lines.start + s.lines.lines.length;
-    this.built = s.running || !!s.finished || this.end > 0;
-    this.output.set(s.lines.lines, s.lines.trimmed);
-    this.problems.set(s.diagnostics);
+    if (!project) return void (this.queue = undefined);
+    this.queue = [];
+    const s = await buildState(project).catch(() => undefined);
+    if (asked !== this.asked) return;
+    const queued = this.queue ?? [];
+    this.queue = undefined;
+    if (s) {
+      this.build = s.build;
+      this.end = s.lines.start + s.lines.lines.length;
+      this.built = s.running || !!s.finished || this.end > 0;
+      this.output.set(s.lines.lines, s.lines.trimmed);
+      this.problems.set(s.diagnostics);
+    }
+    for (const b of queued) this.apply(b);
     this.paint();
   }
 
   /** Righe ed errori arrivati dalla compilazione di un progetto. */
   batch(b: Batch): void {
-    if (b.root !== this.root) return;
+    if (b.project !== this.project) return;
+    if (this.queue) this.queue.push(b);
+    else this.apply(b);
+  }
+
+  /** Applica un pacchetto sopra ciò che è mostrato, saltando le righe e gli errori che ci sono già. */
+  private apply(b: Batch): void {
+    // Di una compilazione precedente a quella mostrata.
+    if (b.build < this.build) return;
     this.built = true;
-    if (b.reset) {
+    if (b.build > this.build) {
+      this.build = b.build;
       this.output.set([], 0);
       this.problems.set([]);
       this.end = b.lines.start;
@@ -139,8 +162,8 @@ export class BuildPanel {
 
   /** «Pulisci»: l'output mostrato si svuota, l'elenco resta. */
   private clear(): void {
-    if (!this.root) return;
-    void buildClear(this.root);
+    if (!this.project) return;
+    void buildClear(this.project);
     this.output.set([], 0);
     this.paint();
   }

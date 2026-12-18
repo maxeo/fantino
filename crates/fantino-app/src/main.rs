@@ -305,6 +305,11 @@ fn main() {
     if let Some(code) = askpass::client() {
         std::process::exit(code);
     }
+    // Guardiano di una compilazione (REQ-320): avvia il comando e lo ferma se Fantino termina.
+    #[cfg(target_os = "linux")]
+    if let Some(code) = fantino_core::process::guard::init() {
+        std::process::exit(code);
+    }
     let cwd = std::env::current_dir().unwrap_or_default();
     // Un percorso relativo vale rispetto alla cartella da cui si lancia (REQ-34).
     let arg = std::env::args_os().nth(1).map(|a| startup::absolute(&cwd, Path::new(&a)));
@@ -369,7 +374,8 @@ fn main() {
             gitops::git_cancel, gitops::git_answer,
             entryops::entry_create, entryops::entry_relocate, entryops::entry_count, entryops::entry_remove,
             infoops::file_info, infoops::file_picture, infoops::file_stamp, infoops::open_with_default,
-            buildops::build_run, buildops::build_stop, buildops::build_clear, buildops::build_state
+            buildops::build_run, buildops::build_stop, buildops::build_clear, buildops::build_state, buildops::build_forget,
+            buildops::build_links
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

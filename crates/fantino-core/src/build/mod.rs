@@ -1,14 +1,18 @@
 //! Compilazione dei progetti .NET (REQ-310 - REQ-340): con il .NET SDK installato, o con MSBuild di Visual Studio per i
 //! progetti classici su Windows, come processo legato a Fantino e interrompibile con tutti i suoi figli.
 pub mod diagnostic;
+pub mod links;
 pub mod output;
 
 use crate::process::{self, Cancel};
 use diagnostic::{Collector, Diagnostic, LOCKED, lockers};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Mutex,
+    time::SystemTime,
 };
 
 /// File che si possono compilare: soluzioni e progetti .NET.
@@ -124,8 +128,32 @@ fn command(exe: &Path, dir: &Path) -> Command {
     c
 }
 
-/// Versione del .NET SDK scelta in `dir`, rispettando il `global.json` (REQ-311, REQ-313).
+/// Ciò da cui dipende la versione scelta in una cartella: `dotnet`, le cartelle degli SDK installati e il `global.json`
+/// più vicino, con le loro date di modifica.
+type SdkKey = (PathBuf, PathBuf, Vec<(PathBuf, Option<SystemTime>)>);
+static SDKS: Mutex<Option<HashMap<SdkKey, String>>> = Mutex::new(None);
+
+fn sdk_key(exe: &Path, dir: &Path) -> SdkKey {
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut parts: Vec<PathBuf> = vec![exe.to_path_buf()];
+    parts.extend(exe.parent().map(|d| d.join("sdk")));
+    parts.extend(dir.ancestors().map(|d| d.join("global.json")).find(|f| f.is_file()));
+    (exe.to_path_buf(), dir.to_path_buf(), parts.into_iter().map(|p| { let m = modified(&p); (p, m) }).collect())
+}
+
+/// Versione del .NET SDK scelta in `dir`, rispettando il `global.json` (REQ-311, REQ-313). Si chiede a `dotnet` solo
+/// se da allora è cambiato qualcosa da cui dipende: risparmia circa 200 ms a ogni compilazione (REQ-416).
 fn sdk_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
+    let key = sdk_key(exe, dir);
+    if let Some(v) = SDKS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
+        return Ok(v.clone());
+    }
+    let version = ask_version(exe, dir)?;
+    SDKS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, version.clone());
+    Ok(version)
+}
+
+fn ask_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
     let mut c = command(exe, dir);
     c.arg("--version");
     let out = process::run(c, None, None, |_| {}).map_err(|_| BuildError::NoSdk)?;
@@ -236,7 +264,9 @@ pub fn run(plan: &Plan, root: &Path, cancel: &Cancel, mut line: impl FnMut(&str,
     match status {
         Ok(status) => outcome.ok = status.success() && !outcome.stopped,
         Err(_) if outcome.stopped => {}
-        Err(e) => return Err(BuildError::Failed { message: format!("La compilazione non è partita: {e}") }),
+        // I motivi scritti da Fantino, come «Impossibile controllare i processi della compilazione», restano com'erano.
+        Err(e) if e.kind() == std::io::ErrorKind::Other => return Err(BuildError::Failed { message: e.to_string() }),
+        Err(e) => return Err(BuildError::Failed { message: format!("La compilazione non è partita: {}", crate::document::message(&e)) }),
     }
     outcome.errors = collector.errors;
     outcome.warnings = collector.warnings;

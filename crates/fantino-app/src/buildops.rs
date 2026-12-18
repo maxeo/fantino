@@ -1,14 +1,16 @@
 //! Compilazioni di Fantino: al massimo una per progetto (REQ-315), fuori dal thread dell'interfaccia (REQ-316), con
 //! l'output tenuto per progetto (REQ-330, REQ-338) e mandato alla finestra a pacchetti, per non intasarla (REQ-413).
+//! Un progetto si riconosce dal percorso con cui è aperto, la soluzione o la cartella: due soluzioni nella stessa
+//! cartella sono due progetti. La cartella serve solo a trovare i file.
 use crate::App;
 use fantino_core::{
-    build::{self, BuildError, Outcome, diagnostic::Diagnostic, output::{Lines, Output}},
+    build::{self, BuildError, Outcome, diagnostic::Diagnostic, links::{self, Span}, output::{Lines, Output}},
     process::Cancel,
 };
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
@@ -17,6 +19,8 @@ use tauri::{AppHandle, Emitter, State};
 
 /// Ogni quanto arrivano alla finestra le righe nuove.
 const BATCH: Duration = Duration::from_millis(100);
+/// Dimensione massima di un pacchetto per la finestra.
+const BATCH_BYTES: usize = 256 * 1024;
 
 /// Esito mostrato nella barra di stato e nel riquadro di avviso.
 #[derive(Clone, Serialize)]
@@ -32,7 +36,12 @@ pub struct Finished {
 struct Project {
     output: Output,
     diagnostics: Vec<Diagnostic>,
-    running: Option<Arc<Cancel>>,
+    /// Compilazione in corso: numero della richiesta della finestra e interruzione.
+    running: Option<(u64, Arc<Cancel>)>,
+    /// «Ferma» arrivato prima della richiesta con questo numero: vale appena la richiesta arriva.
+    stop_asked: Option<u64>,
+    /// Numero progressivo della compilazione: la finestra scarta i pacchetti di quelle precedenti.
+    build: u64,
     /// Righe ed errori già mandati alla finestra.
     sent: usize,
     sent_diagnostics: usize,
@@ -47,15 +56,16 @@ pub struct Builds {
 }
 
 impl Builds {
-    fn project(&self, root: &PathBuf) -> Arc<Mutex<Project>> {
-        self.projects.lock().unwrap().entry(root.clone()).or_default().clone()
+    fn project(&self, path: &Path) -> Arc<Mutex<Project>> {
+        self.projects.lock().unwrap().entry(path.to_path_buf()).or_default().clone()
     }
 }
 
 /// Righe ed errori nuovi di un progetto. `from`: numero del primo errore del pacchetto.
 #[derive(Clone, Serialize)]
 struct Batch {
-    root: PathBuf,
+    project: PathBuf,
+    build: u64,
     lines: Lines,
     diagnostics: Vec<Diagnostic>,
     from: usize,
@@ -66,82 +76,102 @@ struct Batch {
 #[derive(Serialize)]
 pub struct Snapshot {
     running: bool,
+    build: u64,
     lines: Lines,
     diagnostics: Vec<Diagnostic>,
     finished: Option<Finished>,
 }
 
-/// Manda alla finestra ciò che non ha ancora ricevuto; sotto il lucchetto, così i pacchetti arrivano in ordine.
-fn flush(handle: &AppHandle, root: &PathBuf, p: &mut Project) {
-    if p.sent == p.output.end() && p.sent_diagnostics == p.diagnostics.len() && !p.reset {
-        return;
-    }
-    let batch = Batch {
-        root: root.clone(),
-        lines: p.output.since(p.sent),
-        diagnostics: p.diagnostics[p.sent_diagnostics..].to_vec(),
-        from: p.sent_diagnostics,
-        reset: std::mem::take(&mut p.reset),
-    };
-    p.sent = p.output.end();
-    p.sent_diagnostics = p.diagnostics.len();
-    let _ = handle.emit("build-output", batch);
+/// Spazio occupato da un errore in un pacchetto, circa.
+fn size(d: &Diagnostic) -> usize {
+    64 + d.message.len() + d.code.len() + d.file.as_ref().map_or(0, String::len) * 2 + d.project.as_ref().map_or(0, String::len)
 }
 
-/// Compila `target` (REQ-333) e risponde alla fine. `time`: ora di inizio, scritta nella prima riga (REQ-335).
+/// Manda alla finestra ciò che non ha ancora ricevuto, in pacchetti non troppo grandi; sotto il lucchetto, così i
+/// pacchetti arrivano in ordine.
+fn flush(handle: &AppHandle, path: &Path, p: &mut Project) {
+    while p.sent < p.output.end() || p.sent_diagnostics < p.diagnostics.len() || p.reset {
+        let from = p.sent_diagnostics;
+        let mut left = BATCH_BYTES;
+        let mut to = from;
+        while to < p.diagnostics.len() && (to == from || size(&p.diagnostics[to]) <= left) {
+            left = left.saturating_sub(size(&p.diagnostics[to]));
+            to += 1;
+        }
+        // Le righe nello spazio che resta: almeno una, se il pacchetto non ha errori.
+        let lines = p.output.since_limited(p.sent, if to == from { BATCH_BYTES } else { left });
+        p.sent = lines.start + lines.lines.len();
+        p.sent_diagnostics = to;
+        let batch = Batch { project: path.to_path_buf(), build: p.build, lines, diagnostics: p.diagnostics[from..to].to_vec(), from, reset: std::mem::take(&mut p.reset) };
+        let _ = handle.emit("build-output", batch);
+    }
+}
+
+/// Compila `target` (REQ-333) del progetto aperto con il percorso `project`, nella cartella `root`, e risponde alla
+/// fine. `id`: numero della richiesta, per «Ferma»; `time`: ora di inizio, scritta nella prima riga (REQ-335).
 #[tauri::command(async)]
-pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, root: PathBuf, target: PathBuf, time: String) -> Result<Finished, BuildError> {
+#[allow(clippy::too_many_arguments)]
+pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, project: PathBuf, root: PathBuf, target: PathBuf, time: String, id: u64) -> Result<Finished, BuildError> {
     let root = app.known(&root).map_err(|message| BuildError::Failed { message })?;
-    let project = builds.project(&root);
+    let state = builds.project(&project);
     let cancel = Arc::new(Cancel::default());
     {
-        let mut p = project.lock().unwrap();
+        let mut p = state.lock().unwrap();
         if p.running.is_some() {
             return Err(BuildError::Failed { message: "È in corso una compilazione".into() });
         }
-        p.running = Some(cancel.clone());
+        p.running = Some((id, cancel.clone()));
+        // «Ferma» è arrivato mentre la richiesta era in viaggio.
+        if p.stop_asked.take() == Some(id) {
+            cancel.cancel();
+        }
     }
-    let result = run(&handle, &root, &project, &target, &time, &cancel);
-    let mut p = project.lock().unwrap();
+    let result = run(&handle, &project, &root, &state, &target, &time, &cancel);
+    let mut p = state.lock().unwrap();
     p.running = None;
-    flush(&handle, &root, &mut p);
+    flush(&handle, &project, &mut p);
     if let Ok(f) = &result {
         p.finished = Some(f.clone());
     }
     result
 }
 
-fn run(handle: &AppHandle, root: &PathBuf, project: &Arc<Mutex<Project>>, target: &std::path::Path, time: &str, cancel: &Cancel) -> Result<Finished, BuildError> {
+fn run(handle: &AppHandle, path: &Path, root: &Path, state: &Arc<Mutex<Project>>, target: &Path, time: &str, cancel: &Cancel) -> Result<Finished, BuildError> {
+    let stopped = |classic| Ok(Finished { outcome: Outcome { stopped: true, ..Outcome::default() }, millis: 0, classic });
+    if cancel.cancelled() {
+        return stopped(false);
+    }
     let plan = build::prepare(root, target)?;
     if cancel.cancelled() {
-        return Ok(Finished { outcome: Outcome { stopped: true, ..Outcome::default() }, millis: 0, classic: plan.classic });
+        return stopped(plan.classic);
     }
     let started = Instant::now();
     {
         // REQ-338: la nuova compilazione svuota elenco e output.
-        let mut p = project.lock().unwrap();
+        let mut p = state.lock().unwrap();
         let end = p.output.end();
         p.output.clear();
         p.diagnostics.clear();
+        p.build += 1;
         p.sent = end;
         p.sent_diagnostics = 0;
         p.reset = true;
         p.finished = None;
         p.output.push(format!("{} · {time}", plan.describe()));
-        flush(handle, root, &mut p);
+        flush(handle, path, &mut p);
     }
     // Il pacchetto parte ogni `BATCH`; alla fine il thread si ferma subito, senza far aspettare la risposta.
     let (done, wake) = mpsc::channel::<()>();
     let sender = {
-        let (handle, root, project) = (handle.clone(), root.clone(), project.clone());
+        let (handle, path, state) = (handle.clone(), path.to_path_buf(), state.clone());
         thread::spawn(move || {
             while wake.recv_timeout(BATCH) == Err(mpsc::RecvTimeoutError::Timeout) {
-                flush(&handle, &root, &mut project.lock().unwrap());
+                flush(&handle, &path, &mut state.lock().unwrap());
             }
         })
     };
     let outcome = build::run(&plan, root, cancel, |line, d| {
-        let mut p = project.lock().unwrap();
+        let mut p = state.lock().unwrap();
         p.output.push(line.to_string());
         p.diagnostics.extend(d);
     });
@@ -151,25 +181,43 @@ fn run(handle: &AppHandle, root: &PathBuf, project: &Arc<Mutex<Project>>, target
     Ok(Finished { outcome: outcome?, millis, classic: plan.classic })
 }
 
-/// «Ferma» (REQ-339): interrompe la compilazione e i processi partiti per essa.
+/// «Ferma» (REQ-339): interrompe la compilazione della richiesta `id` e i processi partiti per essa, anche se la
+/// richiesta non è ancora arrivata.
 #[tauri::command]
-pub fn build_stop(builds: State<Builds>, root: PathBuf) {
-    let p = builds.project(&root);
-    let cancel = p.lock().unwrap().running.clone();
-    if let Some(c) = cancel {
-        c.cancel();
+pub fn build_stop(builds: State<Builds>, project: PathBuf, id: u64) {
+    let state = builds.project(&project);
+    let mut p = state.lock().unwrap();
+    match &p.running {
+        Some((running, cancel)) if *running == id => cancel.cancel(),
+        _ => p.stop_asked = Some(id),
     }
 }
 
 /// «Pulisci» (REQ-329): svuota l'output mostrato; l'elenco degli errori resta.
 #[tauri::command]
-pub fn build_clear(builds: State<Builds>, root: PathBuf) {
-    builds.project(&root).lock().unwrap().output.clear();
+pub fn build_clear(builds: State<Builds>, project: PathBuf) {
+    builds.project(&project).lock().unwrap().output.clear();
 }
 
 #[tauri::command]
-pub fn build_state(builds: State<Builds>, root: PathBuf) -> Snapshot {
-    let p = builds.project(&root);
-    let p = p.lock().unwrap();
-    Snapshot { running: p.running.is_some(), lines: p.output.since(0), diagnostics: p.diagnostics.clone(), finished: p.finished.clone() }
+pub fn build_state(builds: State<Builds>, project: PathBuf) -> Snapshot {
+    let state = builds.project(&project);
+    let p = state.lock().unwrap();
+    Snapshot { running: p.running.is_some(), build: p.build, lines: p.output.since(0), diagnostics: p.diagnostics.clone(), finished: p.finished.clone() }
+}
+
+/// Il progetto è stato chiuso: il suo output non serve più.
+#[tauri::command]
+pub fn build_forget(builds: State<Builds>, project: PathBuf) {
+    let mut all = builds.projects.lock().unwrap();
+    if all.get(&project).is_some_and(|p| p.lock().unwrap().running.is_none()) {
+        all.remove(&project);
+    }
+}
+
+/// Collegamenti delle righe `lines` dell'output (REQ-332): indirizzi e file del progetto `root` che esistono.
+#[tauri::command(async)]
+pub fn build_links(app: State<App>, root: PathBuf, lines: Vec<String>) -> Result<Vec<Vec<Span>>, String> {
+    let root = app.known(&root)?;
+    Ok(links::resolve(&root, &lines))
 }

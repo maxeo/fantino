@@ -465,7 +465,10 @@ c'è la barra di esecuzione con «Compila» (il martello) e «Ferma» (il quadra
   il segno di attività. Puoi continuare a scrivere, cercare e cambiare progetto: la compilazione va avanti.
 - Alla fine la barra di stato dice com'è andata, con il numero di errori e avvisi. Se non riesce si apre il pannello
   «Compilazione», senza toglierti dal punto in cui stai scrivendo.
-- **Ctrl+F2** o «Ferma» interrompe la compilazione e i programmi partiti per essa.
+- **Ctrl+F2** o «Ferma» interrompe la compilazione e i programmi partiti per essa. Se lo premi mentre Fantino salva i
+  file, i file si salvano ma la compilazione non parte.
+- Due soluzioni nella stessa cartella sono due progetti: ciascuna ha la sua compilazione, il suo segno sulla scheda e il
+  suo pannello.
 - Fantino usa il .NET SDK installato, cercato a ogni compilazione: se lo installi con Fantino aperto, funziona subito.
   Se manca, il riquadro lo dice e «Scarica .NET SDK» apre la pagina per scaricarlo. Se il `global.json` chiede una
   versione che non c'è, il riquadro dice quale; «Dettagli» mostra il testo di `dotnet`.
@@ -489,7 +492,7 @@ viceversa. L'altezza è la stessa per tutti e due. Esc torna al file senza chiud
 - Nell'output puoi selezionare e copiare il testo; Ctrl+F cerca. Il clic destro offre «Copia», «Seleziona tutto» e
   «Pulisci», che svuota l'output mostrato e lascia l'elenco.
 - Se scorri più in alto, l'output resta fermo e compare «Vai in fondo». Fantino tiene le ultime 50.000 righe; la prima
-  riga dice quante se ne sono tolte.
+  riga dice quante se ne sono tolte. Una riga di oltre 10.000 caratteri si divide in più righe, che finiscono con «…».
 - Ogni progetto ha la sua compilazione: cambiando progetto il pannello mostra quella del progetto attivo, che resta fino
   alla compilazione successiva.
 - Chiudendo un progetto o la finestra con una compilazione in corso, Fantino chiede se fermarla.

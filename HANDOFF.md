@@ -32,9 +32,9 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   | Blocco | Stato |
   |---|---|
-  | 1. Compilare | fatto sul branch `t3/implementa-compilazione`, provato su Windows; da rivedere, provare su Ubuntu e unire |
+  | 1. Compilare | fatto sul branch `t3/implementa-compilazione`, rivisto e corretto, provato su Windows; da provare su Ubuntu e unire |
 
-  Il blocco 1 ha il modulo `crates/fantino-core/src/build/` (piano, parser degli errori MSBuild, output), i comandi in `crates/fantino-app/src/buildops.rs`, l'interfaccia in `ui/src/build/` e la prova `tools/e2e/build.mjs`.
+  Il blocco 1 ha il modulo `crates/fantino-core/src/build/` (piano, parser degli errori MSBuild, output, collegamenti), i processi in `crates/fantino-core/src/process/` (job su Windows, gruppo e guardiano `--build-guard` su Linux), i comandi in `crates/fantino-app/src/buildops.rs`, l'interfaccia in `ui/src/build/` e la prova `tools/e2e/build.mjs`.
 - Fase 5:
 
   | Blocco | Stato |
@@ -69,7 +69,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
 - Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (81 casi); i nomi sottolineati con Ctrl si provano con `node tools/e2e/navigation/names.mjs`. I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (233 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Test: `cargo test -p fantino-core` (241 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Prove su Ubuntu: si usa la build della CI (`fantino-linux`, versione portatile) e un driver diverso da `tools/driver.mjs`, basato su WebKitWebDriver; la sua copia stabile è `~/fantino-tools/driver-linux.mjs` in WSL. Non sovrascriverlo con quello del repository, che usa CDP e vale solo per Windows. Le prove `file`, `discard` e `search` usano `powershell` o `cmd` e non girano su Linux.

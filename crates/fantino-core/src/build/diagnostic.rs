@@ -4,7 +4,7 @@
 use serde::Serialize;
 use std::{
     collections::HashSet,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -41,14 +41,7 @@ pub struct Collector {
 impl Collector {
     /// `root`: cartella del progetto di Fantino, per i percorsi relativi.
     pub fn new(root: &Path) -> Collector {
-        let mut roots = vec![root.to_path_buf()];
-        if let Ok(real) = std::fs::canonicalize(root) {
-            let real = PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\"));
-            if real != root {
-                roots.push(real);
-            }
-        }
-        Collector { roots, ..Collector::default() }
+        Collector { roots: roots(root), ..Collector::default() }
     }
 
     /// L'errore o l'avviso della riga, se è nuovo.
@@ -65,6 +58,18 @@ impl Collector {
         if d.error { self.errors += 1 } else { self.warnings += 1 }
         Some(d)
     }
+}
+
+/// La cartella del progetto di Fantino come l'ha aperta l'utente e, se diversa, com'è sul disco.
+pub fn roots(root: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![root.to_path_buf()];
+    if let Ok(real) = std::fs::canonicalize(root) {
+        let real = PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\"));
+        if real != root {
+            roots.push(real);
+        }
+    }
+    roots
 }
 
 /// Legge una riga dell'output; `None` se non è un errore né un avviso.
@@ -184,21 +189,36 @@ fn project_name(path: &str) -> String {
     file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_string()
 }
 
-/// Un percorso relativo vale rispetto alla cartella del progetto .NET che lo segnala.
+/// Un percorso relativo vale rispetto alla cartella del progetto .NET che lo segnala; `..` e `.` si risolvono.
 fn absolute(file: &str, project: Option<&str>) -> String {
     let p = Path::new(file);
     if p.is_absolute() || file.starts_with(['\\', '/']) {
-        return file.to_string();
+        return normalize(p).to_string_lossy().into_owned();
     }
     match project.map(Path::new).and_then(Path::parent) {
-        Some(dir) if dir.is_absolute() => dir.join(p).to_string_lossy().into_owned(),
+        Some(dir) if dir.is_absolute() => normalize(&dir.join(p)).to_string_lossy().into_owned(),
         _ => file.to_string(),
     }
 }
 
+/// Toglie `.` e risolve `..` senza guardare il disco: `App\..\Shared\A.cs` diventa `Shared\A.cs`.
+pub fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// Percorso relativo a `root` con `/`, se `file` sta dentro; su Windows senza distinguere maiuscole e minuscole.
 pub fn relative(root: &Path, file: &Path) -> Option<String> {
-    let file = if file.is_absolute() { file.to_path_buf() } else { root.join(file) };
+    let file = normalize(&if file.is_absolute() { file.to_path_buf() } else { root.join(file) });
     let norm = |p: &Path| {
         let s = p.to_string_lossy().replace('\\', "/");
         let s = s.trim_end_matches('/').to_string();

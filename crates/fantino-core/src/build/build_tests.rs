@@ -1,4 +1,5 @@
 use super::diagnostic::{Collector, lockers, parse, relative};
+use super::links::{places, resolve, urls};
 use super::output::Output;
 use super::*;
 use std::time::{Duration, Instant};
@@ -194,4 +195,79 @@ fn stop_ends_the_whole_process_tree() {
     assert!(status.map_or(true, |s| !s.success()));
     assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
     assert_eq!(lines.first().map(|l| l.trim()), Some("partito"));
+}
+
+/// Un `..` dentro la soluzione si risolve rispetto alla cartella del progetto .NET, prima di vedere se il file è dentro.
+#[test]
+fn parent_folders_inside_the_solution_are_resolved() {
+    let line = native(r"..\Shared\Città.cs(3,5): error CS0103: Il nome 'x' non esiste [C:\Lavoro\Officina\App\App.csproj]");
+    let d = parse(&line).unwrap();
+    assert_eq!(d.file.as_deref(), Some(native(r"C:\Lavoro\Officina\Shared\Città.cs").as_str()));
+    let mut c = Collector::new(Path::new(ROOT));
+    assert_eq!(c.add(&line).unwrap().path.as_deref(), Some("Shared/Città.cs"));
+    let written = native(r"C:\Lavoro\Officina\App\..\Shared\Città.cs(4,1): warning CS0168: x [C:\Lavoro\Officina\App\App.csproj]");
+    assert_eq!(c.add(&written).unwrap().path.as_deref(), Some("Shared/Città.cs"));
+    // Fuori dalla cartella del progetto resta fuori.
+    let outside = native(r"..\..\..\Altro\A.cs(1,1): error CS0103: x [C:\Lavoro\Officina\App\App.csproj]");
+    assert_eq!(c.add(&outside).unwrap().path, None);
+}
+
+#[test]
+fn places_with_spaces_and_parentheses_are_read_back_to_the_start_of_the_path() {
+    let line = "   at Officina.Program.Main() in C:/Officina App/Program.cs:line 12";
+    let p = places(line, None);
+    assert_eq!(p.len(), 1);
+    assert_eq!((p[0].paths[0].1, p[0].line, p[0].column, &line[p[0].end - 7..p[0].end]), ("C:/Officina App/Program.cs", 12, None, "line 12"));
+    let line = "C:/Officina (test)/Program.cs(12,9): error CS0103: Il nome 'x' non esiste";
+    let p = places(line, None);
+    assert_eq!((p[0].paths[0], p[0].line, p[0].column), ((0, "C:/Officina (test)/Program.cs"), 12, Some(9)));
+    assert_eq!(&line[..p[0].end], "C:/Officina (test)/Program.cs(12,9)");
+    // Percorso relativo dopo un percorso assoluto che non vale: resta la lettura breve.
+    let line = r"C:\x\App.dll : warning MSB3277: vedi Program.cs(4,2) e src/a.ts:7:3";
+    let p = places(line, None);
+    assert_eq!(p.iter().map(|p| (p.paths.last().unwrap().1, p.line, p.column)).collect::<Vec<_>>(), [("Program.cs", 4, Some(2)), ("src/a.ts", 7, Some(3))]);
+    let line = "Errore in /home/u/Officina App/Program.cs:12 durante la prova";
+    assert_eq!(places(line, None)[0].paths[0].1, "/home/u/Officina App/Program.cs");
+    // La cartella del progetto vale come inizio anche dopo altre lettere.
+    let line = "file:/home/u/Officina App/a.cs(1)";
+    assert_eq!(places(line, Some("/home/u/Officina App"))[0].paths[0].1, "/home/u/Officina App/a.cs");
+    for none in ["12:30:45 inizio", "Avvisi: 1", "(1,2)", "Program.cs (12,9)"] {
+        assert!(places(none, None).iter().all(|p| p.paths.iter().all(|(_, x)| !x.contains(' ') || x.contains('/'))), "{none}");
+    }
+    assert!(places("(1,2)", None).is_empty());
+    assert_eq!(urls("vedi https://example.org/a_(b). poi http://x.it"), [(5, 27), (36, 47)]);
+}
+
+#[test]
+fn links_point_to_files_of_the_project_that_exist() {
+    let dir = crate::testgit::temp("links").join("Officina (test) App");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src").join("Program.cs"), "").unwrap();
+    let file = dir.join("src").join("Program.cs");
+    let lines = vec![
+        format!("€ {}(12,9): error CS0103: x", file.display()),
+        format!("{}:line 3", dir.join("src").join("Manca.cs").display()),
+        "src/Program.cs:7 e https://example.org".to_string(),
+    ];
+    let spans = resolve(&dir, &lines);
+    let first = &spans[0][0];
+    assert_eq!((first.path.as_deref(), first.line, first.column, first.from), (Some("src/Program.cs"), Some(12), Some(9), 2));
+    assert_eq!(first.to, lines[0].encode_utf16().count() - ": error CS0103: x".len());
+    assert!(spans[1].is_empty());
+    assert_eq!(spans[2].iter().map(|s| (s.path.clone(), s.url.clone())).collect::<Vec<_>>(), [(Some("src/Program.cs".into()), None), (None, Some("https://example.org".into()))]);
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+/// REQ-413: un pacchetto per la finestra resta sotto il limite, ma porta almeno una riga.
+#[test]
+fn output_batches_are_limited() {
+    let mut o = Output::default();
+    for i in 0..1000 {
+        o.push(format!("{i:0>500}"));
+    }
+    let part = o.since_limited(0, 256 * 1024);
+    assert!(part.lines.len() < 1000 && part.lines.len() > 400 && part.lines.iter().map(|l| l.len() + 8).sum::<usize>() <= 256 * 1024);
+    assert_eq!(o.since_limited(10, 1).lines.len(), 1);
+    let none = o.since_limited(10, 0);
+    assert_eq!((none.start, none.lines.len()), (10, 0));
 }
