@@ -143,7 +143,7 @@ pub fn run(root: &Path, file: &Path, report: &Path, public_project: bool) {
     }
     let _ = writeln!(out, "| Utilizzi | Simboli | Usi del compilatore | Trovati tra certi e possibili | Certi giusti |\n|---|---|---|---|---|");
     let _ = writeln!(out, "| Totale | {} | {expected_uses} | {:.1}% | {:.1}% |", others.usages.len(), pc(found, expected_uses), pc(certain_right, certain));
-    let _ = writeln!(out, "\nFuori dal conto: {in_tags} utilizzi nei tag dei componenti, che il compilatore non riporta, e {outside} in file che la soluzione non compila.");
+    let _ = writeln!(out, "\nFuori dal conto: {in_tags} utilizzi nei tag dei componenti, che il compilatore non riporta, e {outside} in file che la soluzione non compila. I nomi degli elementi di tupla non sono dichiarazioni (REQ-524): lo strumento Roslyn non li sceglie come simboli.");
     let _ = writeln!(out, "\nTempo della ricerca completa: massimo {up_to_thousand:.0} ms per i nomi che compaiono al più 1.000 volte; la ricerca più lunga {slowest:.0} ms, per un nome che compare {times_seen} volte; le prime righe arrivano al più dopo {first_rows:.0} ms.\n");
     let _ = writeln!(out, "| Gerarchia | Casi | Certi uguali al compilatore | Con un risultato giusto mancante |\n|---|---|---|---|");
     for (i, name) in ["Tipi, Ctrl+U", "Tipi, Ctrl+Alt+B", "Membri, Ctrl+U", "Membri, Ctrl+Alt+B"].iter().enumerate() {

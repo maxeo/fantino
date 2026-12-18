@@ -4,9 +4,9 @@
 |---|---|---|---|---|
 | Totale | 50 | 210 | 99.5% | 100.0% |
 
-Fuori dal conto: 0 utilizzi nei tag dei componenti, che il compilatore non riporta, e 7 in file che la soluzione non compila.
+Fuori dal conto: 0 utilizzi nei tag dei componenti, che il compilatore non riporta, e 7 in file che la soluzione non compila. I nomi degli elementi di tupla non sono dichiarazioni (REQ-524): lo strumento Roslyn non li sceglie come simboli.
 
-Tempo della ricerca completa: massimo 14 ms per i nomi che compaiono al più 1.000 volte; la ricerca più lunga 14 ms, per un nome che compare 412 volte; le prime righe arrivano al più dopo 6 ms.
+Tempo della ricerca completa: massimo 5 ms per i nomi che compaiono al più 1.000 volte; la ricerca più lunga 5 ms, per un nome che compare 412 volte; le prime righe arrivano al più dopo 2 ms.
 
 | Gerarchia | Casi | Certi uguali al compilatore | Con un risultato giusto mancante |
 |---|---|---|---|

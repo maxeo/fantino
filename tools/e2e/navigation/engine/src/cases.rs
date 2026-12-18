@@ -141,6 +141,7 @@ pub fn run(root: &Path, cases: &Path, report: &Path, public_project: bool) {
     let _ = writeln!(out, "| Parte | Casi | Giusti | Sbagliati certi | Sbagliati possibili | Mancati | Certi |\n|---|---|---|---|---|---|---|");
     let _ = writeln!(out, "{}\n{}\n{}", cs.row("C#"), rz.row("Razor"), all.row("Totale"));
     let _ = writeln!(out, "\nTempo di risposta: 95% entro {p95:.1} ms, massimo {max:.1} ms.");
+    let _ = writeln!(out, "\nI nomi degli elementi di tupla non sono dichiarazioni (REQ-524): lo strumento Roslyn non li sceglie come casi.");
     print!("{out}");
     if public_project {
         let _ = writeln!(out, "\n## Casi sbagliati e mancati\n\n| Esito | Posizione | Nome | Fantino | Compilatore |\n|---|---|---|---|---|\n{errors}");

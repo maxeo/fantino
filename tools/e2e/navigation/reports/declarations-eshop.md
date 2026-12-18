@@ -6,7 +6,9 @@
 | Razor | 100 | 100.0% | 0.0% | 0.0% | 0.0% | 88.0% |
 | Totale | 500 | 99.0% | 0.0% | 0.2% | 0.8% | 92.6% |
 
-Tempo di risposta: 95% entro 0.7 ms, massimo 8.6 ms.
+Tempo di risposta: 95% entro 0.4 ms, massimo 0.8 ms.
+
+I nomi degli elementi di tupla non sono dichiarazioni (REQ-524): lo strumento Roslyn non li sceglie come casi.
 
 ## Casi sbagliati e mancati
 

@@ -321,6 +321,9 @@ static class Checker
             s = ctor;
         if (top.Parent is AttributeSyntax && s is IMethodSymbol { MethodKind: MethodKind.Constructor } ac) s = ac.ContainingType;
         if (s is IAliasSymbol alias) s = alias.Target;
+        // I nomi degli elementi di tupla, come `(int Totale, string Nome)`, non sono dichiarazioni per l'SRS (REQ-524):
+        // non diventano casi né per le dichiarazioni né per gli utilizzi.
+        if (s is IFieldSymbol { ContainingType.IsTupleType: true }) return null;
         if (s is IMethodSymbol m)
         {
             if (m.ReducedFrom != null) m = m.ReducedFrom;
