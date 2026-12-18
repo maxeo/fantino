@@ -241,7 +241,9 @@ static class Checker
 
     static string Rel(string path) => Path.GetFullPath(path)[root.Length..].Replace('\\', '/');
 
-    /// File .razor o .cshtml da cui nasce un file generato, letto da `#pragma checksum`.
+    /// File .razor o .cshtml da cui nasce un file generato, letto da `#pragma checksum`. Dall'SDK .NET 11 i membri dei
+    /// blocchi `@code` stanno in un file `<Nome>_razor.decl.g.cs` senza `#pragma checksum`: lì vale il primo `#line`
+    /// che non porta a `_Imports.razor` o `_ViewImports.cshtml`.
     static string? RazorPath(SyntaxTree tree)
     {
         if (!tree.FilePath.Contains("RazorSourceGenerator") && !tree.FilePath.EndsWith(".g.cs")) return null;
@@ -250,6 +252,15 @@ static class Checker
             var s = line.ToString();
             if (!s.StartsWith("#pragma checksum \"")) continue;
             var path = s.Split('"')[1];
+            return Inside(path) ? path : null;
+        }
+        if (!tree.FilePath.EndsWith(".decl.g.cs")) return null;
+        foreach (var line in tree.GetText().Lines)
+        {
+            var s = line.ToString();
+            if (!s.StartsWith("#line (") || s.Split('"') is not [_, var path, ..]) continue;
+            var name = Path.GetFileName(path);
+            if (name.Equals("_Imports.razor", StringComparison.OrdinalIgnoreCase) || name.Equals("_ViewImports.cshtml", StringComparison.OrdinalIgnoreCase)) continue;
             return Inside(path) ? path : null;
         }
         return null;
