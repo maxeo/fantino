@@ -9,7 +9,8 @@ import { setTextLeadingItems } from "../menu/clipboard";
 import type { MenuItem } from "../menu/context";
 import { nameAt, type Kind } from "./names";
 import { showResults, type Lookup, type Target } from "./results";
-import { UsageRows, usagesTitle, type Usages } from "./usages";
+import { RowSet, usagesOutcome } from "./rows";
+import { UsageRows, type Usages } from "./usages";
 import "./nav.css";
 
 type Answer = { Ok: Usages } | { Err: Lookup };
@@ -167,8 +168,9 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
   };
   // L'anteprima della ricerca si ridisegna con lo stesso testo: conta il contenuto, non l'oggetto.
   const same = (s: Start) => root === s.root && s.view.dom.isConnected && s.view.state.doc.eq(s.doc) && s.view.state.facet(source) === s.path;
-  const table = (s: Start, title: string, targets: Target[], pick: (target: Target) => void, closed?: () => void) =>
-    showResults(s.preview ?? document.body, s.view.coordsAtPos(s.name.from, 1) ?? s.view.contentDOM.getBoundingClientRect(), title, targets, pick, closed);
+  const table = (s: Start, title: string, rows: Target[] | RowSet, pick: (target: Target) => void, closed?: () => void) =>
+    showResults(s.preview ?? document.body, s.view.coordsAtPos(s.name.from, 1) ?? s.view.contentDOM.getBoundingClientRect(), title,
+      rows instanceof RowSet ? rows : RowSet.of(rows), pick, closed);
 
   /** Salto con le posizioni visitate di partenza e di arrivo (REQ-516, REQ-574). */
   async function jump(s: Start, target: Target, note?: string) {
@@ -219,7 +221,7 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
    */
   async function find(s: Start, at: Position, name: string) {
     const id = request();
-    const rows: UsageRows = new UsageRows(id, name, (title) => table(s, title, [], (t) => void jump(s, t), () => {
+    const rows: UsageRows = new UsageRows(id, name, (title, set) => table(s, title, set, (t) => void jump(s, t), () => {
       if (usages !== rows) return;
       usages = undefined;
       cancel();
@@ -233,8 +235,10 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     try {
       const answer = await invoke<Answer | null>("nav_usages", { id, root: s.root, at, unsaved: s.unsaved });
       if (usages !== rows) return;
-      if (id === serial) done();
-      if (!answer || root !== s.root) return finished();
+      // Una risposta che non è più quella attuale, per esempio arrivata dopo Esc, non scrive nella barra di stato.
+      const current = id === serial;
+      if (current) done();
+      if (!answer || root !== s.root || ("Err" in answer && !current)) return finished();
       if ("Err" in answer) {
         finished();
         const l = answer.Err;
@@ -246,17 +250,16 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
       }
       const u = answer.Ok;
       rows.finish(u);
-      if (!u.complete) {
-        if (!rows.table) finished();
-      } else if (u.certain === 1 && !u.possible) {
-        finished();
-        await jump(s, u.targets[0]);
-      } else if (!u.targets.length) {
-        finished();
-        status(`Nessun utilizzo di ${u.name} nel progetto`);
-      } else rows.table ??= table(s, usagesTitle(u.name, u.targets), u.targets, (t) => void jump(s, t), () => {
-        if (usages === rows) usages = undefined;
-      });
+      const outcome = usagesOutcome(u, current, !!rows.table);
+      if (outcome === "fill") return;
+      if (outcome !== "table") finished();
+      if (outcome === "jump") await jump(s, u.targets[0]);
+      else if (outcome === "none") status(`Nessun utilizzo di ${u.name} nel progetto`);
+      else if (outcome === "table") {
+        rows.table = table(s, rows.title, rows.rows, (t) => void jump(s, t), () => {
+          if (usages === rows) usages = undefined;
+        });
+      }
     } catch (e) {
       if (usages !== rows) return;
       finished();

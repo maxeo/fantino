@@ -2,6 +2,7 @@ import { span } from "../api";
 import type { TextPosition } from "../editor/setup";
 import { fileName } from "../files/tab";
 import { openPanel } from "../menu/context";
+import type { RowSet } from "./rows";
 
 /** Esito di Ctrl+clic e Ctrl+B dal motore (`Lookup`). */
 export type Lookup =
@@ -31,19 +32,17 @@ const kinds: Record<string, [string, string]> = {
 
 /** Tabella aperta: gli utilizzi la riempiono man mano (REQ-570). */
 export interface ResultsTable {
-  /** Nuovi titolo, nota e righe, tenendo la riga scelta e lo scorrimento. */
-  set(heading: string, rows: Target[], note?: string): void;
+  /** Titolo e nota nuovi e righe cambiate in `rows`: si ridisegna al più una volta per fotogramma. */
+  update(heading: string, note?: string): void;
   close(): void;
 }
 
-const key = (t: Target | undefined) => t && `${t.path}:${t.line}:${t.column}`;
-
 /**
- * I risultati sono già ordinati. Il filtro considera anche quelli oltre il limite visibile. `closed` si chiama quando
- * la tabella si chiude, con un salto, con Esc o con un clic fuori.
+ * Le righe di `rows` sono già ordinate. Il filtro considera anche quelle oltre il limite visibile. `closed` si chiama
+ * quando la tabella si chiude, con un salto, con Esc o con un clic fuori.
  */
 export function showResults(
-  host: HTMLElement, anchor: { left: number; top: number; bottom: number }, heading: string, all: Target[],
+  host: HTMLElement, anchor: { left: number; top: number; bottom: number }, heading: string, rows: RowSet,
   jump: (target: Target) => void, closed?: () => void,
 ): ResultsTable {
   const popup = document.createElement("section");
@@ -60,65 +59,75 @@ export function showResults(
   popup.append(title, note, filter, list);
   host.append(popup);
 
-  let visible: Target[] = [], rows: HTMLButtonElement[] = [], selected = 0;
+  let shown: Target[] = [], buttons: HTMLButtonElement[] = [], selected = 0, frame = 0;
   const select = (i: number) => {
-    rows[selected]?.classList.remove("sel");
-    selected = Math.max(0, Math.min(i, rows.length - 1));
-    rows[selected]?.classList.add("sel");
-    rows[selected]?.scrollIntoView({ block: "nearest" });
+    buttons[selected]?.classList.remove("sel");
+    selected = Math.max(0, Math.min(i, buttons.length - 1));
+    rows.chosen = shown[selected];
+    buttons[selected]?.classList.add("sel");
+    buttons[selected]?.scrollIntoView({ block: "nearest" });
   };
   const accept = (target: Target | undefined) => {
     if (!target) return;
     popup.hidePopover();
     jump(target);
   };
+  const button = (t: Target) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.tabIndex = -1;
+    const [letter, kind] = kinds[t.kind] ?? ["·", "Dichiarazione"];
+    const icon = span(`nav-kind ${t.kind}`, letter);
+    icon.setAttribute("aria-label", kind);
+    const where = span("nav-location", `${fileName(t.path)} · ${t.line}`);
+    const code = document.createElement("code");
+    if (t.mark) {
+      // Indici in unità UTF-16, come le stringhe JavaScript.
+      const [from, to] = t.mark;
+      const mark = document.createElement("mark");
+      mark.textContent = t.text.slice(from, to);
+      code.append(t.text.slice(0, from), mark, t.text.slice(to));
+    } else code.textContent = t.text;
+    row.title = [kind, t.path, t.reason].filter(Boolean).join(" · ");
+    row.append(icon, where, code, span("nav-container", [t.project, t.container].filter(Boolean).join(" · ")));
+    row.onmousedown = (e) => e.preventDefault();
+    row.onclick = () => accept(t);
+    return row;
+  };
+  /** Righe mostrate: le prime 500 e, se è uscita da queste, la riga scelta in fondo (REQ-565, REQ-566). */
   const draw = (keep = false) => {
-    const chosen = keep ? key(visible[selected]) : undefined;
+    frame = 0;
     const scroll = list.scrollTop;
-    const needle = filter.value.toLocaleLowerCase();
-    visible = all.filter((t) => fileName(t.path).toLocaleLowerCase().includes(needle) || t.text.toLocaleLowerCase().includes(needle));
+    shown = rows.shown();
     list.replaceChildren();
-    rows = [];
+    buttons = [];
     let possible = false;
-    for (const t of visible.slice(0, 500)) {
+    for (const t of shown) {
       if (!t.certain && !possible) {
         possible = true;
         list.append(span("nav-group", "Possibili"));
       }
-      const row = document.createElement("button");
-      row.type = "button";
-      row.tabIndex = -1;
-      const [letter, kind] = kinds[t.kind] ?? ["·", "Dichiarazione"];
-      const icon = span(`nav-kind ${t.kind}`, letter);
-      icon.setAttribute("aria-label", kind);
-      const where = span("nav-location", `${fileName(t.path)} · ${t.line}`);
-      const code = document.createElement("code");
-      if (t.mark) {
-        // Indici in unità UTF-16, come le stringhe JavaScript.
-        const [from, to] = t.mark;
-        const mark = document.createElement("mark");
-        mark.textContent = t.text.slice(from, to);
-        code.append(t.text.slice(0, from), mark, t.text.slice(to));
-      } else code.textContent = t.text;
-      row.title = [kind, t.path, t.reason].filter(Boolean).join(" · ");
-      row.append(icon, where, code, span("nav-container", [t.project, t.container].filter(Boolean).join(" · ")));
-      row.onmousedown = (e) => e.preventDefault();
-      row.onclick = () => accept(t);
-      rows.push(row);
+      const row = button(t);
+      buttons.push(row);
       list.append(row);
     }
-    if (!visible.length && !note.textContent) list.append(span("nav-group", "Nessun risultato"));
-    if (visible.length > 500) list.append(span("nav-group", `Altri ${visible.length - 500} risultati: restringi scrivendo`));
+    if (!shown.length && !note.textContent) list.append(span("nav-group", "Nessun risultato"));
+    const hidden = rows.hidden();
+    if (hidden) list.append(span("nav-group", `Altri ${hidden} risultati: restringi scrivendo`));
+    // Finché non si sceglie con le frecce è scelta la prima riga, anche quando ne arrivano di migliori.
+    selected = rows.index(shown);
+    buttons[selected]?.classList.add("sel");
+    // Mentre arrivano righe lo scorrimento resta quello scelto da chi guarda.
     list.scrollTop = keep ? scroll : 0;
-    const again = chosen ? visible.slice(0, 500).findIndex((t) => key(t) === chosen) : 0;
-    rows[selected]?.classList.remove("sel");
-    selected = Math.max(0, again);
-    rows[selected]?.classList.add("sel");
-    if (!keep) rows[selected]?.scrollIntoView({ block: "nearest" });
+    if (!keep) buttons[selected]?.scrollIntoView({ block: "nearest" });
+    place();
   };
-  filter.oninput = () => draw();
+  filter.oninput = () => {
+    rows.filter(filter.value);
+    draw();
+  };
   popup.onkeydown = (e) => {
-    if (e.key === "Enter") accept(visible[selected]);
+    if (e.key === "Enter") accept(shown[selected]);
     else if (e.key === "ArrowUp" || e.key === "ArrowDown") select(selected + (e.key === "ArrowUp" ? -1 : 1));
     else return;
     e.preventDefault();
@@ -133,20 +142,18 @@ export function showResults(
   openPanel(popup);
   popup.addEventListener("toggle", () => {
     if (popup.matches(":popover-open")) return;
+    cancelAnimationFrame(frame);
     popup.remove();
     closed?.();
   });
   draw();
-  place();
   filter.focus({ preventScroll: true });
   return {
-    set(text, rows, extra = "") {
+    update(text, extra = "") {
       if (!popup.isConnected) return;
       title.textContent = text;
       note.textContent = extra;
-      all = rows;
-      draw(true);
-      place();
+      frame ||= requestAnimationFrame(() => draw(true));
     },
     close() {
       if (popup.matches(":popover-open")) popup.hidePopover();

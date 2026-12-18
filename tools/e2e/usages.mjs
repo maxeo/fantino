@@ -100,6 +100,9 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
 
   // REQ-511, REQ-567: Ctrl+clic sulla dichiarazione apre gli utilizzi; l'uso su `dynamic` è possibile.
   await open("Target.cs");
+  // Come in goto.mjs: subito dopo l'apertura si aspetta la sottolineatura con Ctrl prima del primo Ctrl+clic.
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...await point("Count", 4), modifiers: 2 });
+  await until(`q(".cm-nav-link")?.textContent === "Count"`);
   await mouse(await point("Count", 4), 2);
   await table("Utilizzi di Count: 2 + 1 possibili", 3);
   const listed = await js(`[...q("#nav-results").querySelectorAll(".nav-results-list button")].map((b) => b.textContent)`);
@@ -218,10 +221,24 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await mouse(await point("Common", 6), 2);
   await until(`note() === "" && title() === "Utilizzi di Common: ${MANY}"`);
   console.log(`OK ricerca completa di ${MANY} utilizzi in ${Math.round(performance.now() - started)} ms`);
-  assert((await js(`q("#nav-results").textContent`)).includes(`Altri ${MANY - 500} risultati: restringi scrivendo`));
+  // Il titolo cambia subito, le righe al fotogramma successivo.
+  await until(`q("#nav-results").textContent.includes("Altri ${MANY - 500} risultati: restringi scrivendo")`);
   await shot("usages-08-completa");
   await key("Escape");
   await closed();
+
+  // REQ-565: la riga scelta con le frecce durante la ricerca resta quella quando arrivano le altre, e Invio apre quella.
+  await mouse(await point("Common", 6), 2);
+  await until(`note() === "Ricerca..." && rows() > 3`);
+  await key("ArrowDown");
+  await key("ArrowDown");
+  const picked = await js(`q("#nav-results .sel .nav-location").textContent`);
+  await until(`note() === ""`);
+  await until(`q("#nav-results .sel .nav-location")?.textContent === ${JSON.stringify(picked)}`);
+  const [file, row] = picked.split(" · ");
+  await key("Enter");
+  await until(`active() === ${JSON.stringify(file)} && line() === ${JSON.stringify(row)}`);
+  console.log(`OK riga scelta durante la ricerca conservata fino alla fine e aperta con Invio (${picked})`);
 });
 
 rmSync(join(repo, "Many"), { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
