@@ -232,23 +232,35 @@ fn read_image(app: State<App>, root: PathBuf, path: &str) -> Result<tauri::ipc::
 /// Dati della finestra «Informazioni su Fantino» (REQ-311).
 #[derive(Serialize)]
 struct About {
-    /// Nome della versione pubblicata, per esempio «0.0.1-alpha.8»; quella di Cargo.toml per una compilazione locale.
+    /// Nome della versione, per esempio «0.0.1-alpha.8»; quella di Cargo.toml per una compilazione locale.
     version: String,
-    /// Assente per una compilazione locale.
-    commit: Option<&'static str>,
+    /// «published» se la CI l'ha pubblicata, «ci» se l'ha solo compilata, «local» se compilata altrove.
+    build: &'static str,
+    /// Commit da cui è compilata; vuoto se non si sa.
+    commit: &'static str,
+    /// C'erano modifiche non committate.
+    dirty: bool,
     system: String,
     webview: Option<String>,
 }
 
 #[tauri::command(async)]
 fn about() -> About {
-    // La CI scrive nome della versione e commit nell'eseguibile; in locale non ci sono.
-    let version = option_env!("FANTINO_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION")).to_string();
+    // La CI scrive nell'eseguibile il nome della versione e se la pubblica; il commit lo scrive build.rs.
+    let ci = option_env!("FANTINO_VERSION").filter(|v| !v.is_empty());
+    let version = ci.unwrap_or(env!("CARGO_PKG_VERSION")).to_string();
+    let build = match (ci, option_env!("FANTINO_PUBLISHED")) {
+        (Some(_), Some("true")) => "published",
+        (Some(_), _) => "ci",
+        _ => "local",
+    };
     let arch = match std::env::consts::ARCH { "x86_64" => "x64", "aarch64" => "ARM64", a => a };
     let os = match std::env::consts::OS { "windows" => "Windows", "linux" => "Linux", "macos" => "macOS", o => o };
     About {
         version,
-        commit: option_env!("FANTINO_COMMIT").filter(|c| !c.is_empty()),
+        build,
+        commit: env!("FANTINO_BUILD_COMMIT"),
+        dirty: env!("FANTINO_BUILD_DIRTY") == "true",
         system: format!("{os} {arch}"),
         webview: tauri::webview_version().ok(),
     }

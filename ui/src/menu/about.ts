@@ -5,7 +5,14 @@ import type { MenuItem } from "./context";
 
 const SITE = "https://github.com/maxeo/fantino";
 
-interface About { version: string; commit: string | null; system: string; webview: string | null }
+interface About { version: string; build: "published" | "ci" | "local"; commit: string; dirty: boolean; system: string; webview: string | null }
+
+/** «0.0.1 alpha 8» per una alpha; per una compilazione non pubblicata lo dice. */
+function versionText(a: About): string {
+  const name = a.version.replace(/-alpha\.(\d+)$/, " alpha $1");
+  if (a.build === "published") return name;
+  return `${name}, ${a.build === "ci" ? "compilata dalla CI e non pubblicata" : "compilata in locale"}`;
+}
 
 /** Apre un sito; se non si riesce lo dice `say`. */
 const visit = (url: string, say: (text: string) => void) => () => void openUrl(url).catch((e) => say(String(e)));
@@ -19,14 +26,19 @@ export function helpItems(say: (text: string) => void): MenuItem[] {
   ];
 }
 
+/** Vero mentre si chiedono i dati: un secondo clic non apre un'altra finestra. */
+let asking = false;
+
 export async function showAbout(say: (text: string) => void): Promise<void> {
-  const a = await invoke<About>("about").catch((e) => { say(String(e)); return undefined; });
+  if (asking || document.querySelector("dialog.about")) return;
+  asking = true;
+  const a = await invoke<About>("about").catch((e) => { say(String(e)); return undefined; }).finally(() => { asking = false; });
   if (!a) return;
   const dialog = document.createElement("dialog");
   dialog.className = "confirm about";
   const rows: [string, string | HTMLElement][] = [
-    ["Versione", a.version],
-    ["Commit", a.commit ? link(a.commit.slice(0, 8), `${SITE}/commit/${a.commit}`, say) : "compilato in locale"],
+    ["Versione", versionText(a)],
+    ["Commit", commitCell(a, say)],
     ["Sistema", a.system],
   ];
   if (a.webview) rows.push(["WebView", a.webview]);
@@ -41,7 +53,7 @@ export async function showAbout(say: (text: string) => void): Promise<void> {
   buttons.className = "buttons";
   const copy = Object.assign(document.createElement("button"), { textContent: "Copia informazioni" });
   // Da incollare in una segnalazione.
-  const text = rows.map(([l, v]) => `${l}: ${typeof v === "string" ? v : l === "Commit" ? a.commit : SITE}`).join("\n");
+  const text = rows.map(([l, v]) => `${l}: ${typeof v === "string" ? v : l === "Commit" ? a.commit + (a.dirty ? " con modifiche non committate" : "") : SITE}`).join("\n");
   copy.onclick = () => void navigator.clipboard.writeText(`Fantino\n${text}`).then(() => say("Informazioni copiate"), () => say("Impossibile copiare negli appunti"));
   const close = Object.assign(document.createElement("button"), { textContent: "Chiudi", className: "primary" });
   close.onclick = () => dialog.close();
@@ -51,6 +63,15 @@ export async function showAbout(say: (text: string) => void): Promise<void> {
   document.body.append(dialog);
   dialog.showModal();
   close.focus();
+}
+
+/** Codice del commit con il collegamento alla sua pagina, e se c'erano modifiche non committate. */
+function commitCell(a: About, say: (text: string) => void): HTMLElement | string {
+  if (!a.commit) return "sconosciuto";
+  const cell = document.createElement("span");
+  cell.append(link(a.commit.slice(0, 8), `${SITE}/commit/${a.commit}`, say));
+  if (a.dirty) cell.append(", con modifiche non committate");
+  return cell;
 }
 
 function link(text: string, url: string, say: (text: string) => void): HTMLElement {

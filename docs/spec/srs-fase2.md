@@ -194,7 +194,7 @@ Tutti i comandi di REQ-305 - REQ-308 agiscono su ogni cursore (REQ-179) e si ann
 
 ## Aiuto
 
-REQ-690: la barra di menu di REQ-180 ha, dopo «Progetti recenti», il menu «Aiuto» con «Guida», «Novità delle versioni» e «Segnala un problema», che aprono nel browser le pagine del progetto su GitHub, e «Informazioni su Fantino». Questa voce apre una finestra sopra il programma con versione (il nome della versione pubblicata, per esempio «0.0.1-alpha.8»), commit da cui è compilata con il collegamento alla sua pagina («compilato in locale» se non viene dalla CI), sistema, versione della WebView, licenza e collegamento al progetto; «Copia informazioni» le copia negli appunti per una segnalazione, «Chiudi» o Esc chiudono la finestra.
+REQ-690: la barra di menu di REQ-180 ha, dopo «Progetti recenti», il menu «Aiuto» con «Guida», «Novità delle versioni» e «Segnala un problema», che aprono nel browser le pagine del progetto su GitHub, e «Informazioni su Fantino». Questa voce apre una finestra sopra il programma con la versione (per una alpha il suo numero, per esempio «0.0.1 alpha 8»; per una compilazione non pubblicata, che sia della CI o locale, lo dice), il commit da cui è compilata con il collegamento alla sua pagina e, se c'erano, l'avviso delle modifiche non committate, il sistema, versione della WebView, licenza e collegamento al progetto; «Copia informazioni» le copia negli appunti per una segnalazione, «Chiudi» o Esc chiudono la finestra.
 
 ## Prestazioni
 
