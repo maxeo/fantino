@@ -41,3 +41,25 @@ Il tempo di Ctrl+clic va dal tasto del mouse al risultato visibile: file aperto 
 nella barra di stato. L'avvio osservato dal driver è stato tra 1,2 e 2,3 s secondo il carico del PC, che in parallelo
 compilava altri progetti; con 2,3 s è oltre i 2 s di REQ-174. Il carico completo di REQ-595 resta da misurare alla fine
 della fase.
+
+## Blocco 3 - file Razor, 18/12/2026
+
+Windows 11, build Release MSVC, progetto letto in sola lettura. Le percentuali di correttezza mancano per lo stesso motivo
+di sopra. Al loro posto un controllo di coerenza tra interfaccia e motore: i nomi che la sottolineatura riconosce nei file
+Razor (`ui/src/nav/names.ts`), uno ogni tre, chiesti al motore come Ctrl+clic.
+
+| Misura | Valore |
+|---|---:|
+| File `.razor` e `.cshtml` | 772 |
+| Nomi riconosciuti dalla sottolineatura / tempo di lettura di tutti i file | 210.516 / 0,26 s |
+| Nomi chiesti al motore | 70.172 |
+| Dichiarazione certa / possibile | 39,5% / 4,2% |
+| Già sulla dichiarazione | 9,9% |
+| Namespace (REQ-558) / tipo esterno (REQ-562) / nessuna dichiarazione nel progetto | 9,1% / 7,0% / 17,7% |
+| «La navigazione vale solo per il codice C# e Razor» | 12,2% |
+| Altri messaggi (`new()` senza tipo, parametro assente) | 0,4% |
+| Risposta del motore | 95% entro 1 - 2 ms |
+
+Il 12,2% senza navigazione è fatto di parole chiave contestuali come `var`, `get`, `set`, `await` (come nel C#) e di
+valori di attributi senza `@` di parametri `string` o di componenti esterni al progetto, che non sono codice (REQ-541).
+La misura ha trovato una ricorsione infinita su `@using X = X`, corretta nel blocco 3.

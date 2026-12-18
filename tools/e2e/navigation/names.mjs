@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 
 const { nameAt } = await import(new URL("../../../ui/src/nav/names.ts", import.meta.url).href);
 
-/** Nome sotto la prima occorrenza di `word` (o la `nth`-esima) nel testo. */
-function at(src, word, nth = 1) {
+/** Nome sotto la prima occorrenza di `word` (o la `nth`-esima) nel testo; `razor` per i file `.razor` e `.cshtml`. */
+function at(src, word, nth = 1, razor = false) {
   let pos = -1;
   for (let i = 0; i < nth; i++) pos = src.indexOf(word, pos + 1);
   assert(pos >= 0, `«${word}» non trovato`);
-  const name = nameAt({ toString: () => src }, pos);
+  const name = nameAt({ toString: () => src }, pos, false, razor);
   return name ? src.slice(name.from, name.to) : undefined;
 }
 
@@ -33,4 +33,73 @@ assert.equal(at(many, "new"), undefined);
 assert.equal(at(many, "Type"), "Type");
 const ms = performance.now() - started;
 assert(ms < 5, `1.000 commenti in ${ms.toFixed(1)} ms`);
-console.log(`Nomi: tutte le verifiche riuscite (1.000 commenti in ${ms.toFixed(2)} ms)`);
+
+// REQ-541 - REQ-545: nei file Razor sono nomi le parti C#, i tag dei componenti e i loro attributi; il markup no.
+const page = `@page "/ordini"
+@using Sample.Data
+@inherits BasePage
+@inject Service Svc
+<h1 class="titolo">Ordini @Title</h1>
+<Card Title="Ciao" @bind-Valore="numero" Valore:after="Aggiorna" @bind-Valore:after="Ricarica" Items="lista" class="x" @onclick="Salva">
+    <ChildContent>@context.Nome</ChildContent>
+</Card>
+<p>posta@esempio.it @(totale + 1) @Calcola(2).Campo</p>
+@* commento Nascosto *@
+<!-- Commento -->
+@if (mostra) { <span>@numero</span> } else { <b>@altro</b> }
+@foreach (var x in Elenco) { <li>@x.Nome</li> }
+<Sample.Comuni.Riepilogo />
+<input @onfocus="@(() => Pulisci("Testo"))" />
+@code {
+    int numero; // Commento
+    RenderFragment F => @<b>@Interno</b>;
+    void Salva() { if (a < b) { <p>Dentro</p> } }
+    string s = "Stringa";
+}
+`;
+const razor = (word, nth = 1) => at(page, word, nth, true);
+const names = {
+  Title: "Title", Card: "Card", Ciao: "Ciao", Ricarica: "Ricarica", lista: "lista", Salva: "Salva", ChildContent: "ChildContent",
+  context: "context", totale: "totale", Calcola: "Calcola", Campo: "Campo", mostra: "mostra", altro: "altro", Elenco: "Elenco",
+  Riepilogo: "Sample.Comuni.Riepilogo", Pulisci: "Pulisci", Interno: "Interno", Sample: "Sample", BasePage: "BasePage", Service: "Service",
+  Svc: "Svc",
+};
+for (const [word, name] of Object.entries(names)) assert.equal(razor(word), name, word);
+for (const word of ["page", "ordini", "titolo", "Ordini", "h1", "bind", "after", "Aggiorna", "esempio", "Nascosto", "Commento", "span", "Testo", "Dentro", "Stringa"]) {
+  assert.equal(razor(word), undefined, word);
+}
+assert.equal(razor("Title", 2), "Title");
+assert.equal(razor("Card", 2), "Card");
+assert.equal(razor("ChildContent", 2), "ChildContent");
+assert.equal(razor("Valore"), "Valore");
+assert.equal(razor("Valore", 2), "Valore");
+assert.equal(razor("Valore", 3), "Valore");
+assert.equal(razor("class"), undefined);
+assert.equal(razor("class", 2), "class");
+assert.equal(razor("numero", 2), "numero");
+assert.equal(razor("numero", 3), "numero");
+assert.equal(razor("Commento", 2), undefined);
+assert.equal(razor("Nome"), "Nome");
+// `.cshtml`: i valori di `asp-for` sono espressioni sul modello.
+assert.equal(at('@model Ordine\n<input asp-for="Totale" class="Largo" />', "Totale", 1, true), "Totale");
+assert.equal(at('@model Ordine\n<input asp-for="Totale" class="Largo" />', "Largo", 1, true), undefined);
+assert.equal(at('@model Ordine\n<input asp-for="Totale" />', "Ordine", 1, true), "Ordine");
+
+// Testi Razor patologici: la scansione è lineare.
+const heavy = [
+  "<Card " + 'A="@(x)" B=1 '.repeat(20000) + "/>",
+  "@if (a) { " + "<p>@b</p> ".repeat(20000) + "}",
+  '<p title="' + "@".repeat(40000) + '">',
+  "<Card " + "<Card ".repeat(20000),
+  '<Card A="@(' + "(".repeat(20000),
+  "@code { " + "<p> ".repeat(20000),
+  "</Card ".repeat(20000),
+].join("\n") + "\n<Fine />";
+// Annidamenti di migliaia di livelli non bloccano: i nomi oltre la pila non si riconoscono, senza errori.
+assert.equal(at("@{ <p>".repeat(20000) + " Fine", "Fine", 1, true), undefined);
+assert.equal(at('$"{'.repeat(20000) + " Fine", "Fine"), undefined);
+const razorStarted = performance.now();
+assert.equal(at(heavy, "Fine", 1, true), "Fine");
+const razorMs = performance.now() - razorStarted;
+assert(razorMs < 400, `${heavy.length} caratteri Razor in ${razorMs.toFixed(1)} ms`);
+console.log(`Nomi: tutte le verifiche riuscite (1.000 commenti in ${ms.toFixed(2)} ms, ${(heavy.length / 1000).toFixed(0)} mila caratteri Razor in ${razorMs.toFixed(1)} ms)`);
