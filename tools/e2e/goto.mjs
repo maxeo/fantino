@@ -85,7 +85,10 @@ const write = project(repo);
 await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, async (app) => {
   const { js, cdp, key, until, text, click, shot, type } = app;
   const { point, mouse, open } = await controls(app);
-  const tab = (path) => until(`active() === "${path}"`);
+  // La scheda attiva cambia prima che la sessione posizioni il cursore e segni il nome: con riga e nome si aspetta la
+  // destinazione effettiva.
+  const tab = (path, row, name) => until(`active() === "${path}"` + (row ? ` && line() === "${row}"` : "")
+    + (name ? ` && q(".cm-nav-target")?.textContent === "${name}"` : ""));
   const results = `q("#nav-results:popover-open")`;
   const status = (phrase) => until(`q("#status").textContent.includes(${JSON.stringify(phrase)})`);
   const ctrlB = () => key("b", { ctrl: true });
@@ -101,23 +104,22 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   assert.equal(await js(`getComputedStyle(q(".cm-nav-link")).cursor`), "pointer");
   await shot("01-sottolineatura");
   await mouse(certain, 2);
-  await tab("Target.cs");
-  await until(`q(".cm-nav-target")?.textContent === "Count" && line() === "2"`);
+  await tab("Target.cs", 2, "Count");
   await shot("02-dichiarazione");
   await key("ArrowLeft", { ctrl: true, alt: true });
-  await tab("Use.cs");
+  await tab("Use.cs", 3);
   await key("ArrowRight", { ctrl: true, alt: true });
-  await tab("Target.cs");
+  await tab("Target.cs", 2);
   await menu("Indietro");
-  await tab("Use.cs");
+  await tab("Use.cs", 3);
   await menu("Avanti");
-  await tab("Target.cs");
+  await tab("Target.cs", 2);
   console.log("OK dichiarazione certa, sottolineatura, indietro e avanti");
 
   await open("Use.cs");
   await mouse(await point("Count", 3));
   await ctrlB();
-  await tab("Target.cs");
+  await tab("Target.cs", 2, "Count");
   await open("Use.cs");
   const possible = await point("Value", 4);
   await mouse(possible, 2);
@@ -127,7 +129,7 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await type("Second");
   await until(`${results}.querySelectorAll(".nav-results-list button").length === 1`);
   await key("Enter");
-  await tab("Second.cs");
+  await tab("Second.cs", 2, "Value");
   await open("Use.cs");
   await mouse(await point("Value", 4));
   await ctrlB();
@@ -161,13 +163,13 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await open("Use.cs");
   await mouse(await point("Count", 3));
   await menu("Dichiarazione o utilizzi");
-  await tab("Target.cs");
+  await tab("Target.cs", 2, "Count");
   await open("Use.cs");
   await mouse(await point("Count", 3), 0, "right");
   await until(`q("#menu button span")?.textContent === "Vai alla dichiarazione"`);
   await shot("05-menu-contestuale");
   await click("#menu button", "Vai alla dichiarazione");
-  await tab("Target.cs");
+  await tab("Target.cs", 2, "Count");
   await open("Use.cs");
 
   // Il file di destinazione è già in una scheda e cambia su disco mentre se ne guarda un'altra.
@@ -186,7 +188,17 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await until(`!!q("#hits .hit")`);
   await click("#hits .hit", "Target.Count");
   await until(`q("#preview .cm-content")?.textContent.includes("int Sure()")`);
-  await mouse(await point("Count", 3, "#preview"), 2);
+  // Il risultato cliccato era già scelto e l'anteprima può ridisegnarsi ancora, con un testo nuovo che sostituisce le
+  // righe: si aspetta che resti la stessa per qualche fotogramma, poi la sottolineatura, prima del Ctrl+clic.
+  for (let stable = false; !stable;) {
+    await js(`q("#preview .cm-line").dataset.probe = "1"`);
+    await sleep(250);
+    stable = await js(`q("#preview .cm-line")?.dataset.probe === "1"`);
+  }
+  const sure = await point("Count", 3, "#preview");
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...sure, modifiers: 2 });
+  await until(`q("#preview .cm-nav-link")?.textContent === "Count"`);
+  await mouse(sure, 2);
   await until(`active() === "Target.cs" && !q("#search").open`);
   await open("Use.cs");
   await js(`q("#editor .cm-content").focus()`);
@@ -231,7 +243,7 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...await point("new", 4), modifiers: 2 });
   await until(`q(".cm-nav-link")?.textContent === "new"`);
   await mouse(await point("Count", 3), 2);
-  await tab("Target.cs");
+  await tab("Target.cs", 4, "Count");
   console.log("OK CRLF con lettere accentate, stringa verbatim e new con commento");
 });
 
