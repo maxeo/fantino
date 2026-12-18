@@ -446,3 +446,8 @@ select { font: inherit; color: inherit; background: var(--field); border: 1px so
 .info-card dd { margin: 0; overflow-wrap: anywhere; }
 .info-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .info-actions button { border-color: var(--border); }
+/* Informazioni su Fantino (REQ-690). */
+.about dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 16px; margin: 4px 0; }
+.about dt { color: var(--muted); }
+.about dd { margin: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.about a { color: #589df6; cursor: pointer; }

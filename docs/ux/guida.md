@@ -436,6 +436,13 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 - La voce è disattivata per un file non in Git («(file non in Git)») e per un progetto senza Git («(progetto non sotto
   Git)»).
 
+## Aiuto e versione
+
+- Nel menu «Aiuto» trovi la guida, le novità di ogni versione e la pagina per segnalare un problema, che si aprono nel
+  browser.
+- «Informazioni su Fantino» mostra la versione installata, il commit da cui è compilata, il sistema e la WebView.
+  «Copia informazioni» le copia negli appunti: incollale quando segnali un problema.
+
 ## Scorciatoie
 
 Il pulsante a tre linee in alto a sinistra («Menu») apre i menu «File», «Modifica», «Cerca», «Visualizza» e «Git», con

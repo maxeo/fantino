@@ -5,6 +5,8 @@ import { el } from "../api";
 import { blameItem } from "../blame/blame";
 import type { Files } from "../files/session";
 import type { Tabs } from "../projects/tabs";
+import { status } from "../statusbar";
+import { helpItems } from "./about";
 import { clipboardItems } from "./clipboard";
 import { type MenuItem, openMenu } from "./context";
 
@@ -61,6 +63,7 @@ export function setupAppMenu(on: AppMenuEvents): () => void {
     ["Git", on.git],
     // Non ha voci: apre subito l'elenco con la ricerca.
     ["Progetti recenti"],
+    ["Aiuto", () => helpItems(status)],
   ];
   const button = el("btn-menu");
   const bar = el("menubar");
@@ -113,5 +116,5 @@ export function setupAppMenu(on: AppMenuEvents): () => void {
     if (side >= 0) show((open + (side ? 1 : -1) + menus.length) % menus.length);
     if (menus[open][1]) focusItem(step === 0 ? -1 : 1);
   }, true);
-  return () => show(menus.length - 1);
+  return () => show(menus.findIndex((m) => !m[1]));
 }

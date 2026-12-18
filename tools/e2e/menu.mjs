@@ -20,7 +20,7 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "OK  " : "NO  "} ${name}${ok || !detail ? "" : ` - ${detail}`}`);
 };
 
-await launchApp({ repo: projects[0], out: base, recent: projects, data: join(base, "dati") }, async ({ js, until, key, type, cdp }) => {
+await launchApp({ repo: projects[0], out: process.env.FANTINO_SHOTS ?? base, recent: projects, data: join(base, "dati") }, async ({ js, until, key, type, cdp, shot }) => {
   await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
   await js(`
     window.qs = (s) => document.querySelector(s);
@@ -53,7 +53,7 @@ await launchApp({ repo: projects[0], out: base, recent: projects, data: join(bas
   await js(`qs("#editor .cm-content").focus()`);
   await js(`qs("#btn-menu").click()`);
   check("REQ-180 la barra prende il posto delle schede", await js(`bar() && getComputedStyle(qs("#tabs")).display === "none" && getComputedStyle(qs("#btn-project")).display === "none"`));
-  check("REQ-180 menu della barra", (await js(`names("#menubar button").join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti");
+  check("REQ-180 menu della barra", (await js(`names("#menubar button").join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti,Aiuto");
   check("REQ-180 si apre File", (await js(`qs("#menubar .on").textContent`)) === "File" && (await js(`qs("#menu button span").textContent`)) === "Apri...");
   await move("Visualizza");
   check("REQ-180 col mouse si passa a un altro menu", (await js(`names("#menu button span:first-child").join()`)).startsWith("Albero dei file,Modifiche,Git,Mostra blame") && await js(`bar()`), await js(`names("#menu button").join()`));
@@ -74,6 +74,18 @@ await launchApp({ repo: projects[0], out: base, recent: projects, data: join(bas
   check("REQ-180 la voce scelta si esegue", await js(`!bar() && !qs("#names").hidden && qs("#names").contains(document.activeElement)`));
   await key("Escape");
 
+  // Aiuto e «Informazioni su Fantino».
+  await js(`qs("#btn-menu").click()`);
+  await move("Aiuto");
+  check("REQ-690 voci di Aiuto", (await js(`names("#menu button").join("|")`)) === "Guida|Novità delle versioni|Segnala un problema|Informazioni su Fantino", await js(`names("#menu button").join("|")`));
+  await js(`byText("#menu button", "Informazioni su Fantino").click()`);
+  await until(`!!qs("dialog.about[open]")`);
+  const about = await js(`qs("dialog.about dl").textContent`);
+  check("REQ-690 versione, commit, sistema e progetto", /^Versione\d+\.\d+\.\d+/.test(about) && about.includes("Commit") && about.includes("Sistema") && about.includes("github.com/maxeo/fantino"), about);
+  await shot("informazioni");
+  await key("Escape");
+  check("REQ-690 Esc chiude la finestra", await js(`!qs("dialog.about")`));
+
   // Progetti recenti: voce a sé, subito con elenco e ricerca
   await js(`qs("#editor .cm-content").focus(); qs("#btn-menu").click()`);
   await move("Progetti recenti");
@@ -92,6 +104,8 @@ await launchApp({ repo: projects[0], out: base, recent: projects, data: join(bas
   check("REQ-12 il menu della ricerca lascia attivi i recenti", await js(`bar() && !menuOpen() && document.activeElement.matches("#projects:popover-open .find") && document.activeElement.selectionEnd === 3`));
   await move("File");
   check("REQ-180 dai recenti si torna a un altro menu", await js(`bar() && menuOpen() && !qs("#projects:popover-open")`));
+  await arrow("ArrowLeft", 37);
+  check("REQ-690 da File la freccia sinistra porta ad Aiuto", (await js(`qs("#menubar .on").textContent`)) === "Aiuto" && await js(`menuOpen()`));
   await arrow("ArrowLeft", 37);
   check("REQ-180 le frecce arrivano ai recenti", await js(`!!qs("#projects:popover-open") && qs("#projects .find").value === ""`));
   await arrow("ArrowLeft", 37);

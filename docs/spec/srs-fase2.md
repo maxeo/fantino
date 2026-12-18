@@ -192,6 +192,10 @@ REQ-309: con il cursore dentro una parola, o con una parola intera selezionata, 
 
 Tutti i comandi di REQ-305 - REQ-308 agiscono su ogni cursore (REQ-179) e si annullano con un solo Ctrl+Z (REQ-97).
 
+## Aiuto
+
+REQ-690: la barra di menu di REQ-180 ha, dopo «Progetti recenti», il menu «Aiuto» con «Guida», «Novità delle versioni» e «Segnala un problema», che aprono nel browser le pagine del progetto su GitHub, e «Informazioni su Fantino». Questa voce apre una finestra sopra il programma con versione (il nome della versione pubblicata, per esempio «0.0.1-alpha.8»), commit da cui è compilata con il collegamento alla sua pagina («compilato in locale» se non viene dalla CI), sistema, versione della WebView, licenza e collegamento al progetto; «Copia informazioni» le copia negli appunti per una segnalazione, «Chiudi» o Esc chiudono la finestra.
+
 ## Prestazioni
 
 Le misure si fanno sul progetto di riferimento della fase 1 e, per la cronologia, su un repository pubblico con almeno 100.000 commit.
@@ -287,3 +291,4 @@ runner, navigazione nei sorgenti dei pacchetti NuGet.
 | 2026-12-17 | REQ-303, REQ-304 | Con il filtro numero dei file e somme di una cartella contano solo i file visibili, come la sua casella. I file dentro una cartella chiusa a mano non sono nascosti dal filtro: contano per «Seleziona tutti». «Comprimi tutto» non cambia le cartelle dei progetti già chiusi. Le cartelle chiuse si ricordano fino alla chiusura di Fantino | Blocco 7: casi non descritti |
 | 2026-12-17 | REQ-305, REQ-306, REQ-307, REQ-308 | Tab a metà di un livello arriva al successivo. Una coppia non si chiude subito prima di una parola. Sulla tastiera italiana, dove «/» si scrive con Maiusc, il commento a blocco si fa con il tasto «/» del tastierino (Ctrl+Maiusc). L'elenco delle parole non compare dopo un punto; con la parola già scritta per intero Invio va a capo | Blocco 8: casi non descritti |
 | 2026-12-17 | Aggiunti REQ-425 - REQ-427 | Cronologia delle righe selezionate e di più file e cartelle scelti insieme nell'albero. I numeri sono quelli rimasti liberi nella fase 3 | Richiesta dell'utente |
+| 2026-12-18 | Aggiunto REQ-690 | Menu «Aiuto» con la finestra «Informazioni su Fantino» | Richiesta dell'utente |

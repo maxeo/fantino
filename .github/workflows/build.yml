@@ -76,9 +76,16 @@ jobs:
       - run: cargo test --locked -p fantino-core
       - name: Pacchetti
         if: matrix.sistema == 'linux'
+        env:
+          # Si leggono nella finestra «Informazioni su Fantino».
+          FANTINO_VERSION: ${{ needs.versione.outputs.nome }}
+          FANTINO_COMMIT: ${{ github.sha }}
         run: npx --yes @tauri-apps/cli@2.13.1 build --bundles ${{ matrix.tipi }} -- --locked
       - name: Eseguibile
         if: matrix.sistema == 'windows'
+        env:
+          FANTINO_VERSION: ${{ needs.versione.outputs.nome }}
+          FANTINO_COMMIT: ${{ github.sha }}
         run: npx --yes @tauri-apps/cli@2.13.1 build --no-bundle -- --locked
       - name: Installer
         if: matrix.sistema == 'windows'

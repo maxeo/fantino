@@ -229,6 +229,31 @@ fn read_image(app: State<App>, root: PathBuf, path: &str) -> Result<tauri::ipc::
     preview::read_image(&root, path).map(tauri::ipc::Response::new)
 }
 
+/// Dati della finestra «Informazioni su Fantino» (REQ-311).
+#[derive(Serialize)]
+struct About {
+    /// Nome della versione pubblicata, per esempio «0.0.1-alpha.8»; quella di Cargo.toml per una compilazione locale.
+    version: String,
+    /// Assente per una compilazione locale.
+    commit: Option<&'static str>,
+    system: String,
+    webview: Option<String>,
+}
+
+#[tauri::command(async)]
+fn about() -> About {
+    // La CI scrive nome della versione e commit nell'eseguibile; in locale non ci sono.
+    let version = option_env!("FANTINO_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION")).to_string();
+    let arch = match std::env::consts::ARCH { "x86_64" => "x64", "aarch64" => "ARM64", a => a };
+    let os = match std::env::consts::OS { "windows" => "Windows", "linux" => "Linux", "macos" => "macOS", o => o };
+    About {
+        version,
+        commit: option_env!("FANTINO_COMMIT").filter(|c| !c.is_empty()),
+        system: format!("{os} {arch}"),
+        webview: tauri::webview_version().ok(),
+    }
+}
+
 /// Apre un sito nel browser predefinito (REQ-126).
 #[tauri::command(async)]
 fn open_url(url: &str) -> Result<(), String> {
@@ -315,7 +340,7 @@ fn main() {
             browseops::browse_places, browseops::browse_list, browseops::browse_solutions, browseops::browse_target, browseops::browse_around,
             historyops::history_open, historyops::history_close, historyops::history_rows, historyops::history_find,
             historyops::history_details, historyops::history_stamp, historyops::history_known, historyops::history_lines,
-            preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
+            preview_link, read_image, open_url, about, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
             gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard_plan, gitops::git_discard,
             gitops::git_cancel, gitops::git_answer,
             entryops::entry_create, entryops::entry_relocate, entryops::entry_count, entryops::entry_remove,
