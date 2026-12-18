@@ -7,7 +7,7 @@ import { addFileExtension } from "../editor/editor";
 import type { Files } from "../files/session";
 import { setTextLeadingItems } from "../menu/clipboard";
 import type { MenuItem } from "../menu/context";
-import { nameAt } from "./names";
+import { nameAt, type Kind } from "./names";
 import { showResults, type Target } from "./results";
 import "./nav.css";
 
@@ -18,8 +18,12 @@ type Lookup =
 
 const NOT_CODE = "La navigazione vale solo per il codice C# e Razor";
 const WAITING = "Aggiornamento dell'indice...";
-const isCsharp = (path: string) => /\.cs$/i.test(path);
+/** File C# e Razor (REQ-510): solo in questi c'è navigazione. */
+const navigable = (path: string) => /\.(cs|razor|cshtml)$/i.test(path);
+const kindOf = (path: string): Kind => (/\.razor$/i.test(path) ? "razor" : /\.cshtml$/i.test(path) ? "cshtml" : "cs");
 const source = Facet.define<string, string>({ combine: (paths) => paths[0] ?? "" });
+/** Nome sotto `pos` con le regole del file: nei file Razor anche tag e attributi dei componenti. */
+const nameIn = (view: EditorView, pos: number) => nameAt(view.state.doc, pos, true, kindOf(view.state.facet(source)));
 const underline = StateEffect.define<{ from: number; to: number } | undefined>();
 const link = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -33,7 +37,7 @@ const link = StateField.define<DecorationSet>({
 });
 
 export function navigationExtension(path: string): Extension {
-  return isCsharp(path) ? [source.of(path), link] : [];
+  return navigable(path) ? [source.of(path), link] : [];
 }
 
 function viewAt(target: EventTarget | null): EditorView | undefined {
@@ -45,7 +49,7 @@ function mouseName(view: EditorView, e: MouseEvent) {
   if (!(e.target instanceof Element) || !e.target.closest(".cm-line")) return;
   const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
   if (pos == null) return;
-  const name = nameAt(view.state.doc, pos, true);
+  const name = nameIn(view, pos);
   if (!name) return;
   const left = view.coordsAtPos(name.from, 1), right = view.coordsAtPos(name.to, -1);
   if (left && right && e.clientX >= left.left && e.clientX <= right.right) return name;
@@ -109,7 +113,7 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     const path = view?.state.facet(source);
     if (!root || !view || !path) {
       const tab = files.active;
-      status(tab?.kind === "file" && isCsharp(tab.path) && tab.binary && !view?.dom.closest("#search")
+      status(tab?.kind === "file" && navigable(tab.path) && tab.binary && !view?.dom.closest("#search")
         ? "File non leggibile per la navigazione" : NOT_CODE);
       return;
     }
@@ -120,13 +124,13 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
       return status(active.note === "file molto grande" ? "File troppo grande per la navigazione" : "File non leggibile per la navigazione");
     }
     const at = pos ?? view.state.selection.main.head;
-    const name = nameAt(doc, at, true);
+    const name = nameIn(view, at);
     if (!name) return status(NOT_CODE);
     const row = doc.lineAt(name.from);
     const id = ++serial;
     const fromRoot = root;
     // Il testo delle schede vale anche per l'anteprima, che lo mostra: non si sostituisce mai con il suo (REQ-515).
-    const unsaved = Object.fromEntries([...files.tabTexts()].filter(([p]) => isCsharp(p)));
+    const unsaved = Object.fromEntries([...files.tabTexts()].filter(([p]) => navigable(p)));
     if (!preview) unsaved[path] = doc.toString();
     pending = true;
     if (notices.get(root)?.progress) status(WAITING);
@@ -244,7 +248,7 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     },
     menu(): MenuItem[] {
       const view = files.view;
-      const enabled = !!(root && view?.state.facet(source) && nameAt(view.state.doc, view.state.selection.main.head, true));
+      const enabled = !!(root && view?.state.facet(source) && nameIn(view, view.state.selection.main.head));
       return [
         { label: "Dichiarazione o utilizzi", keys: "Ctrl+B", disabled: !enabled, run: () => void go(view) },
         { label: "Indietro", keys: "Ctrl+Alt+←", separator: true, disabled: !files.visited.canMove(-1), run: () => move(-1) },

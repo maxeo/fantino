@@ -5,6 +5,7 @@ use super::lookup::{D, Found, Ty};
 use super::razor::RazorInfo;
 use super::resolve::At;
 use super::syntax::{Kind, NONE, UsingKind, m};
+use std::collections::HashMap;
 
 /// Classi da cui eredita un componente scritto in C# (REQ-543).
 const COMPONENT_BASES: [&str; 4] = ["ComponentBase", "LayoutComponentBase", "OwningComponentBase", "IComponent"];
@@ -14,6 +15,11 @@ pub(crate) const R_COMPONENT: &str = "componente fuori dai namespace visibili";
 fn bare(text: &str) -> &str {
     let t = text.split('<').next().unwrap_or(text);
     t.rsplit('.').next().unwrap_or(t)
+}
+
+/// Tipo `RenderFragment` o `RenderFragment<T>`, anche con il namespace o `?`: non `RenderFragmentNota`.
+fn fragment(ty: &str) -> bool {
+    bare(ty.trim_end_matches('?')) == "RenderFragment"
 }
 
 impl Ctx<'_, '_> {
@@ -58,8 +64,10 @@ impl Ctx<'_, '_> {
         }
         let here = self.r.s(self.r.decl((self.file, 0)).ns).to_string();
         let usings = r.usings(self.file);
+        // Un tag qualificato è certo solo se il namespace si raggiunge: nome completo, relativo al namespace del file o a
+        // un `@using` del file e dei `_Imports.razor`.
         let ok_ns = |ns: &str| match qual {
-            Some(q) => ns == q || ns.ends_with(&format!(".{q}")) || usings.iter().any(|u| u.kind == UsingKind::Namespace && format!("{}.{q}", r.s(u.target)) == ns),
+            Some(q) => ns == q || ns == format!("{here}.{q}") || usings.iter().any(|u| u.kind == UsingKind::Namespace && format!("{}.{q}", r.s(u.target)) == ns),
             None => ns == here || usings.iter().any(|u| u.kind == UsingKind::Namespace && r.s(u.target) == ns),
         };
         let top: Vec<D> = all.iter().copied().filter(|&d| r.decl(d).parent == NONE).collect();
@@ -87,24 +95,39 @@ impl Ctx<'_, '_> {
         f
     }
 
-    /// Componente di un tag, o parametro `RenderFragment` del componente che lo contiene (REQ-545).
+    /// Componente di un tag, o parametro `RenderFragment` del componente che lo contiene (REQ-545). Gli antenati si
+    /// risolvono dal più esterno, senza ricorsione: i tag annidati possono essere migliaia.
     pub fn tag_component(&self, info: &RazorInfo, ti: usize) -> Hit {
-        let tag = &info.tags[ti];
-        if tag.parent != NONE {
-            if let Hit::Decls(parent) = self.tag_component(info, tag.parent as usize) {
-                let r = self.r;
-                let types: Vec<D> = parent.cands.iter().copied().filter(|&d| r.decl(d).kind.is_type()).collect();
-                let (params, certain) = r.members(&types, &tag.name);
-                let frag: Vec<D> = params.into_iter().filter(|&d| r.decl(d).mods & m::PARAMETER != 0 && r.s(r.decl(d).ty).starts_with("RenderFragment")).collect();
-                if !frag.is_empty() {
-                    let mut f = r.group(frag, self.file);
-                    f.certain &= certain && parent.certain;
-                    return Hit::Decls(f);
-                }
+        let mut chain = vec![ti];
+        while let Some(&k) = chain.last() {
+            match info.tags[k].parent {
+                NONE => break,
+                p => chain.push(p as usize),
             }
         }
-        let f = self.components(&tag.name);
-        if f.is_empty() { Hit::absent(&tag.name) } else { Hit::Decls(f) }
+        let mut known: HashMap<&str, Found> = HashMap::new();
+        let mut hit: Option<Hit> = None;
+        for &k in chain.iter().rev() {
+            hit = Some(self.tag_hit(&info.tags[k].name, hit.as_ref(), &mut known));
+        }
+        hit.unwrap_or_else(|| Hit::absent(&info.tags[ti].name))
+    }
+
+    /// Esito di un tag dato quello del tag che lo contiene; `known` ricorda i componenti già cercati per nome.
+    fn tag_hit<'n>(&self, name: &'n str, parent: Option<&Hit>, known: &mut HashMap<&'n str, Found>) -> Hit {
+        let r = self.r;
+        if let Some(Hit::Decls(parent)) = parent {
+            let types: Vec<D> = parent.cands.iter().copied().filter(|&d| r.decl(d).kind.is_type()).collect();
+            let (params, certain) = r.members(&types, name);
+            let frag: Vec<D> = params.into_iter().filter(|&d| r.decl(d).mods & m::PARAMETER != 0 && fragment(r.s(r.decl(d).ty))).collect();
+            if !frag.is_empty() {
+                let mut f = r.group(frag, self.file);
+                f.certain &= certain && parent.certain;
+                return Hit::Decls(f);
+            }
+        }
+        let f = known.entry(name).or_insert_with(|| self.components(name)).clone();
+        if f.is_empty() { Hit::absent(name) } else { Hit::Decls(f) }
     }
 
     /// Parametro di un componente per un attributo del suo tag (REQ-544), o parametro di tipo per `TItem="..."`.

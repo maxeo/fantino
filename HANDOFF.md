@@ -35,7 +35,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
   |---|---|
   | 1. Indice e strumento di prova | Motore in `main`; indice del progetto attivo, salvataggi e sorveglianza collegati con il blocco 2 |
   | 2. Dichiarazione in C# | Ctrl+clic e Ctrl+B, tabella, menu «Vai», clic destro e posizioni visitate; prova `tools/e2e/goto.mjs` verde su Windows, Ubuntu da provare |
-  | 3. Razor | Motore disponibile, interfaccia da collegare |
+  | 3. Razor | Ctrl+clic, Ctrl+B, sottolineatura e menu nei file `.razor` e `.cshtml` (tag, attributi, `@bind-`, `RenderFragment`, code-behind); prova `tools/e2e/goto-razor.mjs` verde su Windows, Ubuntu da provare |
   | 4. Utilizzi | Motore disponibile, interfaccia da collegare |
   | 5. Classe madre e derivate | Motore disponibile, interfaccia da collegare |
 - Fasi 4 e 6: solo requisiti.
@@ -62,8 +62,8 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
   2. `CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --release --target-dir target/<nome>`.
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
-- Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (81 casi); i nomi sottolineati con Ctrl si provano con `node tools/e2e/navigation/names.mjs`. I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (219 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (174 casi, 93 dei quali aggiunti con il blocco 3 e le sue revisioni); i nomi sottolineati con Ctrl, in C# e in Razor, si provano con `node tools/e2e/navigation/names.mjs`. I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
+- Test: `cargo test -p fantino-core` (224 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Prove su Ubuntu: si usa la build della CI (`fantino-linux`, versione portatile) e un driver diverso da `tools/driver.mjs`, basato su WebKitWebDriver; la sua copia stabile è `~/fantino-tools/driver-linux.mjs` in WSL. Non sovrascriverlo con quello del repository, che usa CDP e vale solo per Windows. Le prove `file`, `discard` e `search` usano `powershell` o `cmd` e non girano su Linux.
@@ -105,7 +105,9 @@ L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senz
 
 **Limiti noti:**
 - Ubuntu, prova `goto`: passano Ctrl+clic, Ctrl+B, tabella e simbolo assente; «Vai > Dichiarazione o utilizzi» non salta (da capire se è Fantino o la prova). Il driver Linux ora tiene premuti i modificatori durante le azioni del mouse (copia stabile in `~/fantino-tools/driver-linux.mjs`);
+- navigazione Razor: i rapporti pubblici di `tools/e2e/navigation/reports` sono ancora quelli del blocco 2, perché eShop e MudBlazor ai commit fissati chiedono l'SDK .NET 11 e sul PC di lavoro c'è il 10; i valori degli attributi dei componenti esterni al progetto, per esempio da un pacchetto, non sono codice, perché il tipo del parametro non si conosce (REQ-541); oltre 256 livelli di blocchi annidati il motore salta il blocco (il contenuto non è codice) e la sottolineatura, oltre qualche migliaio, non riconosce più i nomi, senza errori; quei 256 livelli ricorrono ancora (circa 1 KB ciascuno in release) e stanno nella pila da 2 MiB dei thread dell'indice, non in 64 KB;
 - navigazione: durante la prima costruzione dell'indice gli eventi della sorveglianza dei file si accumulano nel canale finché dura; le richieste (una sola in sospeso, numerate) e la scansione oltre 200 file non hanno test dedicati;
+- prova `goto.mjs`: una volta su due giri, con il PC carico, si è fermata aspettando l'anteprima della ricerca («attesa scaduta» su `#preview`); al giro dopo è passata;
 - prova `goto.mjs`: su un PC veloce l'indice del progetto lento è pronto prima di Esc, e il passo sull'annullamento durante la costruzione lo segnala con «NOTA» invece di verificarlo;
 - installer di Windows (`installer/setup.iss`, Inno Setup): provati installazione, aggiornamento, PATH, Fantino aperto e disinstallazione, e lo scaricamento di Git e WebView2; l'installazione vera di Git e WebView2 va ancora provata su un PC che non li ha. Si installa l'ultima versione di Git; in cima al file c'è quella di riserva, se GitHub non risponde;
 - memoria: 171 MB al massimo con la cronologia di 130.000 commit, 157 con 79 file di linguaggi diversi, sotto il limite di 200 ma sopra l'obiettivo di 150. Su Windows dipende anche da due opzioni di WebView2 in `tauri.conf.json`, spiegate in `docs/piano.md`;

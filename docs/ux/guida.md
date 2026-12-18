@@ -201,11 +201,19 @@ scrivi il percorso completo dell'eseguibile, oppure aggiungi la sua cartella al 
   sulla casella per leggere il motivo.
 - Esc chiude il pannello.
 
-### Vai alla dichiarazione in C#
+### Vai alla dichiarazione in C# e Razor
 
-Tieni premuto Ctrl e passa il puntatore su un nome per vederlo sottolineato. Usa Ctrl+clic oppure posiziona il cursore sul nome e premi Ctrl+B. Puoi usare anche il menu «Vai» dopo «Visualizza» e «Vai alla dichiarazione» nel menu del clic destro. Funziona nelle schede C# in sola lettura e nell'anteprima della ricerca. Le modifiche ancora da salvare partecipano alla ricerca.
+Tieni premuto Ctrl e passa il puntatore su un nome per vederlo sottolineato. Usa Ctrl+clic oppure posiziona il cursore sul nome e premi Ctrl+B. Puoi usare anche il menu «Vai» dopo «Visualizza» e «Vai alla dichiarazione» nel menu del clic destro. Funziona nei file C# e Razor (`.razor` e `.cshtml`), anche nelle schede in sola lettura e nell'anteprima della ricerca. Le modifiche ancora da salvare partecipano alla ricerca.
 
 Fantino apre il file e seleziona il nome della dichiarazione. Se rimane un solo candidato possibile, la barra di stato spiega il dubbio. Quando ci sono più candidati o parti di una dichiarazione, puoi filtrarli scrivendo, scegliere con le frecce e saltare con Invio o un clic. Esc chiude la tabella. Se la dichiarazione manca, leggi il motivo nella barra di stato.
+
+Nei file Razor funzionano le parti di codice C#: i blocchi `@code` e `@{ ... }`, le espressioni come `@Titolo` o `@(totale + 1)`, `@if`, `@foreach` e le altre istruzioni, i valori come `@onclick="Salva"` e le direttive come `@inject` o `@inherits`. Funzionano anche i componenti:
+- Ctrl+clic sul nome di un tag, per esempio `<Scheda>`, apre il file `.razor` del componente alla prima riga, anche se ha un file `.razor.cs`. Un tag in minuscolo, come `<div>`, non è un componente;
+- Ctrl+clic su un attributo, per esempio `Titolo="..."`, `@bind-Valore="..."` o `@bind-Valore:after="..."`, porta al parametro del componente; se il componente non ha quel parametro, la barra di stato lo dice;
+- un elemento dentro un componente che corrisponde a un suo parametro `RenderFragment`, per esempio `<Intestazione>` dentro `<Scheda>`, porta a quel parametro;
+- da un uso C# del componente, per esempio `Scheda scheda;`, la tabella mostra le sue parti: prima il file `.razor`, poi il `.razor.cs`.
+
+Il valore di un attributo scritto senza `@` è codice solo se il parametro del componente non è di tipo `string`; per un testo come `Titolo="Ordini"` la barra di stato dice che la navigazione vale solo per il codice. Nelle pagine `.cshtml` il valore di `asp-for` porta alla proprietà del tipo indicato da `@model`. Il markup e il testo non hanno navigazione: lì Ctrl+clic sposta solo il cursore.
 
 Finché l'indice del progetto si costruisce o si aggiorna, il comando resta in attesa. Premi Esc o fai un altro clic nel testo per annullarlo.
 
@@ -460,7 +468,7 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 
 ## Scorciatoie
 
-Il pulsante a tre linee in alto a sinistra («Menu») apre i menu «File», «Modifica», «Cerca», «Visualizza» e «Git», con
+Il pulsante a tre linee in alto a sinistra («Menu») apre i menu «File», «Modifica», «Cerca», «Visualizza», «Vai» e «Git», con
 i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiare menu.
 
 | Tasti | Cosa fanno |
@@ -469,6 +477,8 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+O | Apri un progetto, una cartella o un file |
 | Ctrl+Shift+O | Progetti recenti |
 | Ctrl+Shift+N | Cerca un file per nome |
+| Ctrl+clic, Ctrl+B | Vai alla dichiarazione del nome, nei file C# e Razor |
+| Ctrl+Alt+freccia sinistra e destra | Torna alla posizione visitata precedente o vai alla successiva |
 | Ctrl+F | Cerca nel file |
 | Ctrl+R | Cerca e sostituisci nel file |
 | Ctrl+S | Salva subito tutti i file |
@@ -513,7 +523,7 @@ Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 - Sostituire testo in più file insieme.
 - Compilare, avviare e fare debug.
 - Gestire i pacchetti NuGet.
-- Andare alla definizione o agli utilizzi, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
+- Trovare gli utilizzi, la classe madre e le derivate, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
 - Trascinare o affiancare le schede.
 - Cambiare scorciatoie o tema.
 - Aprire da riga di comando un file a una riga precisa.

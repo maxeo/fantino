@@ -194,10 +194,13 @@ impl Ctx<'_, '_> {
         }
     }
 
-    /// Messaggio per un nome senza dichiarazione (REQ-562), con il cenno ai generatori nei tipi `partial`.
+    /// Messaggio per un nome senza dichiarazione (REQ-562), con il cenno ai generatori nei tipi `partial`. La classe di
+    /// un file Razor è `partial` senza che sia scritto: conta solo se ha un'altra parte, per esempio il `.razor.cs`.
     fn absent_message(&self, name: &str) -> String {
         let base = Hit::absent(name).message();
-        let partial = self.s.decls.iter().any(|d| d.kind.is_type() && d.mods & m::PARTIAL != 0);
+        let partial = self.s.decls.iter().enumerate().any(|(i, d)| {
+            d.kind.is_type() && d.mods & m::PARTIAL != 0 && (i != 0 || self.razor.is_none() || self.r.parts((self.file, 0)).len() > 1)
+        });
         if partial { format!("{base} o essere generato durante la compilazione") } else { base }
     }
 }
