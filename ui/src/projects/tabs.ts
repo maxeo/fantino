@@ -33,8 +33,10 @@ export class Tabs {
   /** Il progetto attivo non esiste più su disco: un clic sulla sua scheda prova a riaprirlo (REQ-30). */
   private gone = false;
   private sync: Sync = { branch: "", upstream: null, ahead: 0, behind: 0 };
-  /** Progetti con un'operazione Git in corso (REQ-192). */
+  /** Progetti con un'operazione Git in corso (REQ-192) e con una compilazione in corso (REQ-318). */
   private busy = new Set<string>();
+  private building = new Set<string>();
+  private listeners: (() => void)[] = [];
   private tabOf = new WeakMap<Element, Recent>();
 
   constructor(private host: HTMLElement, private on: TabsEvents) {
@@ -57,6 +59,12 @@ export class Tabs {
     this.gone = gone;
     this.sync = { branch: "", upstream: null, ahead: 0, behind: 0 };
     this.draw();
+    for (const l of this.listeners) l();
+  }
+
+  /** `listener` riceve ogni cambio del progetto attivo. */
+  activated(listener: () => void): void {
+    this.listeners.push(listener);
   }
 
   /** Scheda del progetto con questo percorso, del file della soluzione o della cartella. */
@@ -72,6 +80,11 @@ export class Tabs {
 
   setBusy(roots: Set<string>): void {
     this.busy = roots;
+    this.draw();
+  }
+
+  setBuilding(roots: Set<string>): void {
+    this.building = roots;
     this.draw();
   }
 
@@ -144,6 +157,11 @@ export class Tabs {
       if (this.busy.has(t.root)) {
         const spin = span("spin", "");
         spin.title = "È in corso un'operazione Git";
+        tab.append(spin);
+      }
+      if (this.building.has(t.root)) {
+        const spin = span("spin step", "");
+        spin.title = "Compilazione in corso";
         tab.append(spin);
       }
       if (this.list.length > 1) {

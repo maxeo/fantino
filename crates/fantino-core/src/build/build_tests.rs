@@ -1,0 +1,197 @@
+use super::diagnostic::{Collector, lockers, parse, relative};
+use super::output::Output;
+use super::*;
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+const ROOT: &str = r"C:\Lavoro\Officina";
+#[cfg(not(windows))]
+const ROOT: &str = "/home/u/Officina";
+
+/// Riga come la scrive MSBuild su questo sistema.
+fn native(line: &str) -> String {
+    if cfg!(windows) { line.to_string() } else { line.replace(r"C:\Lavoro", "/home/u").replace('\\', "/") }
+}
+
+#[test]
+fn reads_an_error_with_file_and_position() {
+    let d = parse(r"C:\Lavoro\Officina\src\Officina App\Program.cs(2,19): error CS0103: Il nome 'Totale' non esiste nel contesto corrente [C:\Lavoro\Officina\src\Officina App\Officina.App.csproj]").unwrap();
+    assert!(d.error);
+    assert_eq!((d.code.as_str(), d.message.as_str()), ("CS0103", "Il nome 'Totale' non esiste nel contesto corrente"));
+    assert_eq!(d.file.as_deref(), Some(r"C:\Lavoro\Officina\src\Officina App\Program.cs"));
+    assert_eq!((d.line, d.column), (Some(2), Some(19)));
+    assert_eq!(d.project.as_deref(), Some("Officina.App"));
+    assert_eq!(d.tool, None);
+}
+
+#[test]
+fn reads_a_warning_without_column_and_with_subcategory() {
+    let d = parse(r"C:\Lavoro\Officina\Web\Pages\Index.razor(12): warning RZ10012: Found markup element with unexpected name 'Card'. [C:\Lavoro\Officina\Web\Web.csproj]").unwrap();
+    assert!(!d.error);
+    assert_eq!((d.line, d.column), (Some(12), None));
+    let d = parse(r"C:\Lavoro\Officina\App.vbproj(3,5,3,20): fatal error BC30451: 'x' non è dichiarato.").unwrap();
+    assert!(d.error);
+    assert_eq!((d.code.as_str(), d.line, d.column, d.project), ("BC30451", Some(3), Some(5), None));
+}
+
+#[test]
+fn reads_errors_of_tools_and_project_files() {
+    let d = parse(r"CSC : error CS5001: Il programma non contiene un metodo 'Main' statico [C:\Lavoro\Officina\App\App.csproj]").unwrap();
+    assert_eq!((d.file, d.tool.as_deref(), d.project.as_deref()), (None, Some("CSC"), Some("App")));
+    let d = parse(r"C:\Lavoro\Officina\App\App.csproj : error NU1101: Impossibile trovare il pacchetto Foo. [C:\Lavoro\Officina\Officina.sln]").unwrap();
+    assert_eq!((d.file.as_deref(), d.line, d.project.as_deref()), (Some(r"C:\Lavoro\Officina\App\App.csproj"), None, Some("Officina")));
+    let d = parse("MSBUILD : error MSB1009: Il file di progetto non esiste.").unwrap();
+    assert_eq!((d.tool.as_deref(), d.code.as_str(), d.project), (Some("MSBUILD"), "MSB1009", None));
+    let d = parse("error MSB4025: Impossibile caricare il file di progetto.").unwrap();
+    assert_eq!((d.file, d.tool), (None, None));
+}
+
+#[test]
+fn relative_paths_belong_to_the_project_folder() {
+    let d = parse(&native(r"Data\Order.cs(4,1): warning CS8618: Proprietà non nullable [C:\Lavoro\Officina\src\Data\Data.csproj::TargetFramework=net8.0]")).unwrap();
+    assert_eq!(d.file.as_deref(), Some(native(r"C:\Lavoro\Officina\src\Data\Data\Order.cs").as_str()));
+    assert_eq!(d.project.as_deref(), Some("Data"));
+}
+
+#[test]
+fn ignores_lines_that_are_not_errors() {
+    for line in [
+        "  Officina.Lib -> C:\\Lavoro\\Officina\\bin\\Debug\\net10.0\\Officina.Lib.dll",
+        "Compilazione NON RIUSCITA.",
+        "    Avvisi: 1",
+        "    0 Error(s)",
+        "  Determining projects to restore...",
+        r"C:\Lavoro\error handling\x.cs is not a diagnostic: just text",
+        "info : error handling is described in the documentation",
+        "",
+    ] {
+        assert_eq!(parse(line), None, "{line}");
+    }
+}
+
+#[test]
+fn a_word_error_in_the_path_does_not_confuse_the_reader() {
+    let d = parse(r"C:\Lavoro\my error files\Program.cs(1,2): warning CS0168: La variabile 'x' è dichiarata [C:\Lavoro\my error files\App.csproj]").unwrap();
+    assert_eq!((d.error, d.file.as_deref()), (false, Some(r"C:\Lavoro\my error files\Program.cs")));
+}
+
+#[test]
+fn the_same_error_appears_once() {
+    let mut c = Collector::new(Path::new(ROOT));
+    let error = native(r"C:\Lavoro\Officina\Shared\Totale.cs(7,13): error CS0103: Il nome 'x' non esiste [C:\Lavoro\Officina\App\App.csproj]");
+    let same_net8 = native(r"C:\Lavoro\Officina\Shared\Totale.cs(7,13): error CS0103: Il nome 'x' non esiste [C:\Lavoro\Officina\App\App.csproj::TargetFramework=net8.0]");
+    // Un file condiviso compilato da due progetti dà lo stesso errore nello stesso punto.
+    let other_project = native(r"C:\Lavoro\Officina\Shared\Totale.cs(7,13): error CS0103: Il nome 'x' non esiste [C:\Lavoro\Officina\Web\Web.csproj]");
+    let first = c.add(&error).unwrap();
+    assert_eq!(first.path.as_deref(), Some("Shared/Totale.cs"));
+    assert_eq!(c.add(&same_net8), None);
+    assert_eq!(c.add(&other_project), None);
+    assert_eq!(c.add(&error), None, "riepilogo finale");
+    // Senza file contano i progetti: sono errori diversi.
+    assert!(c.add(r"CSC : error CS5001: Manca Main [C:\Lavoro\Officina\App\App.csproj]").is_some());
+    assert!(c.add(r"CSC : error CS5001: Manca Main [C:\Lavoro\Officina\Web\Web.csproj]").is_some());
+    assert!(c.add(&native(r"C:\Lavoro\Officina\Shared\Totale.cs(8,1): warning CS0168: x [C:\Lavoro\Officina\App\App.csproj]")).is_some());
+    assert_eq!((c.errors, c.warnings), (3, 1));
+}
+
+#[test]
+fn files_outside_the_project_have_no_relative_path() {
+    let root = Path::new(ROOT);
+    assert_eq!(relative(root, &root.join("src").join("A.cs")).as_deref(), Some("src/A.cs"));
+    assert_eq!(relative(root, &root.parent().unwrap().join("Altro").join("A.cs")), None);
+    assert_eq!(relative(root, &PathBuf::from(format!("{ROOT}Due")).join("A.cs")), None);
+    #[cfg(windows)]
+    assert_eq!(relative(root, Path::new(r"c:\lavoro\officina\Src\A.cs")).as_deref(), Some("Src/A.cs"));
+}
+
+#[test]
+fn reads_the_programs_that_lock_output_files() {
+    let msg = r#"Non è stato possibile copiare "obj\Debug\net10.0\Officina.Web.dll" in "bin\Debug\net10.0\Officina.Web.dll". Il file è bloccato da: "Officina.Web (4120), dotnet (88)""#;
+    assert_eq!(lockers(msg), ["Officina.Web (PID 4120)", "dotnet (PID 88)"]);
+    assert!(lockers("Impossibile aprire il file per la scrittura").is_empty());
+}
+
+#[test]
+fn output_keeps_the_last_lines() {
+    let mut o = Output::with_max(3);
+    for i in 0..5 {
+        o.push(format!("riga {i}"));
+    }
+    let all = o.since(0);
+    assert_eq!((all.start, all.trimmed, all.lines.join(",")), (2, 2, "riga 2,riga 3,riga 4".into()));
+    assert_eq!(o.since(4).lines, ["riga 4"]);
+    o.clear();
+    o.push("dopo".into());
+    let after = o.since(0);
+    assert_eq!((after.start, after.trimmed, after.lines.len(), o.end()), (5, 0, 1, 6));
+    let mut full = Output::default();
+    for i in 0..super::output::MAX_LINES + 2 {
+        full.push(i.to_string());
+    }
+    let kept = full.since(0);
+    assert_eq!((kept.start, kept.trimmed, kept.lines.len(), kept.lines[0].as_str()), (2, 2, super::output::MAX_LINES, "2"));
+}
+
+#[test]
+fn recognises_classic_projects() {
+    assert!(is_classic(r#"<?xml version="1.0"?><Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><ItemGroup><Compile Include="A.cs" /></ItemGroup></Project>"#));
+    assert!(!is_classic(r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>"#));
+    assert!(!is_classic(r#"<Project><Sdk Name="Microsoft.NET.Sdk" /></Project>"#));
+    assert!(!is_classic(r#"<Project><Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" /></Project>"#));
+    assert!(!is_classic("non è xml"));
+}
+
+#[test]
+fn reads_the_sdk_version_asked_by_global_json() {
+    let text = "A compatible .NET SDK was not found.\n\nRequested SDK version: 7.0.100\nglobal.json file: C:\\x\\global.json\n";
+    assert_eq!(requested(text).as_deref(), Some("7.0.100"));
+    assert_eq!(requested("No .NET SDKs were found."), None);
+    let dir = crate::testgit::temp("global-json");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("global.json"), "\u{feff}{ \"sdk\": { \"version\": \"8.0.404\", \"rollForward\": \"disable\" } }").unwrap();
+    assert_eq!(global_json(&dir.join("src")).as_deref(), Some("8.0.404"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn only_solutions_and_dotnet_projects_of_the_project_are_built() {
+    let dir = crate::testgit::temp("build-target");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("note.txt"), "").unwrap();
+    let refused = |r: Result<Plan, BuildError>| matches!(r, Err(BuildError::Failed { .. }));
+    assert!(refused(prepare(&dir, &dir.join("note.txt"))));
+    assert!(refused(prepare(&dir, &dir.join("Manca.sln"))));
+    assert!(refused(prepare(&dir.join("sub"), &dir.join("App.csproj"))));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// REQ-339: «Ferma» termina il comando e i processi che ha avviato, anche se continuano a scrivere.
+#[test]
+fn stop_ends_the_whole_process_tree() {
+    let mut c;
+    #[cfg(windows)]
+    {
+        c = Command::new("cmd");
+        c.args(["/c", "echo partito && ping -n 30 127.0.0.1"]);
+    }
+    #[cfg(not(windows))]
+    {
+        c = Command::new("sh");
+        c.args(["-c", "echo partito; sleep 30 & wait"]);
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let cancel = std::sync::Arc::new(Cancel::default());
+    let stopper = cancel.clone();
+    let started = Instant::now();
+    let mut lines = vec![];
+    let status = process::stream(c, &cancel, |l, _| {
+        lines.push(l.to_string());
+        if l.contains("partito") {
+            stopper.cancel();
+        }
+    });
+    assert!(cancel.cancelled());
+    assert!(status.map_or(true, |s| !s.success()));
+    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    assert_eq!(lines.first().map(|l| l.trim()), Some("partito"));
+}

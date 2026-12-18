@@ -1,6 +1,7 @@
 // Pannello Git in basso: cronologia del progetto, di un file o di una cartella (REQ-260 - REQ-272). Chiuso non tiene
 // nulla in memoria.
 import { type Change, el, filesExist } from "../api";
+import { claimBottom, releaseBottom } from "../build/bottom";
 import type { CommitRef } from "../files/tab";
 import { type MenuItem, addMenu } from "../menu/context";
 import { type CommitRow, type Details, type Lines, historyDetails, historyLines, historyKnown, historyStamp, short } from "./api";
@@ -122,6 +123,8 @@ export class HistoryPanel {
   private setOpen(open: boolean): void {
     if (open === this.open) return;
     this.panel.hidden = !open;
+    if (open) claimBottom("git", () => this.close());
+    else releaseBottom("git");
     el("strip-history").classList.toggle("on", open);
     localStorage.setItem(OPEN, open ? "1" : "0");
     if (open) return this.load(false);

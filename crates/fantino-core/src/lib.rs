@@ -1,6 +1,7 @@
 //! Logica di Fantino, indipendente dall'interfaccia.
 pub mod blame;
 pub mod branch;
+pub mod build;
 pub mod browse;
 pub mod commit;
 pub mod csproj;

@@ -111,7 +111,7 @@ await launchApp({ repo, out, recent: [repo, alone], data: join(base, "dati") }, 
   await until(`!qs("#menu:popover-open")`);
   await js(`gitMenu()`);
   await until(`!!qs("#menu:popover-open button")`);
-  check("REQ-302 menu «Git» dopo «Visualizza»", (await js(`[...document.querySelectorAll("#menubar button")].map((b) => b.textContent).join()`)) === "File,Modifica,Cerca,Visualizza,Git,Progetti recenti,Aiuto" && (await js(`items().join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K|Nuovo branch...|Mostra cronologiaAlt+9");
+  check("REQ-302 menu «Git» dopo «Visualizza»", (await js(`[...document.querySelectorAll("#menubar button")].map((b) => b.textContent).join()`)) === "File,Modifica,Cerca,Visualizza,Git,Esegui,Progetti recenti,Aiuto" && (await js(`items().join("|")`)) === "PullCtrl+T|Push...Ctrl+Shift+K|Fetch|Commit...Ctrl+K|Nuovo branch...|Mostra cronologiaAlt+9");
   await key("Escape");
   await key("Escape");
 

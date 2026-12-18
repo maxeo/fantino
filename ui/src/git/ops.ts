@@ -1,6 +1,7 @@
 // Operazioni Git in corso, una per progetto (REQ-192): segno di attività nella barra di stato e sulle schede, «Annulla»
 // quando si può interrompere, attesa o interruzione prima di chiudere (REQ-201).
 import { el } from "../api";
+import { runGuard } from "../build/runner";
 import { confirm } from "../dialogs/confirm";
 import { clearAlert } from "./alert";
 import { BUSY, gitCancel } from "./api";
@@ -75,9 +76,11 @@ export function paintOp(): void {
   cancel.title = r.locked ?? "";
 }
 
-/** REQ-201: prima di chiudere i progetti `roots`, o la finestra, si attende o si interrompe la loro operazione. */
-export async function closeGuard(roots = [...running.keys()]): Promise<boolean> {
-  for (const root of roots) {
+/** REQ-201: prima di chiudere i progetti `roots`, o la finestra, si attende o si interrompe la loro operazione. Prima
+ * ancora si fermano le compilazioni in corso (REQ-319). */
+export async function closeGuard(asked?: string[]): Promise<boolean> {
+  if (!(await runGuard(asked))) return false;
+  for (const root of asked ?? [...running.keys()]) {
     const r = running.get(root);
     if (!r) continue;
     const what = r.name.toLowerCase();

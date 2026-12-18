@@ -17,6 +17,7 @@ import { closeGuard } from "./git/ops";
 import { GitView } from "./git/view";
 import { HistoryPanel } from "./history/panel";
 import { setupSelection } from "./history/selection";
+import { setupBuild } from "./build/runner";
 import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
 import { setupNavigation } from "./nav/goto";
@@ -162,6 +163,7 @@ const history = new HistoryPanel({
   openFile, status, back: () => files.focus(),
 });
 setupSelection(files, history, () => (repo && !missing ? repo.project.root : undefined));
+setupBuild({ repo: () => (repo && !missing ? repo : undefined), files, tabs, status });
 /** REQ-16: con un file qualsiasi si apre la sua cartella e poi il file. */
 const opening = new OpenDialog(async (path, file) => {
   await openProject(path);
@@ -431,11 +433,9 @@ function expand(open: boolean): void {
   if (others.reading) expandOthers = { open, known: new Set(others.list.map((o) => o.project.path)) };
   list.expandAll(open);
 }
-el("btn-expand").onclick = () => expand(true);
-el("btn-collapse").onclick = () => expand(false);
+el("btn-expand").onclick = () => expand(true); el("btn-collapse").onclick = () => expand(false);
 el("btn-search").onclick = openSearch;
-el("strip-project").onclick = () => stripClick(true);
-el("strip-changes").onclick = () => stripClick(false);
+el("strip-project").onclick = () => stripClick(true); el("strip-changes").onclick = () => stripClick(false);
 el("strip-history").onclick = () => history.toggle();
 el("st-changes").onclick = () => void openColumn("changes");
 // REQ-77: tastiera nell'albero e nella vista Modifiche; Esc torna al file senza chiudere la colonna.

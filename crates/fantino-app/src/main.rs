@@ -3,6 +3,7 @@
 mod askpass;
 mod browseops;
 mod browser;
+mod buildops;
 #[cfg(windows)]
 mod closing;
 #[cfg(windows)]
@@ -336,6 +337,7 @@ fn main() {
         .manage(instance::Requests::default())
         .manage(gitops::Ops::default())
         .manage(historyops::Histories::default())
+        .manage(buildops::Builds::default())
         .setup(move |app| {
             use tauri::Manager;
             app.manage(navops::Navigation::new(app.handle().clone(), data, index_roots));
@@ -366,7 +368,8 @@ fn main() {
             gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard_plan, gitops::git_discard,
             gitops::git_cancel, gitops::git_answer,
             entryops::entry_create, entryops::entry_relocate, entryops::entry_count, entryops::entry_remove,
-            infoops::file_info, infoops::file_picture, infoops::file_stamp, infoops::open_with_default
+            infoops::file_info, infoops::file_picture, infoops::file_stamp, infoops::open_with_default,
+            buildops::build_run, buildops::build_stop, buildops::build_clear, buildops::build_state
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

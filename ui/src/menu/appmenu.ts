@@ -3,6 +3,7 @@
 import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { el } from "../api";
 import { blameItem } from "../blame/blame";
+import { buildViewItem, runItems } from "../build/runner";
 import type { Files } from "../files/session";
 import type { Tabs } from "../projects/tabs";
 import { status } from "../statusbar";
@@ -59,10 +60,12 @@ export function setupAppMenu(on: AppMenuEvents): () => void {
       { label: "Albero dei file", keys: "Alt+1", disabled: !on.usable(), run: on.tree },
       { label: "Modifiche", keys: "Alt+0", disabled: !on.usable(), run: on.changes },
       { label: "Git", keys: "Alt+9", disabled: !on.usable(), run: on.history },
+      buildViewItem(on.usable()),
       { separator: true, ...(blameItem() ?? { label: "Mostra blame", disabled: true, run: () => {} }) },
     ]],
     ["Vai", on.navigate],
     ["Git", on.git],
+    ["Esegui", runItems],
     // Non ha voci: apre subito l'elenco con la ricerca.
     ["Progetti recenti"],
     ["Aiuto", () => helpItems(status)],

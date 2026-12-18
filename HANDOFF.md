@@ -28,7 +28,13 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 | 8. Scrittura nel testo | pubblicato su `main`, provato su Windows e Ubuntu, con revisione |
 
 **Altre fasi:**
-- Fase 3: requisiti scritti, comprese impostazioni e aggiornamenti (REQ-419 - REQ-424). Il motore di build e avvio è scritto a metà in un worktree locale e non è committato.
+- Fase 3 «Compilare, avviare, agenti», a blocchi (requisiti scritti, comprese impostazioni e aggiornamenti, REQ-419 - REQ-424):
+
+  | Blocco | Stato |
+  |---|---|
+  | 1. Compilare | fatto sul branch `t3/implementa-compilazione`, provato su Windows; da rivedere, provare su Ubuntu e unire |
+
+  Il blocco 1 ha il modulo `crates/fantino-core/src/build/` (piano, parser degli errori MSBuild, output), i comandi in `crates/fantino-app/src/buildops.rs`, l'interfaccia in `ui/src/build/` e la prova `tools/e2e/build.mjs`.
 - Fase 5:
 
   | Blocco | Stato |
@@ -63,7 +69,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
 - Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (81 casi); i nomi sottolineati con Ctrl si provano con `node tools/e2e/navigation/names.mjs`. I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (219 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Test: `cargo test -p fantino-core` (233 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Prove su Ubuntu: si usa la build della CI (`fantino-linux`, versione portatile) e un driver diverso da `tools/driver.mjs`, basato su WebKitWebDriver; la sua copia stabile è `~/fantino-tools/driver-linux.mjs` in WSL. Non sovrascriverlo con quello del repository, che usa CDP e vale solo per Windows. Le prove `file`, `discard` e `search` usano `powershell` o `cmd` e non girano su Linux.
@@ -96,7 +102,7 @@ L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senz
 1. Installata la alpha.10 il 18/12. Blame su Ubuntu corretto (`6ed63c5`, `9aa6a42`). REQ-265 ora dice cosa fare con il commit precedente escluso dai filtri (comportamento già presente). La misura di REQ-299 si fa con quella finale della fase 3 (blocco 6, REQ-417); su un repository grande: `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
 2. Su Ubuntu la prova `markdown` passa tutte le verifiche ma si interrompe alla fine nel driver Linux; `languages` legge `dist/index.html` e lì non gira.
 3. Lavoro in regia dal 18/12: gli agenti delegati scrivono il codice in worktree, l'altro modello rivede, il regista unisce, prova e pubblica.
-4. Motore della fase 3: riprendere dal worktree locale, che sta sull'altro PC; da qui si può solo ripartire dai requisiti.
+4. Fase 3: dopo il blocco 1 «Compilare», configurazioni e avvio. «Ferma» su un `Exec` lungo è provato; resta da capire se un nodo MSBuild riusato (`-m`) può tenere vivo un comando dopo «Ferma». REQ-416 va rimisurato sul progetto di riferimento con il PC scarico.
 5. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
 
 **Domande aperte per l'utente:**
