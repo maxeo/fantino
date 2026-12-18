@@ -525,7 +525,8 @@ Nella barra di esecuzione, prima di «Compila», c'è il selettore con il nome d
   progetti» sono quelle create da Fantino: si leggono ma non si cambiano, e il collegamento apre il file da cui
   vengono. «Duplica» ne fa una copia modificabile in «Mie configurazioni»; «Nuova» ne crea una vuota.
 - Per le tue configurazioni scegli progetto, framework (se il progetto ne ha più di uno), argomenti (tra virgolette
-  quelli con spazi), cartella di lavoro (vuota per la cartella del progetto) e variabili d'ambiente. Con «Chiedi a ogni
+  quelli con spazi, come nella riga di comando di Windows: `"C:\cartella\\"` per un percorso che finisce con la barra
+  inversa), cartella di lavoro (vuota per la cartella del progetto) e variabili d'ambiente. Con «Chiedi a ogni
   avvio» il valore non si salva: Fantino lo chiede ogni volta, prima di compilare, e lo dimentica subito dopo.
 - Le tue configurazioni stanno nei dati di Fantino, non nel repository.
 
@@ -537,6 +538,9 @@ Nella barra di esecuzione, prima di «Compila», c'è il selettore con il nome d
 - Mentre l'app è avviata la scheda del progetto ha un triangolo verde, anche se passi a un altro progetto.
 - **Ctrl+F2** o «Ferma» chiude subito l'app e i programmi che ha avviato. Fantino non chiude mai programmi avviati fuori
   da Fantino. Se Fantino si chiude all'improvviso, si chiudono anche le app che ha avviato.
+- Se l'app termina da sola, i programmi che ha avviato e che restano aperti non si chiudono, nemmeno quando chiudi
+  Fantino, come negli altri IDE.
+- Se l'app non si ferma entro 5 secondi, il riquadro di avviso lo dice e il progetto non si chiude: riprova con «Ferma».
 - Con l'app avviata, «Avvia» chiede se fermarla e riavviarla; «Compila» chiede se fermarla per compilare.
 - Per le app web con «Apri il browser» Fantino apre il browser quando l'app scrive «Now listening on:».
 - L'app non riceve testo dalla tastiera: chi legge dalla console trova subito la fine. Le app per console non aprono una
