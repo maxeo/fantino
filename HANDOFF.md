@@ -85,9 +85,9 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senza domande di conferma, delegando ad agenti dove conviene.
 
-1. Installare la alpha.8 sul PC dell'utente: installer Inno con `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER`; se Fantino è aperto chiuderlo con una richiesta ordinata (`CloseMainWindow`), mai forzarlo.
-2. Su Ubuntu la prova `blame` fallisce sempre su «REQ-133 le altre restano attaccate alle loro righe»: testo e altre annotazioni sono giusti, forse è la tolleranza di 2 pixel della prova con i caratteri di WebKitGTK. Da capire.
-3. **Blocco 6 «Cronologia»:** misura di REQ-299 con commit, pull e push nella stessa sessione; se il genitore scelto dal dettaglio è escluso dai filtri, l'elenco tiene selezionato il commit di prima (REQ-265 non dice cosa fare). La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
+1. Installata la alpha.9 il 18/12. Blame su Ubuntu corretto (`6ed63c5`). REQ-265 ora dice cosa fare con il commit precedente escluso dai filtri (comportamento già presente). La misura di REQ-299 si fa con quella finale della fase 3 (blocco 6, REQ-417); su un repository grande: `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
+2. Su Ubuntu la prova `markdown` passa tutte le verifiche ma si interrompe alla fine nel driver Linux; `languages` legge `dist/index.html` e lì non gira.
+3. Lavoro in regia dal 18/12: gli agenti delegati scrivono il codice in worktree, l'altro modello rivede, il regista unisce, prova e pubblica.
 4. Motore della fase 3: riprendere dal worktree locale, che sta sull'altro PC; da qui si può solo ripartire dai requisiti.
 5. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
 
