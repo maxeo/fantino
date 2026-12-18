@@ -101,11 +101,13 @@ pub(crate) fn text_hash(text: &str) -> u64 {
     h
 }
 
+/// Annullamento che non arriva mai.
+fn never() -> bool {
+    false
+}
+
 /// Struttura di un file C# o Razor dal suo testo.
 pub(crate) fn syntax<'a>(rel: &str, lang: Lang, text: &'a str) -> (Syntax<'a>, Option<RazorInfo>) {
-    fn never() -> bool {
-        false
-    }
     syntax_until(rel, lang, text, &never).expect("senza annullamento la lettura finisce")
 }
 
@@ -150,13 +152,18 @@ pub(crate) fn uses(s: &Syntax, info: Option<&RazorInfo>) -> Vec<u32> {
 
 /// Legge un file per l'indice.
 pub(crate) fn parse(rel: &str, lang: Lang, text: &str) -> Parsed {
+    parse_until(rel, lang, text, &never).expect("senza annullamento la lettura finisce")
+}
+
+/// Come `parse`; `None` se `stop` diventa vero durante la lettura (REQ-570).
+pub(crate) fn parse_until(rel: &str, lang: Lang, text: &str, stop: Cancel) -> Option<Parsed> {
     match lang {
-        Lang::Project | Lang::Props => Parsed { project: Some(project::parse(rel, text)), ..Default::default() },
+        Lang::Project | Lang::Props => Some(Parsed { project: Some(project::parse(rel, text)), ..Default::default() }),
         _ => {
-            let (s, info) = syntax(rel, lang, text);
+            let (s, info) = syntax_until(rel, lang, text, stop)?;
             let uses = uses(&s, info.as_ref());
             let razor_ns = info.and_then(|i| i.namespace);
-            Parsed { uses, razor_ns, decls: s.decls, usings: s.usings, namespaces: s.namespaces, project: None }
+            Some(Parsed { uses, razor_ns, decls: s.decls, usings: s.usings, namespaces: s.namespaces, project: None })
         }
     }
 }

@@ -37,6 +37,11 @@ impl Index {
 
     /// Indice con i file non salvati al posto di quelli su disco; senza differenze è l'indice stesso.
     pub(crate) fn view<'a>(&'a self, unsaved: &Unsaved, current: &str) -> Cow<'a, Index> {
+        self.view_until(unsaved, current, &|| false).expect("senza annullamento la vista si prepara")
+    }
+
+    /// Come `view`; `None` se `cancel` diventa vero mentre si leggono i file non salvati (REQ-570).
+    pub(crate) fn view_until<'a>(&'a self, unsaved: &Unsaved, current: &str, cancel: Cancel) -> Option<Cow<'a, Index>> {
         let navigable = |p: &str| matches!(Lang::of(p), Some(Lang::Cs | Lang::Razor | Lang::Cshtml));
         let mut need: Vec<(String, Result<String, State>)> = vec![];
         for (p, t) in unsaved.iter().filter(|(p, _)| navigable(p)) {
@@ -55,18 +60,21 @@ impl Index {
             }
         }
         if need.is_empty() {
-            return Cow::Borrowed(self);
+            return Some(Cow::Borrowed(self));
         }
         let mut v = self.clone();
         for (p, t) in need {
             let lang = Lang::of(&p).unwrap_or(Lang::Cs);
             match t {
-                Ok(t) => v.insert(&p, (t.len() as u64, 0, file::text_hash(&t)), lang, State::Ok, file::parse(&p, lang, &t)),
+                Ok(t) => v.insert(&p, (t.len() as u64, 0, file::text_hash(&t)), lang, State::Ok, file::parse_until(&p, lang, &t, cancel)?),
                 Err(state) => v.insert(&p, (0, 0, 0), lang, state, file::Parsed::default()),
             }
         }
+        if cancel() {
+            return None;
+        }
         v.link();
-        Cow::Owned(v)
+        Some(Cow::Owned(v))
     }
 
     /// Dichiarazione del nome in riga e colonna (da 1, colonna in unità UTF-16) del file `path` (REQ-511, REQ-560).

@@ -1,6 +1,6 @@
 //! Utilizzi di un simbolo (REQ-567 - REQ-570): si parte dai file che usano il nome (hash dei nomi usati
 //! nell'indice) e ogni uso si risolve come Ctrl+clic; l'uso è certo, possibile o di un altro simbolo.
-use super::api::{NOT_CODE, Unsaved};
+use super::api::{CANCELLED, NOT_CODE, Unsaved};
 use super::build::Cancel;
 use super::ctx::Ctx;
 use super::eval::Hit;
@@ -62,7 +62,8 @@ impl Index {
     /// contesto, nella raccolta delle occorrenze e ogni `CHECK` occorrenze; fermata durante la lettura del file di
     /// partenza, la ricerca dà `CANCELLED`.
     pub fn usages(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, cancel: Cancel, found: &(dyn Fn(&[Target]) + Sync)) -> Result<Usages, Lookup> {
-        let view = self.view(unsaved, path);
+        // Il testo non salvato di un file grande si rilegge qui: anche questa lettura si ferma con `cancel`.
+        let Some(view) = self.view_until(unsaved, path, cancel) else { return Err(Lookup::none(CANCELLED)) };
         let start = view.with_file_until(path, line, column, unsaved, cancel, |cx, texts, off| cx.start(texts, off, cancel, found));
         let sym = match start {
             Start::Done(u) => return Ok(u),

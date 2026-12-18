@@ -182,6 +182,26 @@ fn cancel_inside_one_file() {
     check("Usi.cs", "int |conto = 0");
 }
 
+/// REQ-570, REQ-515: il testo non salvato di un file grande si rilegge in una vista dell'indice, e anche quella lettura
+/// si ferma con l'annullamento: l'esito è «Richiesta annullata» entro 50 ms.
+#[test]
+fn cancel_while_reading_unsaved_text() {
+    let body = "        conto += 1;\n".repeat(100_000);
+    let text = |extra: &str| format!("class Usi\n{{\n    int Somma()\n    {{\n        int conto = 0;{extra}\n{body}        return conto;\n    }}\n}}\n");
+    let p = super::tests_util::sample_project("non-salvato", &[("Usi.cs", &text(""))]);
+    let unsaved = HashMap::from([("Usi.cs".to_string(), text(" // cambiato"))]);
+    let (l, c) = position(&p.dir, "Usi.cs", "int |conto = 0");
+    // La vista dell'indice legge il file una volta, poi la ricerca lo rilegge: al 10% del tempo si è nella vista.
+    let t0 = std::time::Instant::now();
+    assert!(p.idx.usages("Usi.cs", l, c, &unsaved, &|| false, &|_| {}).unwrap().complete);
+    let at = t0.elapsed() / 10;
+    let t0 = std::time::Instant::now();
+    let stopped = p.idx.usages("Usi.cs", l, c, &unsaved, &|| t0.elapsed() >= at, &|_| {}).unwrap_err();
+    let late = t0.elapsed().saturating_sub(at);
+    assert_eq!(brief(&stopped), "nessuno: Richiesta annullata");
+    assert!(late.as_millis() < 50, "fermata {late:?} dopo l'annullamento");
+}
+
 /// REQ-570: anche per una variabile locale le righe arrivano man mano, dopo un primo elenco vuoto.
 #[test]
 fn local_rows_arrive_while_searching() {
