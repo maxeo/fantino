@@ -21,6 +21,7 @@ write("Target.cs", [
   "    public static int Count;",
   "    public static int Once;",
   "    public int Common;",
+  "    public int Rare;",
   "}",
 ].join("\n"));
 write("Use.cs", [
@@ -30,6 +31,7 @@ write("Use.cs", [
   "    int A() => Target.Count;",
   "    int B() => Target.Count + Target.Once;",
   "    int C(System.Collections.Generic.List<Target> all) => all[0].Count;",
+  "    int D(Target t) => t.Rare;",
   "}",
 ].join("\n"));
 write("Other.cs", "namespace Sample;\nclass Other\n{\n}\n");
@@ -45,12 +47,12 @@ write("Home.razor", [
   '<Card Title="Due" />',
 ].join("\n"));
 // Molti usi di `Common`: quasi tutti di un altro simbolo, che costano tempo ma non compaiono, per vedere la tabella che
-// si riempie e fermarla con Esc.
-write("Decoy.cs", "namespace Sample;\npublic class Decoy { public int Common; }\n");
+// si riempie e fermarla con Esc. `Rare` ha un solo utilizzo, ma la ricerca dura perché il nome compare ovunque.
+write("Decoy.cs", "namespace Sample;\npublic class Decoy { public int Common; public int Rare; }\n");
 const MANY = 3000;
 for (let i = 0; i < MANY; i++) {
   write(`Many/Many${i}.cs`, `namespace Sample;\nclass Many${i}\n{\n    int T(Target t) => t.Common;\n` +
-    Array.from({ length: 150 }, (_, k) => `    int M${k}(Decoy d) => d.Common + d.Common;\n`).join("") + "}\n");
+    Array.from({ length: 150 }, (_, k) => `    int M${k}(Decoy d) => d.Common + d.Common + d.Rare + d.Rare;\n`).join("") + "}\n");
 }
 
 await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, async (app) => {
@@ -95,7 +97,7 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   };
   const status = (phrase) => until(`q("#status").textContent.includes(${JSON.stringify(phrase)})`);
   const table = (heading, count) => until(`title() === ${JSON.stringify(heading)} && rows() === ${count} && note() === ""`)
-    .catch(async (e) => { throw new Error(`${e.message}\ntabella: ${await js(`JSON.stringify([title(), rows(), note(), q("#status").textContent])`)}`); });
+    .catch(async (e) => { throw new Error(`${e.message}\ntabella: ${await js(`JSON.stringify([title(), rows(), note(), q("#status").textContent, active(), line()])`)}`); });
   const closed = () => until(`rows() === -1`);
 
   // REQ-511, REQ-567: Ctrl+clic sulla dichiarazione apre gli utilizzi; l'uso su `dynamic` è possibile.
@@ -233,6 +235,32 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await key("Escape");
   await closed();
 
+  // Una risposta calcolata sul testo di prima non apre la tabella e non salta: prima la ricerca senza scrivere, per
+  // sapere quanto dura (salta all'unico utilizzo, o apre la tabella se dura più di 100 ms), poi la stessa con Alt+F7,
+  // che la avvia subito, e una lettera scritta appena dopo. Con Ctrl+clic la lettera arriverebbe prima della risposta
+  // della dichiarazione, che già non vale più.
+  await open("Target.cs");
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...await point("Rare", 7), modifiers: 2 });
+  await until(`q(".cm-nav-link")?.textContent === "Rare"`);
+  started = performance.now();
+  await mouse(await point("Rare", 7), 2);
+  await until(`active() === "Use.cs" && line() === "7" || title() === "Utilizzi di Rare: 1" && note() === ""`);
+  const searched = performance.now() - started;
+  if (await js(`rows()`) !== -1) {
+    await key("Escape");
+    await closed();
+  } else await open("Target.cs");
+  await mouse(await point("Rare", 7));
+  await key("F7", { alt: true });
+  await type("x");
+  assert(await js(`q("#editor .cm-content").textContent.includes("x")`), "lettera non scritta nell'editor");
+  await new Promise((r) => setTimeout(r, Math.max(1000, 2 * searched)));
+  assert.equal(await js(`active()`), "Target.cs", "salto con il testo cambiato");
+  assert.equal(await js(`rows()`), -1, "tabella aperta con il testo cambiato");
+  await key("z", { ctrl: true });
+  await until(`!q("#editor .cm-content").textContent.includes("x")`);
+  console.log(`OK nessun salto né tabella da una risposta sul testo di prima (ricerca di ${Math.round(searched)} ms)`);
+
   // REQ-565: la riga scelta con le frecce durante la ricerca resta quella quando arrivano le altre, e Invio apre quella.
   await mouse(await point("Common", 6), 2);
   await until(`note() === "Ricerca..." && rows() > 3`);
@@ -242,9 +270,12 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await until(`note() === ""`);
   await until(`q("#nav-results .sel .nav-location")?.textContent === ${JSON.stringify(picked)}`);
   const [file, row] = picked.split(" · ");
+  // Invio dopo la fine del ridisegno, con l'elemento attivo registrato per capire un'eventuale prova fallita.
+  await js(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  const focused = await js(`document.activeElement?.outerHTML.slice(0, 80)`);
   await key("Enter");
   await until(`active() === ${JSON.stringify(file)} && line() === ${JSON.stringify(row)}`)
-    .catch(async (e) => { throw new Error(`${e.message}\nstato: ${await js(`JSON.stringify([active(), line(), title(), rows(), q("#status").textContent, document.activeElement?.outerHTML.slice(0, 80)])`)}`); });
+    .catch(async (e) => { throw new Error(`${e.message}\nattivo prima di Invio: ${focused}\nstato: ${await js(`JSON.stringify([active(), line(), title(), rows(), q("#status").textContent, document.activeElement?.outerHTML.slice(0, 80)])`)}`); });
   console.log(`OK riga scelta durante la ricerca conservata fino alla fine e aperta con Invio (${picked})`);
 });
 

@@ -217,11 +217,12 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
 
   /**
    * Utilizzi del simbolo in `at` (REQ-567 - REQ-570): le righe arrivano man mano, Esc ferma la ricerca e la tabella
-   * resta con quelle trovate. Da un uso non certo si sceglie prima la dichiarazione.
+   * resta con quelle trovate. Da un uso non certo si sceglie prima la dichiarazione. Se il testo è cambiato dall'avvio
+   * la risposta, calcolata sul testo di prima, non salta e non apre tabelle, come per la dichiarazione.
    */
   async function find(s: Start, at: Position, name: string) {
     const id = request();
-    const rows: UsageRows = new UsageRows(id, name, (title, set) => table(s, title, set, (t) => void jump(s, t), () => {
+    const rows: UsageRows = new UsageRows(id, name, (title, set) => !same(s) ? undefined : table(s, title, set, (t) => void jump(s, t), () => {
       if (usages !== rows) return;
       usages = undefined;
       cancel();
@@ -235,9 +236,10 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     try {
       const answer = await invoke<Answer | null>("nav_usages", { id, root: s.root, at, unsaved: s.unsaved });
       if (usages !== rows) return;
-      // Una risposta che non è più quella attuale, per esempio arrivata dopo Esc, non scrive nella barra di stato.
-      const current = id === serial;
-      if (current) done();
+      // Una risposta che non è più quella attuale, per esempio arrivata dopo Esc o dopo una modifica del testo, non
+      // scrive nella barra di stato.
+      if (id === serial) done();
+      const current = id === serial && same(s);
       if (!answer || root !== s.root || ("Err" in answer && !current)) return finished();
       if ("Err" in answer) {
         finished();

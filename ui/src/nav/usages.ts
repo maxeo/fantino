@@ -27,9 +27,10 @@ export class UsageRows {
   private timer = 0;
   readonly id: number;
   private name: string;
-  private open: (title: string, rows: RowSet) => ResultsTable;
+  private open: (title: string, rows: RowSet) => ResultsTable | undefined;
 
-  constructor(id: number, name: string, open: (title: string, rows: RowSet) => ResultsTable) {
+  /** `open` apre la tabella, o non la apre se la ricerca non vale più, per esempio con il testo cambiato. */
+  constructor(id: number, name: string, open: (title: string, rows: RowSet) => ResultsTable | undefined) {
     this.id = id;
     this.name = name;
     this.open = open;
@@ -44,7 +45,7 @@ export class UsageRows {
       this.started = true;
       this.timer = window.setTimeout(() => {
         this.table = this.open(this.title, this.rows);
-        this.table.update(this.title, SEARCHING);
+        this.table?.update(this.title, SEARCHING);
       }, OPEN_AFTER);
     }
     if (!targets.length) return;
