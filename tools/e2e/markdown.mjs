@@ -206,7 +206,7 @@ await launchApp({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base,
   await sleep(200);
   check("REQ-126 il sito va al browser del sistema", (await js(`window.__opened.join("|")`)) === "https://example.com/pagina|mailto:qualcuno@example.com", await js(`window.__opened.join("|")`));
   check("REQ-126 javascript: non si apre", (await text("#status")).startsWith("Collegamento non supportato"), await text("#status"));
-  check("REQ-126 la finestra resta su Fantino", await js(`location.hostname === "tauri.localhost"`));
+  check("REQ-126 la finestra resta su Fantino", await js(`/^(tauri\.)?localhost$/.test(location.hostname)`));
 
   // REQ-11, REQ-129: si seleziona e si copia, non si modifica
   await js(`Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (s) => { window.__copied = s; } } })`);
@@ -328,7 +328,7 @@ await launchApp({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base,
   await js(`t.link("collegamento cattivo").click(); t.link("nuova finestra").click(); t.link("file locale").click(); t.link("dati").click()`);
   await sleep(300);
   check("REQ-127 javascript:, file: e data: non si aprono", (await js(`window.__opened.join("|")`)) === "https://example.com/pagina|mailto:qualcuno@example.com|https://example.com/", await js(`window.__opened.join("|")`));
-  check("REQ-127 nessuna navigazione della finestra", await js(`location.hostname === "tauri.localhost" && String(window.__pwned) === "undefined"`));
+  check("REQ-127 nessuna navigazione della finestra", await js(`/^(tauri\.)?localhost$/.test(location.hostname) && String(window.__pwned) === "undefined"`));
   check("REQ-124 REQ-127 nessuna richiesta verso Internet", outside.length === 0, outside.join(", "));
   // Il documento inerte segnala il <base> rifiutato dalla politica dei contenuti: nella pagina non arriva.
   const violations = await js(`window.__violations.filter((v) => !v.startsWith("base-uri ")).join(", ")`);
@@ -336,7 +336,7 @@ await launchApp({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base,
   // Anche chiedendolo direttamente alla pagina, la finestra non va altrove e non se ne apre un'altra.
   await js(`window.open("https://example.com/nuova"); location.href = "https://example.com/via";`).catch(() => {});
   await sleep(1000);
-  check("la finestra non naviga e non apre finestre", await js(`location.hostname === "tauri.localhost" && !!document.getElementById("status")`).catch(() => false));
+  check("la finestra non naviga e non apre finestre", await js(`/^(tauri\.)?localhost$/.test(location.hostname) && !!document.getElementById("status")`).catch(() => false));
 
   await js(`t.open("casi.md")`);
   await until(`!!t.body().querySelector("td")`);
