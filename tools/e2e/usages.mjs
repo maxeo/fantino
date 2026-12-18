@@ -237,7 +237,8 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await until(`q("#nav-results .sel .nav-location")?.textContent === ${JSON.stringify(picked)}`);
   const [file, row] = picked.split(" · ");
   await key("Enter");
-  await until(`active() === ${JSON.stringify(file)} && line() === ${JSON.stringify(row)}`);
+  await until(`active() === ${JSON.stringify(file)} && line() === ${JSON.stringify(row)}`)
+    .catch(async (e) => { throw new Error(`${e.message}\nstato: ${await js(`JSON.stringify([active(), line(), title(), rows(), q("#status").textContent, document.activeElement?.outerHTML.slice(0, 80)])`)}`); });
   console.log(`OK riga scelta durante la ricerca conservata fino alla fine e aperta con Invio (${picked})`);
 });
 
