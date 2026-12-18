@@ -179,3 +179,16 @@ pub fn interrupt_read(reader: &JoinHandle<()>) {
     // SAFETY: maniglia valida del thread, che esiste finché esiste il JoinHandle.
     unsafe { windows_sys::Win32::System::IO::CancelSynchronousIo(reader.as_raw_handle()) };
 }
+
+/// Canale dell'output del comando come file, per leggerlo e guardarci dentro.
+pub fn pipe(p: impl Into<std::os::windows::io::OwnedHandle>) -> std::fs::File {
+    p.into().into()
+}
+
+/// Nel canale ci sono dati da leggere.
+pub fn available(pipe: &std::fs::File) -> bool {
+    let mut n = 0u32;
+    // SAFETY: maniglia valida del canale finché esiste `pipe`; si chiede solo quanti byte contiene.
+    let ok = unsafe { windows_sys::Win32::System::Pipes::PeekNamedPipe(pipe.as_raw_handle(), std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut n, std::ptr::null_mut()) };
+    ok != 0 && n > 0
+}

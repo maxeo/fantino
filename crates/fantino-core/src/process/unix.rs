@@ -67,7 +67,7 @@ pub fn stop_group(group: i32) -> Option<JoinHandle<()>> {
 pub enum Tree {
     Direct(i32),
     #[cfg(target_os = "linux")]
-    Guard(std::sync::Arc<std::os::unix::net::UnixStream>),
+    Guard(std::sync::Arc<super::guard::Link>),
 }
 
 impl Tree {
@@ -80,10 +80,7 @@ impl Tree {
     pub fn kill(&self) {
         match self {
             #[cfg(target_os = "linux")]
-            Tree::Guard(socket) => {
-                // Il guardiano vede la fine dello stdin. Resta aperto il verso in cui ci comunica l'esito.
-                let _ = socket.shutdown(std::net::Shutdown::Write);
-            }
+            Tree::Guard(link) => link.stop(),
             Tree::Direct(group) => { let _ = stop_group(*group); }
         }
     }
@@ -91,3 +88,16 @@ impl Tree {
 
 /// Su Linux le letture finiscono quando si chiudono i canali, cioè quando terminano i processi che li tengono.
 pub fn interrupt_read(_reader: &JoinHandle<()>) {}
+
+/// Canale dell'output del comando come file, per leggerlo e guardarci dentro.
+pub fn pipe(p: impl Into<std::os::fd::OwnedFd>) -> std::fs::File {
+    p.into().into()
+}
+
+/// Nel canale ci sono dati da leggere.
+pub fn available(pipe: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut n: libc::c_int = 0;
+    // SAFETY: descrittore valido finché esiste `pipe`; FIONREAD scrive solo il numero di byte disponibili.
+    unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut n) == 0 && n > 0 }
+}

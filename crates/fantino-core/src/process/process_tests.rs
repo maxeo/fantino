@@ -88,7 +88,7 @@ fn each_reader_has_its_own_deadline() {
 fn guard_channel_preserves_exit_status_after_stop() {
     use std::os::unix::{net::UnixStream, process::ExitStatusExt};
     let (link, mut guard_side) = UnixStream::pair().unwrap();
-    let link = std::sync::Arc::new(link);
+    let link = std::sync::Arc::new(guard::Link::new(link));
     sys::Tree::Guard(link.clone()).kill();
     assert_eq!(guard_side.read(&mut [0]).unwrap(), 0);
     let status = ExitStatus::from_raw(42 << 8);
@@ -145,6 +145,35 @@ fn data_left_in_the_queue_is_not_lost() {
         }
     });
     LAST_WAIT.set(Duration::from_secs(10));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.unwrap().success());
+    assert_eq!(seen, N);
+}
+
+/// Dopo il limite di attesa un lettore in ritardo, che ha già preso dati dal canale ma non li ha ancora messi in coda, non
+/// li perde: si smette solo con i lettori finiti o fermi su un canale vuoto.
+#[test]
+fn a_late_reader_is_waited_for_after_the_limit() {
+    const N: usize = 3000;
+    let dir = crate::testgit::temp("ritardo");
+    let file = dir.join("righe.txt");
+    std::fs::write(&file, (1..=N).map(|i| format!("riga {i:040}\n")).collect::<String>()).unwrap();
+    let mut c = if cfg!(windows) { Command::new("cmd") } else { Command::new("cat") };
+    if cfg!(windows) {
+        c.arg("/c").arg("type").arg(&file);
+    } else {
+        c.arg(&file);
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    LAST_WAIT.set(Duration::ZERO);
+    READER_PAUSE.set(Duration::from_millis(30));
+    let mut seen = 0;
+    let status = stream(c, &Cancel::default(), |_| {}, |l, _| {
+        seen += 1;
+        assert_eq!(l.trim(), format!("riga {seen:040}"));
+    });
+    LAST_WAIT.set(Duration::from_secs(10));
+    READER_PAUSE.set(Duration::ZERO);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(status.unwrap().success());
     assert_eq!(seen, N);

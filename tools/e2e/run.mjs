@@ -378,6 +378,29 @@ try {
       const timer = () => { const t = performance.now(); setTimeout(() => { busy.timers.push(Math.round(performance.now() - t - 50)); if (busy.on) timer(); }, 50); };
       timer();
     })()`);
+    // Ogni pacchetto di righe mandato alla finestra. Il programma numera le righe dall'inizio dell'output, comprese quelle
+    // che toglie perché oltre il massimo (REQ-330) prima di mandarle: la posizione di «riga N» dice quante righe sono
+    // arrivate prima, anche se non si vedono più. Dopo la prima riga del pannello ne vengono 7 dell'app e, prima o in
+    // mezzo alle righe numerate, quella dell'uscita degli errori: «riga N» sta quindi 7 o 8 posizioni dopo N, e se
+    // nessuna riga manca o è fuori ordine lo scarto non scende mai e la 100.000 arriva.
+    await js(`(() => {
+      window.received = { count: 0, base: -1, low: Infinity, high: -Infinity, back: 0, prev: 0, last: 0 };
+      const handler = window.__TAURI_INTERNALS__.transformCallback(({ payload: b }) => {
+        if (b.reset) Object.assign(received, { base: b.lines.start, prev: 0 });
+        b.lines.lines.forEach((t, i) => {
+          const m = /^riga (\\d+)$/.exec(t);
+          if (!m) return;
+          const n = Number(m[1]), shift = b.lines.start + i - received.base - n;
+          received.count++;
+          if (shift < received.prev) received.back++;
+          received.prev = shift;
+          received.low = Math.min(received.low, shift);
+          received.high = Math.max(received.high, shift);
+          received.last = n;
+        });
+      });
+      return window.__TAURI_INTERNALS__.invoke("plugin:event|listen", { event: "run-output", target: { kind: "Any" }, handler });
+    })()`);
     await js(`launchButton().click()`);
     pid = await started("Console con chiave");
     // L'ultima riga dice quando l'app ha finito di scrivere: si guarda quando compare.
@@ -388,9 +411,11 @@ try {
     const last = await js(end);
     const [written, at] = last.match(/\d+/g).map(Number);
     check(`REQ-414 100.000 righe scritte in ${written} ms, nel pannello ${seen - at} ms dopo`, written < 10000 && seen - at < 1000 && (await js(`runOut().includes("\\nriga 100000\\n")`)), last);
-    // Tutte e in ordine, entro le ultime 50.000 righe conservate (REQ-330): l'ultima è la 100.000 e non ne manca nessuna.
+    const all = await js(`received`);
+    check(`REQ-414 tutte le righe arrivate in ordine, prima di togliere quelle oltre il massimo (${all.count} mandate alla finestra)`, all.last === 100000 && all.low >= 7 && all.high <= 8 && all.back === 0, JSON.stringify(all));
+    // Nel pannello restano le ultime 50.000 righe (REQ-330): l'ultima è la 100.000 e non ne manca nessuna.
     const order = await js(`(() => { const n = runLines().filter((l) => /^riga \\d+$/.test(l)).map((l) => Number(l.slice(5))); return { count: n.length, last: n.at(-1), gaps: n.filter((v, i) => i > 0 && v !== n[i - 1] + 1).length }; })()`);
-    check(`REQ-414 righe arrivate tutte e in ordine (${order.count} conservate)`, order.last === 100000 && order.gaps === 0 && order.count >= 49990, JSON.stringify(order));
+    check(`REQ-330 righe conservate nel pannello in ordine (${order.count})`, order.last === 100000 && order.gaps === 0 && order.count >= 49990, JSON.stringify(order));
     const frameMax = Math.max(0, ...busy.frames), timerMax = Math.max(0, ...busy.timers);
     const responsive = `fotogramma più lungo ${frameMax} ms su ${busy.frames.length}, timer in ritardo al massimo di ${timerMax} ms, blocco più lungo ${busy.longest} ms`;
     if (frameMax > 200 && ps("[bool](Get-Process LogonUI -ErrorAction SilentlyContinue)") === "True") console.log(`NOTA REQ-414 reattività non misurabile a schermo bloccato (${responsive})`);
@@ -415,6 +440,20 @@ try {
     await ctrl("F2", 113);
     await wait(`runLines().at(-1) === "Processo fermato"`, 15000);
     check("REQ-358 fermata l'app delle 100.000 righe", !alive(pid));
+
+    // REQ-319: un avvio chiesto subito prima della chiusura comincia a compilare mentre la conferma è aperta; «Ferma e
+    // chiudi» ferma anche quella compilazione prima di chiudere il progetto. La configurazione resta quella scelta.
+    await js(`launchButton().click()`);
+    await js(`[...document.querySelectorAll("#tabs .tab")].find((t) => t.textContent.includes("Officina")).querySelector("button").click()`);
+    await until(`!!confirmTitle()`);
+    await wait(`!qs("#buildop").hidden`, 30000);
+    await js(`byText("dialog.confirm[open] .buttons button", "Ferma e chiudi").click()`);
+    // Poi la conferma consueta della chiusura: a quel punto la compilazione è già fermata.
+    await wait(`confirmTitle() === "Chiudere il progetto Officina?"`, 30000).catch(async (e) => { throw new Error(`${e.message}; conferma: ${await js(`confirmTitle()`)}; avviso: ${await js(`alertTitle()`)}; barra: ${await js(`bar()`)}`); });
+    const builds = ps(`@(Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" | Where-Object { $_.CommandLine -like '*Officina.Console.csproj*' }).Count`);
+    await js(`byText("dialog.confirm[open] .buttons button", "Chiudi").click()`);
+    await wait(`activeTab() === "Note"`, 30000);
+    check("REQ-319 «Ferma e chiudi» ferma anche la compilazione partita con la conferma aperta", builds === "0", `${builds} compilazioni ancora in corso`);
     check("nessun errore nella pagina", (await js(`errors.length`)) === 0, await js(`errors.join(" | ")`));
   });
 
@@ -436,7 +475,7 @@ try {
     const closed = closes(5000);
     execFileSync("taskkill", ["/F", "/PID", String(pid)], { stdio: "ignore" });
     await closed;
-  }).catch(() => {});
+  }).catch((e) => { if (!app) console.log("NOTA seconda sessione interrotta prima dell'avvio:", e.message); });
   await sleep(1500);
   check("REQ-320 alla fine improvvisa di Fantino terminano l'app e il suo figlio", app > 0 && !alive(app) && !alive(kid), `${app} ${kid}`);
 } catch (e) {

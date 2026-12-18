@@ -13,7 +13,7 @@ use std::{
     io::{self, Read, Write},
     os::{fd::AsFd, unix::{net::UnixStream, process::ExitStatusExt}},
     process::{Command, ExitStatus, Stdio},
-    sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc},
+    sync::{Arc, atomic::{AtomicBool, AtomicU8, Ordering}, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -24,6 +24,9 @@ const FLAG: &str = "--build-guard";
 const GRACE: Duration = Duration::from_secs(2);
 /// Ogni quanto il guardiano controlla se ha ricevuto un segnale di arresto.
 const TICK: Duration = Duration::from_millis(100);
+
+/// Risposta di Fantino all'esito del comando: la fine è normale e il guardiano esce senza fermare nulla.
+const FINISHED: u8 = b'k';
 
 /// SIGHUP alla morte del padre o SIGTERM esterno, anche durante l'attesa del comando.
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -39,9 +42,34 @@ pub fn init() -> Option<i32> {
     Some(guard(parent, program, args.collect()))
 }
 
+/// Lato di Fantino del canale con il guardiano. La scelta fra fine normale e arresto si fa una volta sola, qui: lo stato
+/// passa da «in corso» a «finito», quando Fantino accetta l'esito del comando, o a «fermato», con «Ferma».
+pub struct Link {
+    socket: UnixStream,
+    state: AtomicU8,
+}
+
+const RUNNING: u8 = 0;
+const DONE: u8 = 1;
+const STOPPED: u8 = 2;
+
+impl Link {
+    pub(crate) fn new(socket: UnixStream) -> Link {
+        Link { socket, state: AtomicU8::new(RUNNING) }
+    }
+
+    /// «Ferma»: il guardiano vede la fine dello stdin e ferma tutto, se Fantino non ha già accettato la fine normale.
+    /// Resta aperto il verso in cui il guardiano comunica l'esito.
+    pub(crate) fn stop(&self) {
+        if self.state.compare_exchange(RUNNING, STOPPED, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            let _ = self.socket.shutdown(std::net::Shutdown::Write);
+        }
+    }
+}
+
 /// Lo stdin del guardiano è un canale a due vie. Fantino chiude la scrittura per fermarlo e legge il codice del
 /// comando separatamente dall'output e dallo stato del guardiano.
-pub(super) fn wrap(c: &mut Command) -> io::Result<Arc<UnixStream>> {
+pub(super) fn wrap(c: &mut Command) -> io::Result<Arc<Link>> {
     let (link, stdin) = UnixStream::pair()?;
     let mut g = Command::new(std::env::current_exe()?);
     g.arg(FLAG).arg(std::process::id().to_string()).arg(c.get_program()).args(c.get_args());
@@ -56,20 +84,25 @@ pub(super) fn wrap(c: &mut Command) -> io::Result<Arc<UnixStream>> {
     }
     g.stdin(std::os::fd::OwnedFd::from(stdin)).stdout(Stdio::piped()).stderr(Stdio::piped());
     *c = g;
-    Ok(Arc::new(link))
+    Ok(Arc::new(Link::new(link)))
 }
 
 /// Numero del processo del comando, che il guardiano scrive appena lo avvia; niente se non è partito.
-pub(super) fn started(mut link: &UnixStream) -> Option<u32> {
+pub(super) fn started(link: &Link) -> Option<u32> {
     let mut bytes = [0; 4];
-    link.read_exact(&mut bytes).ok()?;
+    (&link.socket).read_exact(&mut bytes).ok()?;
     Some(u32::from_ne_bytes(bytes))
 }
 
-/// Dopo la fine del guardiano il codice è già disponibile, salvo arresto o errore di avvio.
-pub(super) fn outcome(mut link: &UnixStream) -> Option<ExitStatus> {
+/// Codice del comando, appena il guardiano lo scrive; niente se il guardiano è uscito prima, per un arresto o un errore
+/// di avvio. Se «Ferma» non è già arrivato Fantino accetta la fine normale e lo dice al guardiano, che esce lasciando
+/// vivi i processi rimasti; altrimenti il guardiano trova la fine dello stdin e ferma tutto.
+pub(super) fn outcome(link: &Link) -> Option<ExitStatus> {
     let mut bytes = [0; 4];
-    link.read_exact(&mut bytes).ok()?;
+    (&link.socket).read_exact(&mut bytes).ok()?;
+    if link.state.compare_exchange(RUNNING, DONE, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        let _ = (&link.socket).write_all(&[FINISHED]);
+    }
     Some(ExitStatus::from_raw(i32::from_ne_bytes(bytes)))
 }
 
@@ -80,6 +113,8 @@ extern "C" fn request_stop(_: libc::c_int) {
 enum Event {
     /// Lo stdin si è chiuso, o Fantino ha scritto «stop».
     Stop,
+    /// Fantino ha accettato la fine normale del comando.
+    Finished,
     /// Il comando è terminato con questo codice.
     Exited(ExitStatus),
 }
@@ -124,13 +159,16 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
         let mut buf = [0u8; 64];
         loop {
             match stdin.read(&mut buf) {
-                Ok(n) if n > 0 && !buf[..n].contains(&b'\n') => {}
+                Ok(n) if n > 0 && !buf[..n].contains(&b'\n') => {
+                    if buf[..n].contains(&FINISHED) {
+                        let _ = stop.send(Event::Finished);
+                    }
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 // Fine dello stdin, una riga («stop») o un errore: si ferma tutto.
                 _ => break,
             }
         }
-        STOP_REQUESTED.store(true, Ordering::SeqCst);
         let _ = stop.send(Event::Stop);
     });
     thread::spawn(move || {
@@ -140,6 +178,7 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
     let mut ticks = 0u32;
     let event = loop {
         match rx.recv_timeout(TICK) {
+            Ok(Event::Finished) => {}
             Ok(e) => break e,
             Err(mpsc::RecvTimeoutError::Timeout) if !STOP_REQUESTED.load(Ordering::SeqCst) => {
                 // Ogni due secondi si raccolgono gli orfani adottati già terminati.
@@ -151,26 +190,21 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
             Err(_) => break Event::Stop,
         }
     };
-    // Una richiesta di arresto arrivata insieme alla fine del comando ha la precedenza sull'esito, anche se il thread che
-    // legge lo stdin o il segnale non l'hanno ancora registrata.
-    if let Event::Exited(status) = event && !STOP_REQUESTED.load(Ordering::SeqCst) && !stop_pending(&link, parent) {
-        let _ = link.write_all(&status.into_raw().to_ne_bytes());
-        // Fine normale: nessun segnale al gruppo, così i server dell'SDK restano in vita (REQ-320).
-        if !STOP_REQUESTED.load(Ordering::SeqCst) {
-            return status.code().unwrap_or(1);
+    let Event::Exited(status) = event else { close() };
+    if STOP_REQUESTED.load(Ordering::SeqCst) {
+        close();
+    }
+    // Fine normale o arresto lo decide Fantino, una volta sola (`Link`): il guardiano dà l'esito e aspetta la risposta.
+    // Un «Ferma» arrivato prima, anche insieme alla fine del comando, è già nello stdin e prevale.
+    let _ = link.write_all(&status.into_raw().to_ne_bytes());
+    loop {
+        match rx.recv_timeout(TICK) {
+            // Fine normale: nessun segnale al gruppo, così i server dell'SDK restano in vita (REQ-320).
+            Ok(Event::Finished) => return status.code().unwrap_or(1),
+            Err(mpsc::RecvTimeoutError::Timeout) if !STOP_REQUESTED.load(Ordering::SeqCst) => {}
+            _ => close(),
         }
     }
-    close()
-}
-
-/// Fantino ha già chiesto l'arresto o è terminato: lo stdin è finito o il padre non è più Fantino.
-fn stop_pending(link: &UnixStream, parent: libc::pid_t) -> bool {
-    use std::os::fd::AsRawFd;
-    let mut byte = 0u8;
-    // SAFETY: lettura di prova di un byte, senza toglierlo e senza attendere, su un socket aperto.
-    let n = unsafe { libc::recv(link.as_raw_fd(), (&raw mut byte).cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
-    // SAFETY: nessun parametro.
-    n == 0 || (n > 0 && byte == b'\n') || unsafe { libc::getppid() } != parent
 }
 
 /// Solo in caso di arresto, SIGTERM al gruppo e ai discendenti usciti dal gruppo, e dopo al massimo due secondi SIGKILL,
@@ -302,7 +336,7 @@ fn normal_exit_and_external_sigterm() {
     const MODE: &str = "FANTINO_TEST_BUILD_GUARD";
     if let Ok(mode) = std::env::var(MODE) {
         let script = match mode.as_str() {
-            "exit" => "(sleep 0.3; echo vivo >&2) & exit 42",
+            "exit" | "late-stop" => "(sleep 0.3; echo vivo >&2) & exit 42",
             "term" => "(trap '' TERM; echo pronto >&2; sleep 6; echo vivo >&2) & wait",
             // Un discendente uscito dal gruppo con setsid e rimasto orfano, che ignora SIGTERM.
             "setsid" => "(setsid sh -c \"trap '' TERM; echo pronto >&2; sleep 6; echo vivo >&2\" &); sleep 30",
@@ -313,8 +347,9 @@ fn normal_exit_and_external_sigterm() {
         std::process::exit(guard(parent, "sh".into(), vec!["-c".into(), script.into()]));
     }
 
-    for mode in ["exit", "term", "setsid"] {
+    for mode in ["exit", "late-stop", "term", "setsid"] {
         let (link, stdin) = UnixStream::pair().unwrap();
+        let link = Link::new(link);
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "process::guard::normal_exit_and_external_sigterm"])
             .env(MODE, mode)
@@ -323,35 +358,55 @@ fn normal_exit_and_external_sigterm() {
             .stderr(Stdio::piped())
             .spawn().unwrap();
         let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
-        if mode != "exit" {
+        if mode == "late-stop" {
+            // «Ferma» subito dopo che il guardiano ha dato l'esito, prima che Fantino lo accetti: si ferma tutto.
+            assert!(started(&link).is_some());
+            let mut status = [0; 4];
+            (&link.socket).read_exact(&mut status).unwrap();
+            link.stop();
+            assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+            assert!(lines.next().is_none(), "Il discendente è rimasto vivo dopo «Ferma»");
+        } else if mode != "exit" {
             assert_eq!(lines.next().unwrap().unwrap(), "pronto");
             // SAFETY: segnale al solo guardiano appena avviato, ancora in attesa del comando.
             assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
             assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
             assert!(lines.next().is_none(), "Il discendente ha ignorato l'arresto");
         } else {
-            assert_eq!(child.wait().unwrap().code(), Some(42));
             assert!(started(&link).is_some_and(|pid| pid != child.id()));
             assert_eq!(outcome(&link).unwrap().code(), Some(42));
+            // Dopo la fine accettata «Ferma» non vale più: il guardiano esce senza fermare nulla.
+            link.stop();
+            assert_eq!(child.wait().unwrap().code(), Some(42));
             assert_eq!(lines.next().unwrap().unwrap(), "vivo");
         }
     }
 }
 
-/// L'arresto già chiesto ha la precedenza sull'uscita normale: si vede dalla fine dello stdin, anche se un altro thread
-/// l'ha già letta.
+/// La scelta fra fine normale e arresto si fa una volta sola: «Ferma» prima di accettare l'esito chiude lo stdin del
+/// guardiano senza la risposta di fine normale; dopo non cambia più nulla.
 #[test]
-fn a_stop_already_asked_is_seen() {
-    let (link, fantino) = UnixStream::pair().unwrap();
-    // SAFETY: nessun parametro.
-    let parent = unsafe { libc::getppid() };
-    assert!(!stop_pending(&link, parent));
-    assert!(stop_pending(&link, parent + 1), "padre cambiato");
-    fantino.shutdown(std::net::Shutdown::Write).unwrap();
-    assert!(stop_pending(&link, parent));
+fn stop_and_normal_end_are_decided_once() {
+    let status = ExitStatus::from_raw(42 << 8).into_raw().to_ne_bytes();
+    let (socket, mut guard_side) = UnixStream::pair().unwrap();
+    let link = Link::new(socket);
+    guard_side.write_all(&status).unwrap();
+    link.stop();
+    assert_eq!(outcome(&link).unwrap().code(), Some(42));
     let mut rest = Vec::new();
-    (&link).read_to_end(&mut rest).unwrap();
-    assert!(stop_pending(&link, parent), "la fine resta visibile dopo la lettura");
+    guard_side.read_to_end(&mut rest).unwrap();
+    assert!(rest.is_empty(), "risposta di fine normale dopo «Ferma»");
+
+    let (socket, mut guard_side) = UnixStream::pair().unwrap();
+    let link = Link::new(socket);
+    guard_side.write_all(&status).unwrap();
+    assert_eq!(outcome(&link).unwrap().code(), Some(42));
+    link.stop();
+    let mut answer = [0; 1];
+    guard_side.read_exact(&mut answer).unwrap();
+    assert_eq!(answer[0], FINISHED);
+    guard_side.set_nonblocking(true).unwrap();
+    assert_eq!(guard_side.read(&mut answer).unwrap_err().kind(), io::ErrorKind::WouldBlock, "lo stdin non deve chiudersi");
 }
 
 /// I discendenti si trovano anche fuori dal gruppo e si riconoscono dall'istante di avvio.

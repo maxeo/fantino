@@ -54,6 +54,9 @@ const SQUARE = '<svg width="16" height="16" viewBox="0 0 16 16"><rect x="3.5" y=
 
 /** Compilazioni in corso, per percorso del progetto. */
 const running = new Map<string, Run>();
+/** Chiusure confermate e non ancora finite (REQ-319): i progetti, o tutti per la finestra. Lì non parte più nulla. */
+const closing: (string[] | undefined)[] = [];
+const isClosing = (project: string) => closing.some((c) => !c || c.includes(project));
 let requests = 0;
 /** Ultima apertura chiesta da un errore o da un collegamento: una risposta più vecchia non sposta nulla. */
 let opening = 0;
@@ -180,7 +183,7 @@ async function compile(): Promise<void> {
  * compilazione è riuscita dà il framework compilato, vuoto per «Compila»; altrimenti niente. */
 export async function build(r: Repo, path: string, framework?: string): Promise<string | undefined> {
   const { root, name, path: project } = r.project;
-  if (running.has(project)) return undefined;
+  if (running.has(project) || isClosing(project)) return undefined;
   let end = () => {};
   const run: Run = { name, root, started: Date.now(), done: new Promise((ok) => (end = ok)), id: ++requests, stopped: false };
   running.set(project, run);
@@ -333,17 +336,29 @@ export async function runGuard(projects?: string[]): Promise<boolean> {
     ...list.map(([, r]) => `Nel progetto ${r.name} è in corso una compilazione`),
     ...apps.filter((a) => !a.building || !running.has(a.project)).map((a) => `Nel progetto ${a.name} è avviata ${a.config}`),
   ];
-  if (!items.length) return true;
+  if (!items.length) {
+    closing.push(projects);
+    return true;
+  }
   const ok = projects?.length === 1 && items.length === 1
     ? await confirm({ title: items[0], ok: "Ferma e chiudi" })
     : await confirm({ title: "Compilazioni e app in corso", groups: [{ items }], ok: "Ferma e chiudi" });
   if (!ok) return false;
-  for (const [project, r] of list) {
+  // Da qui non parte più nulla nei progetti da chiudere, finché la chiusura non finisce (`closed`). Si rivaluta ciò che
+  // è in corso: mentre la conferma era aperta un avvio può aver cominciato a compilare.
+  closing.push(projects);
+  const stopping = Promise.all(hooks.apps().filter((a) => mine(a.project)).map((a) => hooks.stop(a.project)));
+  for (const [project, r] of [...running].filter(([p]) => mine(p))) {
     r.stopped = true;
     void buildStop(project, r.id);
     await r.done;
   }
   // Se un'app non si ferma il progetto resta aperto (REQ-359): il motivo è già nel riquadro di avviso.
-  const stopped = await Promise.all(apps.map((a) => hooks.stop(a.project)));
-  return stopped.every(Boolean);
+  return (await stopping).every(Boolean);
+}
+
+/** Chiusura di progetti o della finestra che passa da `runGuard`: finché dura, dopo la conferma, nei progetti da
+ * chiudere non partono compilazioni né app; alla fine, riuscita o no, si può di nuovo compilare e avviare. */
+export function closingRuns<T>(work: () => Promise<T>): Promise<T> {
+  return work().finally(() => { closing.length = 0; });
 }
