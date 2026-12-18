@@ -1,6 +1,6 @@
 // Salvataggio automatico e controllo del disco. Il core rifiuta di scrivere su una versione mai letta.
 import type { Text } from "@codemirror/state";
-import { fileVersion, readDoc, saveFile } from "../api";
+import { fileStamp, fileVersion, readDoc, saveFile } from "../api";
 import type { Editor } from "../editor/editor";
 import type { FileTab } from "./tab";
 
@@ -87,8 +87,16 @@ export class Saver {
   check(tab: FileTab): Promise<void> {
     return this.run(tab, async () => {
       if (!tab.loaded) return;
-      const now = await fileVersion(tab.root, tab.path).catch(() => undefined);
+      const now = await (tab.binary ? fileStamp : fileVersion)(tab.root, tab.path).catch(() => undefined);
       if (now === undefined) return;
+      if (tab.binary) {
+        if (now === null) this.gone(tab);
+        else if (now !== tab.version) {
+          tab.version = now;
+          this.editor.info.refresh(tab.root, tab.path);
+        }
+        return;
+      }
       const p = tab.problem;
       if (now === null) {
         if (!this.dirty(tab)) this.gone(tab);

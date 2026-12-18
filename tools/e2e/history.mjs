@@ -221,7 +221,8 @@ await launchApp({ ...run, repo }, async ({ js, until, key, type, cdp, shot }) =>
   await js(`line("Aggiunta la cassa").click()`);
   await until(`!!fileRow("logo.bin")`);
   await js(`fileRow("logo.bin").click()`);
-  await eq("REQ-266 file binario", `say()`, "logo.bin: file binario");
+  await until(`!!document.querySelector("#infopane .info-card dl")`);
+  await eq("REQ-165 REQ-266 file binario aggiunto: solo la versione del commit", `[...document.querySelectorAll("#infopane .info-title")].map((e) => e.textContent).join()`, `Commit ${(await js(`document.querySelector("#infopane .info-title").textContent`)).slice(7)}`);
   await js(`context(fileRow("Vecchia.cs"))`);
   await until(`menu()[0].endsWith("(no)")`);
   await eq("REQ-266 file che non esiste più", `menu()`, ["Confronta con il file attuale (no)", "Apri il file (no)", "Mostra cronologia"]);

@@ -29,6 +29,8 @@ pub enum ReadError {
     Binary,
     Large { size: u64 },
     Io { message: String },
+    /// Il file c'è ma non si riesce a leggerlo, per esempio per l'accesso negato (REQ-103).
+    Unreadable { message: String },
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -52,12 +54,19 @@ pub(crate) fn version_of(path: &Path, bytes: &[u8]) -> String {
 
 pub fn read(root: &Path, rel: &str, large: bool) -> Result<Doc, ReadError> {
     let io = |e: io::Error| ReadError::Io { message: message(&e) };
+    let unreadable = |e: io::Error| ReadError::Unreadable { message: message(&e) };
     let path = fs::canonicalize(resolve(root, rel).map_err(io)?).map_err(io)?;
     let meta = fs::metadata(&path).map_err(io)?;
     if meta.len() > LARGE && !large {
+        // Un file binario non si apre come testo a qualunque dimensione: non serve chiedere (REQ-103).
+        let mut head = Vec::new();
+        io::Read::read_to_end(&mut io::Read::take(fs::File::open(&path).map_err(unreadable)?, 8192), &mut head).map_err(unreadable)?;
+        if !matches!(text::decode(&head), Decoded::Text { .. }) {
+            return Err(ReadError::Binary);
+        }
         return Err(ReadError::Large { size: meta.len() });
     }
-    let bytes = fs::read(&path).map_err(io)?;
+    let bytes = fs::read(&path).map_err(unreadable)?;
     if bytes.len() as u64 > LARGE && !large {
         return Err(ReadError::Large { size: bytes.len() as u64 });
     }

@@ -146,6 +146,11 @@ fn rejects_binaries_and_asks_before_large_files() {
     assert_eq!(read(&d, "big.txt", false).unwrap_err(), ReadError::Large { size: LARGE + 1 });
     let doc = read(&d, "big.txt", true).unwrap();
     assert!(doc.readonly);
+    // Un binario grande è binario e basta: non si chiede se aprirlo.
+    let mut binary = big;
+    binary[10] = 0;
+    write(d.join("big.bin"), &binary).unwrap();
+    assert_eq!(read(&d, "big.bin", false).unwrap_err(), ReadError::Binary);
     assert!(read(&d, "manca.txt", false).is_err());
     remove_dir_all(&d).unwrap();
 }

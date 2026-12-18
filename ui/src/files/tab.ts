@@ -3,6 +3,7 @@ import type { EditorSelection, Text } from "@codemirror/state";
 import { type Change, type Format, type Recent, commitTexts, committedText, readFile } from "../api";
 import type { Scroll, Stash } from "../editor/editor";
 import type { Sides } from "../editor/split";
+import type { InfoSide } from "./info";
 import { short } from "../history/api";
 
 /** Perché il testo della scheda non è salvato. */
@@ -32,6 +33,8 @@ export interface FileTab extends Common {
   readonly: boolean;
   /** Motivo della sola lettura che non dipende dal disco, per esempio un file molto grande. */
   note?: string;
+  /** Perché il file non si mostra come testo: la scheda ha le sue informazioni e nessun testo (REQ-103). */
+  binary?: string;
   problem?: Problem;
   /** Le operazioni sul disco di una scheda vanno una dopo l'altra. */
   queue: Promise<unknown>;
@@ -63,7 +66,7 @@ export interface Session { project: Recent; tabs: Tab[]; active?: Tab; closed: C
 export const fileTabs = (s: Session) => s.tabs.filter((t): t is FileTab => t.kind === "file");
 
 /** Testo che si modifica nella scheda. */
-export const textOf = (t: Tab | undefined) => (t?.kind === "diff" ? t.file : t);
+export const textOf = (t: Tab | undefined) => (t?.kind === "diff" ? t.file : t?.binary ? undefined : t);
 
 /** Testi del progetto da salvare: quelli delle schede dei file e del confronto. */
 export const texts = (s: Session) => [...new Set(s.tabs.map(textOf).filter((t) => !!t))];
@@ -80,6 +83,17 @@ export async function readSides({ root, path, change: c, commit }: DiffTab): Pro
   const after = c.kind === "deleted" ? null : await readFile(root, path, true);
   const before = c.kind === "added" ? null : await committedText(root, c.oldPath ?? path);
   return { path, before: { title: `Ultimo commit${c.oldPath ? ` - ${c.oldPath}` : ""}`, text: before }, after: { title: "Su disco", text: after } };
+}
+
+/** Versioni di un file binario nel confronto (REQ-165), come i lati di `readSides`; manca quella che non c'è. */
+export function infoSides({ root, path, change: c, commit }: DiffTab): InfoSide[] {
+  const before = c.kind === "added" ? [] : [{ root, path: c.oldPath ?? path }];
+  if (commit?.disk) return [...(c.kind === "deleted" ? [] : [{ root, path: c.path, rev: commit.hash, title: `Commit ${short(commit.hash)}` }]), { root, path, title: "Su disco" }];
+  if (commit) {
+    const after = c.kind === "deleted" ? [] : [{ root, path, rev: commit.hash, title: `Commit ${short(commit.hash)}` }];
+    return [...before.map((b) => ({ ...b, rev: commit.parent, title: `Commit ${short(commit.parent)}` })), ...after];
+  }
+  return [...before.map((b) => ({ ...b, rev: "HEAD", title: "Ultimo commit" })), ...(c.kind === "deleted" ? [] : [{ root, path, title: "Su disco" }])];
 }
 
 export const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);

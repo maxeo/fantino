@@ -4,7 +4,7 @@ import { DiffMode } from "../editor/diffmode";
 import { type Editor, toStash } from "../editor/editor";
 import { type Sides, lf } from "../editor/split";
 import type { Saver } from "./saver";
-import { type DiffTab, type FileTab, type Tab, fileName, newFile, readSides } from "./tab";
+import { type DiffTab, type FileTab, type Tab, fileName, infoSides, newFile, readSides } from "./tab";
 
 export interface DiffEvents {
   mounted: () => Tab | undefined;
@@ -46,6 +46,18 @@ export class DiffPane {
   /** Mostra il confronto; con `refresh` lo ridisegna solo se è cambiato. */
   async show(t: DiffTab, refresh = false): Promise<boolean> {
     const request = ++this.request;
+    // Un file binario non ha testo da confrontare: al suo posto le informazioni delle due versioni (REQ-165).
+    if (t.change.added === null) {
+      if (this.on.mounted() === t) {
+        if (refresh) void this.editor.info.show(infoSides(t));
+        return true;
+      }
+      this.shown = undefined;
+      t.file = undefined;
+      this.editor.showInfo(infoSides(t));
+      this.on.mount(t);
+      return true;
+    }
     try {
       if (refresh && t.file) await this.saver.check(t.file);
       const sides = await readSides(t);

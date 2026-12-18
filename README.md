@@ -19,6 +19,7 @@ Nasce per chi trova troppo pesante un IDE completo quando deve solo consultare i
 - Ricerca in tutti i file con `Ctrl+Shift+F`, anche di blocchi su più righe, con anteprima; ricerca dei file per nome con `Ctrl+Shift+N`
 - Colorazione di JavaScript, TypeScript, HTML, CSS, JSON, XML, Python, Rust, Go, C, C++, C#, Java, PHP, SQL, shell e molti altri linguaggi, ognuno caricato solo quando serve; tema scuro
 - Anteprima dei file Markdown
+- Per i file che non sono testo, una scheda con le loro informazioni: versione e icona dei programmi, dimensioni delle immagini, dati dei certificati, contenuto degli archivi e dei pacchetti NuGet
 - File modificati rispetto all'ultimo commit, raggruppati per cartella o in un elenco unico, con righe aggiunte e tolte, confronto unificato o affiancato, in cui si può anche scrivere, e scarto delle modifiche di un file; stessi colori e numeri nell'albero
 - Cronologia dei commit (`Alt+9`), anche di un file, di più elementi o delle sole righe selezionate, con ricerca e differenze di ogni commit
 - Blame di Git accanto alle righe
@@ -32,7 +33,7 @@ Come si usa: [guida](docs/ux/guida.md).
 
 ## Cosa manca
 
-Mancano alcuni [requisiti](docs/spec/srs.md) della prima fase, segnati «(da fare)», come le informazioni sui file che non sono testo. Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
+I [requisiti](docs/spec/srs.md) della prima fase sono tutti fatti. Dopo verranno compilazione, avvio e debug, comandi per gli agenti, NuGet e salto alla definizione. L'ordine previsto è nel [piano](docs/piano.md).
 
 ## Piattaforme
 

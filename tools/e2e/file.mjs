@@ -119,8 +119,13 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   try {
     await new Promise((ok, fail) => { lock.stdout.once("data", ok); lock.once("exit", () => fail(Error("blocco non riuscito"))); });
     await js(`t.open("bloccato.txt")`);
-    await until(`document.getElementById("status").textContent.includes("bloccato.txt")`);
-    check("REQ-107 file bloccato, motivo e scheda precedente", (await status()).includes("bloccato da") && await js(`t.active() === "Ordini.cs" && !t.tabs().includes("bloccato.txt")`));
+    await until(`t.active() === "bloccato.txt" && !!document.querySelector("#infopane .info-reason")`);
+    const reason = await text("#infopane .info-reason");
+    check("REQ-107 REQ-103 file bloccato: scheda con il motivo", reason.startsWith("bloccato.txt non si può aprire come testo:") && reason.includes("bloccato da"), reason);
+    await until(`!!document.querySelector("#infopane dl")`);
+    check("REQ-189 file bloccato: dimensione e tipo", (await text("#infopane dl")).includes("Dimensione9 byte") && (await text("#infopane dl")).includes("TipoFile TXT"), await text("#infopane dl"));
+    await js(`[...document.querySelectorAll(".ftab")].find((e) => e.querySelector(".name").textContent === "bloccato.txt").querySelector(".x").click()`);
+    await until(`t.active() === "Ordini.cs"`);
   } finally { lock.stdin.end("\n"); }
 
   await js(`t.row("lungo.txt").click()`);
@@ -237,8 +242,14 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   // REQ-103: binario
   await js(`t.open("dati.bin")`);
   await sleep(500);
-  check("REQ-103 il binario non apre schede", !(await js(`t.tabs()`)).includes("dati.bin") && (await status()).includes("file binario"), await status());
-  check("REQ-103 resta la scheda di prima", (await js(`t.active()`)) === "sola-lettura.txt");
+  await until(`t.active() === "dati.bin" && !!document.querySelector("#infopane dl")`);
+  check("REQ-103 il binario si apre nella sua scheda con le informazioni", (await text("#infopane .info-reason")) === "dati.bin non si può aprire come testo: file binario" && await js(`document.getElementById("content").classList.contains("info")`));
+  const infoText = await text("#infopane dl");
+  check("REQ-189 nome, dimensione e tipo", ["Nomedati.bin", "Dimensione5 byte", "TipoFile BIN"].every((s) => infoText.includes(s)), infoText);
+  check("REQ-189 i pulsanti del file", JSON.stringify(await js(`[...document.querySelectorAll("#infopane .info-actions button")].map((b) => b.textContent)`)) === JSON.stringify(["Apri con il programma predefinito", "Mostra nella cartella"]));
+  await js(`[...document.querySelectorAll(".ftab")].find((e) => e.querySelector(".name").textContent === "dati.bin").querySelector(".x").click()`);
+  await until(`t.active() === "sola-lettura.txt"`);
+  check("REQ-103 chiusa la scheda torna il testo", await js(`!document.getElementById("content").classList.contains("info")`));
 
   // REQ-106: Windows-1252 e carattere non rappresentabile
   await js(`t.open("note-1252.txt")`);

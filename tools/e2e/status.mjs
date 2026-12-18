@@ -76,8 +76,9 @@ async function steps({ js, click, until, key, type, cdp }) {
   await click('[data-view="changes"]');
   await until('qs("#tree .change[title$=\'B.bin\']")');
   await js('qs("#tree .change[title$=\'B.bin\']").click()');
-  assert.ok(await js('!qs(".ftab") && qs("#status").textContent.includes("file binario")'));
-  console.log("OK REQ-165 nessun confronto aperto per il binario");
+  await until('qs("#infopane .info-card dl")');
+  assert.deepEqual(await js('[...document.querySelectorAll("#infopane .info-title")].map((e) => e.textContent)'), ["Su disco"]);
+  console.log("OK REQ-165 il binario mostra le informazioni delle due versioni");
   await click('[data-view="folders"]');
   await click("#btn-filter");
   await type("interno");

@@ -1,14 +1,19 @@
-//! Apertura di un sito nel browser predefinito del sistema, senza passare da una shell.
+//! Apertura di un sito nel browser predefinito del sistema, o di un file con il suo programma, senza passare da una shell.
 use fantino_core::preview::check_url;
 
 /// Apre solo `http`, `https` e `mailto` (REQ-126); qualsiasi altro indirizzo viene rifiutato.
 pub fn open(url: &str) -> Result<(), String> {
     check_url(url)?;
-    system_open(url)
+    system_open(url, "il browser non si è aperto")
+}
+
+/// Apre un file con il programma predefinito per il suo tipo (REQ-189).
+pub fn open_file(path: &std::path::Path) -> Result<(), String> {
+    system_open(&path.to_string_lossy(), "il file non si è aperto")
 }
 
 #[cfg(windows)]
-fn system_open(url: &str) -> Result<(), String> {
+fn system_open(url: &str, fail: &'static str) -> Result<(), String> {
     use std::ffi::c_void;
     #[link(name = "shell32")]
     unsafe extern "system" {
@@ -29,15 +34,15 @@ fn system_open(url: &str) -> Result<(), String> {
         if com >= 0 {
             unsafe { CoUninitialize() };
         }
-        if r > 32 { Ok(()) } else { Err(format!("il browser non si è aperto (codice {r})")) }
+        if r > 32 { Ok(()) } else { Err(format!("{fail} (codice {r})")) }
     })
     .join()
-    .map_err(|_| "il browser non si è aperto".to_string())?
+    .map_err(|_| fail.to_string())?
 }
 
 #[cfg(not(windows))]
-fn system_open(url: &str) -> Result<(), String> {
-    let mut child = std::process::Command::new("xdg-open").arg(url).spawn().map_err(|e| format!("il browser non si è aperto: {}", fantino_core::document::message(&e)))?;
+fn system_open(url: &str, fail: &str) -> Result<(), String> {
+    let mut child = std::process::Command::new("xdg-open").arg(url).spawn().map_err(|e| format!("{fail}: {}", fantino_core::document::message(&e)))?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }

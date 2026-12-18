@@ -3,6 +3,7 @@
 import { type Change, type Commit, commitFiles, commitTexts } from "../api";
 import { FILE_ROW, commitFileRow } from "../changes/filerow";
 import { Viewer } from "../editor/viewer";
+import { type InfoSide, InfoView } from "../files/info";
 import { Rows } from "../explorer/rows";
 import { dayTime } from "./column";
 
@@ -29,6 +30,7 @@ export async function showCommit(root: string, c: Commit): Promise<void> {
   document.body.append(dialog);
 
   let viewer: Viewer | undefined;
+  let infos: InfoView | undefined;
   let selected: Change | undefined;
   let request = 0;
   const rows = new Rows<Change>(list, FILE_ROW, (ch) => {
@@ -47,7 +49,17 @@ export async function showCommit(root: string, c: Commit): Promise<void> {
       note.textContent = text;
       diff.replaceChildren(note);
     };
-    if (ch.added === null) return say(`${ch.path}: file binario`);
+    infos?.clear();
+    if (ch.added === null) {
+      // Per un file binario le informazioni delle due versioni (REQ-165).
+      say("");
+      infos ??= new InfoView(Object.assign(document.createElement("div"), { className: "infoview" }), say);
+      diff.replaceChildren(infos.box);
+      const sides: InfoSide[] = [];
+      if (ch.kind !== "added") sides.push({ root, path: ch.oldPath ?? ch.path, rev: `${c.hash}^`, title: "Prima del commit" });
+      if (ch.kind !== "deleted") sides.push({ root, path: ch.path, rev: c.hash, title: "Nel commit" });
+      return infos.show(sides);
+    }
     try {
       const [before, after] = await commitTexts(root, c.hash, ch);
       if (id !== request || !dialog.open) return;
@@ -63,6 +75,7 @@ export async function showCommit(root: string, c: Commit): Promise<void> {
 
   dialog.addEventListener("close", () => {
     request++;
+    infos?.clear();
     viewer?.destroy();
     dialog.remove();
   });

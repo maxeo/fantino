@@ -153,7 +153,10 @@ scrivi il percorso completo dell'eseguibile, oppure aggiungi la sua cartella al 
 - Se le schede non entrano nella riga, scorri con la rotella oppure usa «⌄» a destra per vedere tutti i file aperti.
 - Un lucchetto accanto al nome indica un file in sola lettura. Passa il mouse sul lucchetto per vedere il motivo.
 - Un file più grande di 10 MB chiede conferma prima di aprirsi e si apre in sola lettura.
-- Un file binario non si apre: la barra di stato dice «...: file binario».
+- Un file binario, o che non si riesce a leggere, si apre in una scheda con le sue informazioni al posto del testo:
+  dimensione, date, tipo e, secondo il tipo, versione e icona di un programma, l'immagine, i dati di un certificato o
+  il contenuto di un archivio. Da lì puoi aprirlo con il suo programma o mostrarlo nella cartella. Nella vista Modifiche
+  un clic su un file binario mostra affiancate le informazioni dell'ultimo commit e del file su disco.
 
 ### Il salvataggio automatico
 

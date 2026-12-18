@@ -184,7 +184,6 @@ export class HistoryPanel {
   private async diff(d: Details, c: Change, disk = false, line?: number): Promise<void> {
     const root = this.on.root();
     if (!root) return;
-    if (c.added === null) return this.on.status(`${c.path}: file binario`);
     await this.on.openDiff(root, c, { hash: d.hash, parent: d.parents[0] ?? "", disk }, line);
   }
 

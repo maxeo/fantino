@@ -317,8 +317,7 @@ export class ChangesList {
     this.restoreTop = undefined;
     this.selected = id(l);
     this.rows.redraw();
-    if (l.kind === "file" && l.change.added === null) this.on.status(l.change.path + ": file binario");
-    else if (l.kind === "file") this.on.open(l.root, l.change);
+    if (l.kind === "file") this.on.open(l.root, l.change);
     else if (l.kind === "folder") this.toggleFolder(l);
     else this.toggle(l.other);
   }

@@ -11,6 +11,8 @@ ignore = "0.4.35"
 regex-syntax = "0.8"
 serde = { version = "1", features = ["derive"] }
 roxmltree = "0.21.3"
+# Il .nuspec di un pacchetto NuGet e i caratteri WOFF sono compressi (REQ-189).
+miniz_oxide = "0.8"
 serde_json = "1.0.157"
 
 # Rinomina che non sostituisce mai un file esistente (REQ-289) e proprietario del Cestino.

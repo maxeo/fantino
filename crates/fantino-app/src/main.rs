@@ -10,6 +10,7 @@ mod unlock;
 mod entryops;
 mod gitops;
 mod historyops;
+mod infoops;
 mod icon;
 mod instance;
 mod memory;
@@ -317,7 +318,8 @@ fn main() {
             preview_link, read_image, open_url, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
             gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard_plan, gitops::git_discard,
             gitops::git_cancel, gitops::git_answer,
-            entryops::entry_create, entryops::entry_relocate, entryops::entry_count, entryops::entry_remove
+            entryops::entry_create, entryops::entry_relocate, entryops::entry_count, entryops::entry_remove,
+            infoops::file_info, infoops::file_picture, infoops::file_stamp, infoops::open_with_default
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

@@ -9,7 +9,7 @@ import { type MenuItem, addMenu } from "../menu/context";
 import { DiffPane } from "./diff";
 import { checkOpen, deletionConsent, follow, prepareDiscard } from "./follow";
 import { leaveProjects, leaveWindow, savedText } from "./leaving";
-import { loadTab } from "./load";
+import { loadTab, mountFile } from "./load";
 import { drawNotice } from "./notice";
 import { Saver } from "./saver";
 import { storeTabs, storedTabs } from "./stored";
@@ -44,7 +44,7 @@ export class Files {
     this.editor = new Editor(el("editor"), () => this.typed(), () => {
       const t = textOf(this.mounted);
       on.status(t ? readonlyReason(t) : "File in sola lettura");
-    });
+    }, on.status);
     this.saver = new Saver(this.editor, (t) => { if (this.s && texts(this.s).includes(t)) this.draw(); }, (t) => this.drop(t));
     this.diff = new DiffPane(this.editor, this.saver, {
       mounted: () => this.mounted, wanted: (t) => this.wanted === t && this.s?.active === t,
@@ -177,8 +177,7 @@ export class Files {
         return;
       }
       if (this.mounted === t || this.wanted !== t || this.s !== s || !s.tabs.includes(t)) return;
-      this.editor.showFile(t.path, t.stash!, t.readonly || !!t.missing, t.scroll);
-      Object.assign(t, { live: true, stash: undefined });
+      mountFile(this.editor, t);
       this.mounted = t;
       if (line) this.editor.goTo(line, endLine);
       // Il file può essere cambiato mentre la scheda non era mostrata.

@@ -782,6 +782,7 @@ dependencies = [
  "grep-searcher",
  "ignore",
  "libc",
+ "miniz_oxide 0.8.9",
  "regex-syntax",
  "roxmltree",
  "serde",

@@ -28,7 +28,7 @@ export type GitError = { kind: "missing" } | { kind: "notRepo" } | { kind: "fail
 /** Come è scritto un file su disco: codifica e fine riga più frequente. */
 export interface Format { encoding: string; bom: boolean; eol: string }
 export interface Doc { text: string; version: string; format: Format; readonly: boolean; note: string | null }
-export type ReadError = { kind: "binary" } | { kind: "large"; size: number } | { kind: "io"; message: string };
+export type ReadError = { kind: "binary" } | { kind: "large"; size: number } | { kind: "io"; message: string } | { kind: "unreadable"; message: string };
 export type Saved = { kind: "saved"; version: string } | { kind: "changed"; version: string } | { kind: "deleted" };
 
 export const readDoc = (root: string, path: string, large = false) => invoke<Doc>("read_doc", { root, path, large });
@@ -38,6 +38,16 @@ export const filesExist = (root: string, paths: string[]) => invoke<boolean[]>("
 export const saveFile = (root: string, path: string, text: string, base: string | null, format: Format) =>
   invoke<Saved>("save_file", { root, path, text, base, format });
 export const showInFolder = (root: string, path: string) => invoke<void>("show_in_folder", { root, path });
+
+/** Informazioni su un file che non si mostra come testo (REQ-189); `rev`: la sua versione in un commit. */
+export interface FileInfo {
+  kind: string; size: number; created: number | null; modified: number | null; readonly: boolean;
+  rows: { label: string; value: string }[]; picture: string | null;
+}
+export const fileInfo = (root: string, path: string, rev?: string) => invoke<FileInfo>("file_info", { root, path, rev });
+export const filePicture = (root: string, path: string, rev?: string) => invoke<ArrayBuffer>("file_picture", { root, path, rev });
+export const fileStamp = (root: string, path: string) => invoke<string | null>("file_stamp", { root, path });
+export const openWithDefault = (root: string, path: string) => invoke<void>("open_with_default", { root, path });
 
 /** Commit di una riga del blame: `time` in secondi, data dell'autore. */
 export interface Commit { hash: string; author: string; time: number; message: string }

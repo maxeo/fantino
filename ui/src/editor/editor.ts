@@ -5,6 +5,7 @@ import { defaultKeymap, history, historyField, redo, undo } from "@codemirror/co
 import { searchKeymap } from "@codemirror/search";
 import { unifiedMergeView } from "@codemirror/merge";
 import { el } from "../api";
+import { type InfoSide, InfoView } from "../files/info";
 import { common, goTo, multiCursor, theme } from "./setup";
 import { completion } from "./complete";
 import { find, openFind } from "./find";
@@ -42,13 +43,18 @@ export class Editor {
   readonly view: EditorView;
   private readonly lock = new Compartment();
   private readonly split: Split;
+  /** Informazioni al posto del testo, per i file che non si mostrano come testo. */
+  readonly info: InfoView;
 
-  constructor(parent: HTMLElement, private typed: () => void, private blocked: () => void) {
+  constructor(parent: HTMLElement, private typed: () => void, private blocked: () => void, status: (text: string) => void) {
     this.view = new EditorView({ parent });
     const box = document.createElement("div");
     box.id = "split";
-    parent.parentElement!.append(box);
+    const pane = document.createElement("div");
+    pane.id = "infopane";
+    parent.parentElement!.append(box, pane);
     this.split = new Split(box, (path) => [common(path), keys, find, multiCursor]);
+    this.info = new InfoView(pane, status);
     this.clear();
   }
 
@@ -98,6 +104,7 @@ export class Editor {
 
   /** Confronto in un unico testo o affiancato; senza `edit` è in sola lettura. */
   showDiff(s: Sides, split: boolean, scroll?: Scroll, edit?: Editable): void {
+    this.hideInfo();
     const text = edit && this.writable(s.path, edit);
     if (split) {
       if (!this.split.view) this.clear();
@@ -178,8 +185,21 @@ export class Editor {
     else this.view.focus();
   }
 
+  /** Informazioni del file, o delle sue due versioni, al posto del testo; l'editor resta vuoto. */
+  showInfo(sides: InfoSide[]): void {
+    this.clear();
+    el("content").classList.add("info");
+    void this.info.show(sides);
+  }
+
+  private hideInfo(): void {
+    el("content").classList.remove("info");
+    this.info.clear();
+  }
+
   /** Torna il testo unico. */
   private single(): void {
+    this.hideInfo();
     el("content").classList.remove("split");
     this.split.clear();
   }
