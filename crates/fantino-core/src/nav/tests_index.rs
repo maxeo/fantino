@@ -133,6 +133,7 @@ fn bursts_of_changes() {
     for i in 0..1000u64 {
         th.touch(&format!("F{i}.cs"), ms(i / 2));
         assert!(th.due(ms(i / 2)).is_empty());
+        assert_eq!(th.burst(), i >= 200, "oltre 200 file si chiede la scansione completa");
     }
     assert!(th.due(ms(700)).is_empty());
     assert_eq!(th.due(ms(1000)).len(), 1000);
@@ -171,4 +172,49 @@ fn nested_projects() {
     assert_eq!(prune(&data, std::slice::from_ref(&inner_dir)), 1);
     assert!(!d1.exists() && d2.exists());
     let _ = std::fs::remove_dir_all(data);
+}
+
+/// REQ-515, REQ-516: con `\r\n` e caratteri di più byte le posizioni sono le stesse dal disco e dal testo `\n` di una
+/// scheda, e un byte fuori posto dà un risultato assente invece di un panic.
+#[test]
+fn crlf_and_multibyte_text() {
+    let src = "namespace N;\r\nclass Èta { public int Età; }\r\nclass Uso { int F(Èta x) => x.Età; }\r\n";
+    let p = sample_project("crlf", &[("N.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />"), ("Uso.cs", src)]);
+    let lf = src.replace("\r\n", "\n");
+    let use_line = lf.lines().nth(2).unwrap();
+    let column = use_line[..use_line.find("x.Età").unwrap() + 2].encode_utf16().count() as u32 + 1;
+    let decl_line = lf.lines().nth(1).unwrap();
+    let decl_column = decl_line[..decl_line.find("Età;").unwrap()].encode_utf16().count() as u32 + 1;
+    let tab = HashMap::from([("Uso.cs".to_string(), lf.clone())]);
+    let crlf_tab = HashMap::from([("Uso.cs".to_string(), src.to_string())]);
+    for unsaved in [HashMap::new(), tab, crlf_tab] {
+        match p.idx.declaration("Uso.cs", 3, column, &unsaved) {
+            super::Lookup::Found { targets, certain: true, .. } => {
+                let t = &targets[0];
+                assert_eq!((t.line, t.column, t.len, t.text.as_str()), (2, decl_column, 3, "class Èta { public int Età; }"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(super::result::line_col("aÈb", 2), None);
+}
+
+/// REQ-535: l'esclusione la decide il file su disco, non la lunghezza del testo della scheda.
+#[test]
+fn exclusion_follows_the_file_on_disk() {
+    let big = format!("namespace N;\nclass Grande {{ int X; int F() => X; }}\n//{}\n", "x".repeat(super::file::MAX_SIZE as usize));
+    let p = sample_project("esclusione", &[
+        ("N.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />"),
+        ("Grande.cs", &big),
+        ("Piccolo.cs", "namespace N;\nclass Piccolo { int X; int F() => X; }\n"),
+    ]);
+    let column = "class Grande { int X; int F() => ".encode_utf16().count() as u32 + 1;
+    // Su disco oltre il limite: il testo corto della scheda non lo fa rientrare.
+    let tab = HashMap::from([("Grande.cs".to_string(), "namespace N;\nclass Grande { int X; int F() => X; }\n".to_string())]);
+    assert_eq!(super::tests_util::brief(&p.idx.declaration("Grande.cs", 2, column, &tab)), "nessuno: File troppo grande per la navigazione");
+    // Su disco piccolo: la scheda vale anche se il suo testo supera il limite.
+    let long = big.replace("Grande", "Piccolo");
+    let tab = HashMap::from([("Piccolo.cs".to_string(), long)]);
+    let column = "class Piccolo { int X; int F() => ".encode_utf16().count() as u32 + 1;
+    assert_eq!(super::tests_util::brief(&p.idx.declaration("Piccolo.cs", 2, column, &tab)), "certo Piccolo.cs:2 Field");
 }

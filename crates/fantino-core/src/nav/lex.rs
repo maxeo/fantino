@@ -345,8 +345,8 @@ impl<'a> Lexer<'a> {
         let s = self.pos;
         let quotes = after.bytes().take_while(|&b| b == b'"').count();
         self.pos += r.len() - after.len();
-        if quotes >= 3 {
-            // Stringa raw: si chiude con lo stesso numero di virgolette.
+        if quotes >= 3 && !verbatim {
+            // Stringa raw, mai con `@`: `@"""a"` è verbatim e comincia con una virgoletta raddoppiata.
             self.pos += quotes;
             if dollars > 0 {
                 self.stack.push(Frame::Interp { quotes, verbatim: true, dollars });

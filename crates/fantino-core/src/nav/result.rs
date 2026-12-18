@@ -47,6 +47,18 @@ impl Lookup {
     pub fn none(m: impl Into<String>) -> Lookup {
         Lookup::None { message: m.into() }
     }
+
+    /// Scarta i risultati che non si sono potuti collocare nel testo (riga 0); se non resta nulla l'esito è assente.
+    pub(crate) fn checked(self, absent: impl FnOnce() -> String) -> Lookup {
+        match self {
+            Lookup::Found { name, certain, reason, mut targets } => {
+                targets.retain(|t| t.line > 0);
+                if targets.is_empty() { Lookup::none(absent()) } else { Lookup::Found { name, certain, reason, targets } }
+            }
+            Lookup::Declaration { target, .. } if target.line == 0 => Lookup::none(absent()),
+            other => other,
+        }
+    }
 }
 
 /// Testi dei file con le righe, letti una volta per richiesta.
@@ -65,8 +77,8 @@ impl<'a> Texts<'a> {
         if let Some(t) = self.cache.borrow().get(path) {
             return t.clone();
         }
-        let t = match self.unsaved.get(path) {
-            Some(t) => Some(t.clone()),
+        let t = match self.unsaved.get(path).filter(|_| self.idx.disk_state(path) == file::State::Ok) {
+            Some(t) => Some(file::lf(t.clone())),
             None => std::fs::read(self.idx.root.join(path)).ok().and_then(|b| file::decode(&b).ok()),
         }
         .map(std::rc::Rc::new);
@@ -75,14 +87,18 @@ impl<'a> Texts<'a> {
     }
 }
 
-/// Riga (da 1), colonna UTF-16 (da 1) e testo della riga di un byte.
-pub(crate) fn line_col(text: &str, pos: usize) -> (u32, u32, &str, usize) {
+/// Riga (da 1), colonna UTF-16 (da 1) e testo della riga di un byte. `None` se il byte non è all'inizio di un carattere,
+/// per esempio con un indice letto da un testo diverso: allora il risultato è assente, non un panic.
+pub(crate) fn line_col(text: &str, pos: usize) -> Option<(u32, u32, &str, usize)> {
     let pos = pos.min(text.len());
+    if !text.is_char_boundary(pos) {
+        return None;
+    }
     let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
     let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
     let line = text[..start].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
     let col = text[start..pos].encode_utf16().count() as u32 + 1;
-    (line, col, text[start..end].trim_end_matches('\r'), pos - start)
+    Some((line, col, text[start..end].trim_end_matches('\r'), pos - start))
 }
 
 /// Byte di una posizione data come riga e colonna UTF-16, da 1.
@@ -101,15 +117,19 @@ pub(crate) fn offset(text: &str, line: u32, column: u32) -> Option<usize> {
     Some(text.len())
 }
 
+/// Risultato su un byte di `path`; con il byte fuori posto la riga è 0 e `Lookup::checked` lo scarta.
 pub(crate) fn target(texts: &Texts, path: &str, pos: u32, name_len: usize, kind: Kind, certain: bool, reason: Option<String>, project: &str, container: String) -> Target {
-    let (line, column, text, len) = match texts.get(path) {
-        Some(t) => {
-            let (l, c, line, at) = line_col(&t, pos as usize);
+    let text = texts.get(path);
+    let found = text.as_deref().map(|t| line_col(t, pos as usize));
+    let (line, column, text, len) = match found {
+        Some(Some((l, c, line, at))) => {
             let end = (at + name_len).min(line.len());
+            let end = if line.is_char_boundary(end) { end } else { at };
             let (ex, mark) = crate::search::excerpt(line, Some(at..end));
-            let len = line.get(at..end).map_or(0, |s| s.encode_utf16().count() as u32);
+            let len = line[at..end].encode_utf16().count() as u32;
             (l, c, (ex, mark), len)
         }
+        Some(None) => (0, 1, (String::new(), None), 0),
         None => (1, 1, (String::new(), None), 0),
     };
     Target { path: path.to_string(), line, column, len, text: text.0, mark: text.1, kind, certain, reason, project: project.to_string(), container }
@@ -138,37 +158,70 @@ impl Resolver<'_> {
         target(texts, &f.path, x.pos, len, x.kind, certain, reason, self.project_name(d.0), self.container(d))
     }
 
-    /// Ordine di REQ-561: certi prima, poi stesso file, stesso progetto, progetti visibili, altri; poi percorso e riga.
-    /// Tra le parti di un tipo prima il file `.razor`, poi quello senza suffisso, poi `.razor.cs` e `.Designer.cs`.
-    pub fn sort_targets(&self, from: u32, targets: &mut [Target]) {
+    /// Posto rispetto al file `from` (REQ-561): stesso file, stesso progetto, progetti visibili, altri.
+    fn place(&self, from: u32, t: &Target) -> u8 {
         let here = &self.idx.files[from as usize];
-        let proj = here.proj;
-        let rank = |t: &Target| {
-            let f = self.idx.file(&t.path);
-            let p = f.map_or(NONE, |f| self.idx.files[f as usize].proj);
-            let place = if t.path == *here.path {
-                0
-            } else if p == proj && p != NONE {
-                1
-            } else if f.is_some_and(|f| self.visible(from).is_none_or(|v| v.binary_search(&self.idx.files[f as usize].proj).is_ok())) {
-                2
-            } else {
-                3
-            };
-            let lower = t.path.to_ascii_lowercase();
-            let suffix = if lower.ends_with(".razor") {
-                0
-            } else if lower.ends_with(".designer.cs") {
-                3
-            } else if lower.ends_with(".razor.cs") {
-                2
-            } else {
-                // Tra i file C# prima quello senza altri punti nel nome: `Ordine.cs` prima di `Ordine.Parte.cs`.
-                10 + lower.rsplit('/').next().unwrap_or("").matches('.').count()
-            };
-            (!t.certain, place, suffix, t.path.clone(), t.line)
+        let f = self.idx.file(&t.path);
+        let p = f.map_or(NONE, |f| self.idx.files[f as usize].proj);
+        if t.path == *here.path {
+            0
+        } else if p == here.proj && p != NONE {
+            1
+        } else if f.is_some_and(|f| self.visible(from).is_none_or(|v| v.binary_search(&self.idx.files[f as usize].proj).is_ok())) {
+            2
+        } else {
+            3
+        }
+    }
+
+    /// Ordine di REQ-561: certi prima, poi stesso file, stesso progetto, progetti visibili, altri; poi percorso e riga.
+    /// `parts[i]` è lo stesso per le parti di uno stesso tipo `partial`: stanno insieme al posto della migliore, e tra
+    /// loro vengono prima il file `.razor`, poi quello senza suffisso, poi `.razor.cs` e `.Designer.cs`.
+    pub fn sort_targets(&self, from: u32, targets: &mut Vec<Target>, parts: &[Option<D>]) {
+        let base: Vec<(bool, u8, String, u32)> = targets.iter().map(|t| (!t.certain, self.place(from, t), t.path.clone(), t.line)).collect();
+        let mut lead: HashMap<D, (bool, u8, String, u32)> = HashMap::new();
+        for (b, g) in base.iter().zip(parts) {
+            if let Some(g) = g {
+                let e = lead.entry(*g).or_insert_with(|| b.clone());
+                if b < e {
+                    *e = b.clone();
+                }
+            }
+        }
+        let mut ranked: Vec<_> = targets
+            .drain(..)
+            .zip(base)
+            .enumerate()
+            .map(|(i, (t, b))| match parts.get(i).copied().flatten() {
+                Some(g) => ((lead[&g].clone(), suffix(&t.path), b), t),
+                None => ((b.clone(), (0, 0), b), t),
+            })
+            .collect();
+        ranked.sort_by(|a, b| a.0.cmp(&b.0));
+        targets.extend(ranked.into_iter().map(|(_, t)| t));
+    }
+
+    /// Le dichiarazioni che sono parti di uno stesso tipo `partial` hanno la stessa chiave (REQ-561).
+    pub fn part_keys(&self, cands: &[D]) -> Vec<Option<D>> {
+        let key = |d: D| {
+            let p = if self.decl(d).kind.is_type() { self.parts(d) } else { vec![] };
+            if p.len() > 1 { p.into_iter().min() } else { None }
         };
-        targets.sort_by_cached_key(rank);
+        cands.iter().map(|&d| key(d)).collect()
+    }
+}
+
+/// Priorità tra le parti di un tipo: `Ordine.cs` prima di `Ordine.Parte.cs`, poi `.razor.cs` e `.Designer.cs`.
+fn suffix(path: &str) -> (u8, usize) {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".razor") {
+        (0, 0)
+    } else if lower.ends_with(".designer.cs") {
+        (3, 0)
+    } else if lower.ends_with(".razor.cs") {
+        (2, 0)
+    } else {
+        (1, lower.rsplit('/').next().unwrap_or("").matches('.').count())
     }
 }
 
@@ -180,7 +233,7 @@ mod tests {
     fn lines_and_columns_in_utf16() {
         let t = "uno\r\ndue è😀x\n";
         let p = t.find('x').unwrap();
-        let (l, c, line, at) = line_col(t, p);
+        let (l, c, line, at) = line_col(t, p).unwrap();
         assert_eq!((l, c, line, at), (2, 8, "due è😀x", p - 5));
         assert_eq!(offset(t, 2, 8), Some(p));
         assert_eq!(offset(t, 1, 1), Some(0));

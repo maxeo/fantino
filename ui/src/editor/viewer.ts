@@ -1,4 +1,4 @@
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap } from "@codemirror/commands";
 import { unifiedMergeView } from "@codemirror/merge";
@@ -12,8 +12,8 @@ export class Viewer {
     this.view = new EditorView({ parent });
   }
 
-  show(path: string, text: string, line?: number, endLine = line): void {
-    this.view.setState(EditorState.create({ doc: text, extensions: [common(path), EditorState.readOnly.of(true), keymap.of(defaultKeymap)] }));
+  show(path: string, text: string, line?: number, endLine = line, extra: Extension = []): void {
+    this.view.setState(EditorState.create({ doc: text, extensions: [common(path), multiCursor, EditorState.readOnly.of(true), keymap.of(defaultKeymap), extra] }));
     if (line) goTo(this.view, line, endLine);
   }
 

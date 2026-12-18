@@ -18,3 +18,26 @@ Release, Windows 11, due esecuzioni (17/12/2026).
 
 Le percentuali di correttezza non ci sono: le risposte giuste chiedono a Roslyn il restore e la build di progettazione
 del progetto, che eseguono i suoi target MSBuild e scriverebbero fuori dal repository di Fantino.
+
+## Blocco 2 - misure del 18/12/2026
+
+Windows 11, build Release MSVC. Progetto letto in sola lettura. L'indice conteneva 2.975 file e 45.434 dichiarazioni.
+
+| Misura | Valore | Riferimento |
+|---|---:|---|
+| Elenco dei file e prima costruzione | 0,44 s + 0,92 s | REQ-587, meno di 20 s, obiettivo 10 s |
+| Indice a riposo e picco durante la costruzione | 7,2 MB e 25,4 MB | Memoria del solo motore |
+| Dimensione su disco | 2,8 MB | REQ-527, massimo 100 MB |
+| Riapertura a file invariati | 0,23 s | REQ-588 e REQ-594, entro 1 s |
+| Aggiornamento di un file | 10,0 ms | REQ-589, entro 200 ms |
+| Rilettura simulata di 2.973 file | 0,49 s | REQ-592, ricaricamento dell'indice dopo una raffica |
+| Risoluzione nel motore su 201 nomi | p95 1,7 ms, massimo 10,5 ms | REQ-590, limiti dell'intero salto di 300 ms e 1 s |
+| Memoria privata dell'app con l'indice pronto | 115 - 124 MB, inclusi i processi WebView2 | Misura iniziale per REQ-595 |
+| Prima costruzione vista nell'app | avanzamento a destra per 0,48 s | REQ-528, REQ-587 |
+| Ctrl+clic nell'app su 108 nomi di 3 file grandi | mediana 17 ms, 95% entro 32 ms, massimo 142 ms | REQ-590, 95% entro 300 ms e mai oltre 1 s |
+| Memoria privata dell'app dopo quei 108 Ctrl+clic | 174 MB, di cui 76 della pagina con circa 40 schede aperte | REQ-595, sotto 200 MB, sopra l'obiettivo di 150 |
+
+Il tempo di Ctrl+clic va dal tasto del mouse al risultato visibile: file aperto con il nome selezionato, tabella o messaggio
+nella barra di stato. L'avvio osservato dal driver è stato tra 1,2 e 2,3 s secondo il carico del PC, che in parallelo
+compilava altri progetti; con 2,3 s è oltre i 2 s di REQ-174. Il carico completo di REQ-595 resta da misurare alla fine
+della fase.

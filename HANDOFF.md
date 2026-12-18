@@ -29,7 +29,15 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 **Altre fasi:**
 - Fase 3: requisiti scritti, comprese impostazioni e aggiornamenti (REQ-419 - REQ-424). Il motore di build e avvio è scritto a metà in un worktree locale e non è committato.
-- Fase 5: il motore di navigazione è unito in `main` (modulo `nav`), ma l'interfaccia non c'è ancora.
+- Fase 5:
+
+  | Blocco | Stato |
+  |---|---|
+  | 1. Indice e strumento di prova | Motore in `main`; indice del progetto attivo, salvataggi e sorveglianza collegati con il blocco 2 |
+  | 2. Dichiarazione in C# | Ctrl+clic e Ctrl+B, tabella, menu «Vai», clic destro e posizioni visitate; prova `tools/e2e/goto.mjs` verde su Windows, Ubuntu da provare |
+  | 3. Razor | Motore disponibile, interfaccia da collegare |
+  | 4. Utilizzi | Motore disponibile, interfaccia da collegare |
+  | 5. Classe madre e derivate | Motore disponibile, interfaccia da collegare |
 - Fasi 4 e 6: solo requisiti.
 
 **Pipeline** `.github/workflows/build.yml`:
@@ -54,8 +62,8 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
   2. `CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --release --target-dir target/<nome>`.
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
-- Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (78 casi). I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (213 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (81 casi); i nomi sottolineati con Ctrl si provano con `node tools/e2e/navigation/names.mjs`. I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
+- Test: `cargo test -p fantino-core` (219 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Prove su Ubuntu: si usa la build della CI (`fantino-linux`, versione portatile) e un driver diverso da `tools/driver.mjs`, basato su WebKitWebDriver; la sua copia stabile è `~/fantino-tools/driver-linux.mjs` in WSL. Non sovrascriverlo con quello del repository, che usa CDP e vale solo per Windows. Le prove `file`, `discard` e `search` usano `powershell` o `cmd` e non girano su Linux.

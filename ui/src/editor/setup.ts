@@ -1,7 +1,7 @@
 // Parti comuni a tutti gli editor: linguaggi, colori e tema.
 import { ChangeSet, Compartment, EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, lineNumbers, rectangularSelection } from "@codemirror/view";
-import { HighlightStyle, type Language, foldGutter, forceParsing, language as parser, syntaxHighlighting, syntaxTreeAvailable } from "@codemirror/language";
+import { HighlightStyle, type Language, foldGutter, foldedRanges, forceParsing, language as parser, syntaxHighlighting, syntaxTreeAvailable, unfoldEffect } from "@codemirror/language";
 import { getChunks, getOriginalDoc, updateOriginalDoc } from "@codemirror/merge";
 import { tags as t } from "@lezer/highlight";
 import { boxSelection } from "./box";
@@ -130,6 +130,7 @@ export const theme = EditorView.theme({
   ".cm-deletedChunk .cm-deletedText": { background: "#6b3a3c" },
   ".cm-collapsedLines": { background: "#252526", color: "#9192a3" },
   ".cm-target": { backgroundColor: "#3a3826" },
+  ".cm-nav-target": { animation: "nav-target 1s ease-out both" },
   ".cm-searchMatch": { backgroundColor: "#32593d", outline: "1px solid #3d7a4d" },
   ".cm-searchMatch-selected": { backgroundColor: "#155221" },
   ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": { backgroundColor: "#3b514d", outline: "1px solid #5c7f79" },
@@ -146,11 +147,14 @@ export const theme = EditorView.theme({
   "&.cm-focused": { outline: "none" },
 }, { dark: true });
 
-const setTarget = StateEffect.define<number[]>();
+const setTarget = StateEffect.define<{ lines: number[]; name?: [number, number] }>();
 const target = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(deco, tr) {
-    for (const e of tr.effects) if (e.is(setTarget)) return Decoration.set(e.value.map((at) => Decoration.line({ class: "cm-target" }).range(at)));
+    for (const e of tr.effects) if (e.is(setTarget)) {
+      if (e.value.name) return Decoration.set([Decoration.mark({ class: "cm-nav-target" }).range(...e.value.name)]);
+      return Decoration.set(e.value.lines.map((at) => Decoration.line({ class: "cm-target" }).range(at)));
+    }
     return deco.map(tr.changes);
   },
   provide: (f) => EditorView.decorations.from(f),
@@ -188,12 +192,34 @@ export const multiCursor: Extension = [
   EditorView.clickAddsSelectionRange.of((e) => e.altKey && e.shiftKey),
 ];
 
-/** Porta il cursore alla riga ed evidenzia le righe da `line` a `endLine`. */
-export function goTo(view: EditorView, line: number, endLine = line): void {
+export interface TextPosition { line: number; column: number; len?: number }
+
+/** Porta il cursore a una riga di ricerca o alla posizione precisa di un salto. */
+export function goTo(view: EditorView, where: number | TextPosition, endLine?: number): void {
   const doc = view.state.doc;
   const clamp = (n: number) => Math.min(Math.max(n, 1), doc.lines);
+  if (typeof where !== "number") {
+    const line = doc.line(clamp(where.line));
+    const from = Math.min(line.from + Math.max(0, where.column - 1), line.to);
+    const to = Math.min(from + (where.len ?? 0), line.to);
+    const shown = view.lineBlockAt(from);
+    const rect = view.scrollDOM.getBoundingClientRect();
+    const top = view.documentTop + shown.top;
+    const scroll = top < rect.top || view.documentTop + shown.bottom > rect.bottom;
+    const unfold: StateEffect<unknown>[] = [];
+    foldedRanges(view.state).between(from, from, (from, to) => { unfold.push(unfoldEffect.of({ from, to })); });
+    view.dispatch({
+      selection: { anchor: to, head: from },
+      effects: [
+        ...unfold,
+        EditorView.scrollIntoView(from, { y: scroll ? "center" : "nearest" }),
+        setTarget.of({ lines: [], name: to > from ? [from, to] : undefined }),
+      ],
+    });
+    return;
+  }
   const starts: number[] = [];
-  for (let n = clamp(line); n <= clamp(endLine); n++) starts.push(doc.line(n).from);
+  for (let n = clamp(where); n <= clamp(endLine ?? where); n++) starts.push(doc.line(n).from);
   const at = starts[0];
-  view.dispatch({ selection: { anchor: at }, effects: [EditorView.scrollIntoView(at, { y: "center" }), setTarget.of(starts)] });
+  view.dispatch({ selection: { anchor: at }, effects: [EditorView.scrollIntoView(at, { y: "center" }), setTarget.of({ lines: starts })] });
 }

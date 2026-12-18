@@ -2,13 +2,15 @@
 import type { EditorView } from "@codemirror/view";
 import { type Change, type Recent, el, filesExist } from "../api";
 import { closing, confirm } from "../dialogs/confirm";
-import { Editor } from "../editor/editor";
+import { Editor, addFileExtension } from "../editor/editor";
+import type { TextPosition } from "../editor/setup";
 import { type Done, type Move, inside, movedPath, relocateEntries, removeEntries } from "../explorer/entryapi";
 import { short } from "../history/api";
 import { type MenuItem, addMenu } from "../menu/context";
+import { VisitedPositions } from "../nav/history";
 import { DiffPane } from "./diff";
 import { checkOpen, deletionConsent, follow, prepareDiscard } from "./follow";
-import { leaveProjects, leaveWindow, savedText } from "./leaving";
+import { leaveProjects, leaveWindow, savedText, unsavedGroups } from "./leaving";
 import { loadTab, mountFile } from "./load";
 import { drawNotice } from "./notice";
 import { Saver } from "./saver";
@@ -17,10 +19,8 @@ import { TabBar, tabMenu } from "./tabbar";
 import { type Closed, type CommitRef, type DiffTab, type FileTab, type Session, type Tab, fileName, fileTabs, line, newFile, readonlyReason, reason, textOf, texts } from "./tab";
 
 export interface FilesEvents {
-  /** Cambia il file mostrato. */
   shown: (t: Tab | undefined, restoring?: boolean) => void;
   status: (text: string) => void;
-  /** Voce di menu «Mostra cronologia» di un file del progetto attivo. */
   history: (path: string) => MenuItem;
 }
 
@@ -39,6 +39,7 @@ export class Files {
   private missing = false;
   private loading = new WeakMap<FileTab, Promise<boolean>>();
   private diff: DiffPane;
+  readonly visited = new VisitedPositions(() => this.s?.project, (text) => this.on.status(text));
 
   constructor(private on: FilesEvents) {
     this.editor = new Editor(el("editor"), () => this.typed(), () => {
@@ -53,6 +54,7 @@ export class Files {
       loading: (t) => this.loading.get(t), status: on.status,
     });
     this.bar = new TabBar(el("filetabs"), { activate: (t) => void this.activate(t).then(() => { if (this.mounted === t) this.editor.focus(); }), close: (t) => void closing(() => this.close(t)) });
+    addFileExtension((path) => this.visited.observe(path));
     addMenu((target) => this.menu(target));
   }
 
@@ -101,7 +103,7 @@ export class Files {
   }
 
   /** Apre un file del progetto attivo, o ne attiva la scheda. */
-  async open(path: string, line?: number, endLine?: number, back?: Closed): Promise<void> {
+  async open(path: string, line?: number | TextPosition, endLine?: number, back?: Closed, replay = false): Promise<void> {
     const s = this.s;
     if (!s || this.missing) return;
     const visit = this.visit;
@@ -127,7 +129,7 @@ export class Files {
         return;
       }
     }
-    await this.activate(t, line, endLine);
+    await this.activate(t, line, endLine, false, replay);
     if (this.s !== s || this.mounted !== t) return;
     this.on.status(`Aperto in ${Math.round(performance.now() - started)} ms`);
     this.editor.focus();
@@ -151,19 +153,23 @@ export class Files {
     if (this.mounted === t && t.change === change && t.commit === commit) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
   }
 
-  async activate(t: Tab, line?: number, endLine?: number, restoring = false): Promise<void> {
+  async activate(t: Tab, line?: number | TextPosition, endLine?: number, restoring = false, replay = false): Promise<void> {
     const s = this.s;
     if (!s || !s.tabs.includes(t)) return;
-    ++this.request;
+    const request = ++this.request;
     this.wanted = t;
     if (this.mounted === t) {
       this.draw();
-      if (line) this.editor.goTo(line, endLine);
+      if (line) {
+        if (!replay) this.remember();
+        this.editor.goTo(line, endLine);
+        if (!replay) this.remember();
+      }
       this.on.shown(t);
       return;
     }
     const prev = s.active;
-    this.capture();
+    this.capture(replay);
     // Mentre si legge il file nessun testo resta modificabile nell'editor.
     if (t.kind === "diff" || !t.loaded) this.editor.clear();
     // Cambiando scheda il testo della precedente si salva.
@@ -179,16 +185,17 @@ export class Files {
       if (this.mounted === t || this.wanted !== t || this.s !== s || !s.tabs.includes(t)) return;
       mountFile(this.editor, t);
       this.mounted = t;
+      const checked = this.saver.check(t);
+      if (typeof line === "object") await checked;
+      if (request !== this.request || this.mounted !== t) return;
       if (line) this.editor.goTo(line, endLine);
-      // Il file può essere cambiato mentre la scheda non era mostrata.
-      void this.saver.check(t);
     } else if (!(await this.diff.show(t)) || this.wanted !== t) return;
     this.draw();
     this.persist();
+    if (!replay && !restoring) this.remember();
     this.on.shown(t, restoring);
   }
 
-  /** Chiude la scheda; il testo non salvato si salva, e se non si può si chiede conferma. */
   private async close(t: Tab): Promise<void> {
     const s = this.s;
     if (!s || !s.tabs.includes(t)) return;
@@ -206,6 +213,11 @@ export class Files {
   /** Editor del file mostrato; assente senza file o con la sola anteprima. */
   get view(): EditorView | undefined {
     return this.mounted && !this.editor.current.dom.closest("[hidden]") ? this.editor.current : undefined;
+  }
+
+  /** Testo delle schede non salvate o mostrate, come lo vede l'utente (REQ-515); escluse quelle con una nota (REQ-535). */
+  tabTexts(): Map<string, string> {
+    return new Map(this.s ? this.textsOf(this.s).filter((t) => !t.note && (this.saver.dirty(t) || t === this.mounted && t.live)).map((t) => [t.path, this.saver.doc(t).toString()]) : []);
   }
 
   get reopenable(): boolean {
@@ -260,23 +272,18 @@ export class Files {
   }
 
   async canCloseProject(projects: Recent[]): Promise<boolean> {
-    const groups = [];
-    for (const { path, name } of projects) {
-      const s = this.sessions.get(path);
-      const left = s ? await this.unsaved(s) : [];
-      if (left.length) groups.push({ name, items: left.map(line) });
-    }
-    return leaveProjects(projects, groups);
+    return leaveProjects(projects, await unsavedGroups(projects.map((p) => this.sessions.get(p.path)), this.saver));
   }
 
   /** Si scarta la sessione solo quando anche il progetto successivo è pronto. */
   forgetProject(path: string): void {
+    this.visited.forget(path);
     const s = this.sessions.get(path);
     if (s) {
       this.sessions.delete(path);
       for (const t of texts(s)) if (!this.elsewhere(t)) clearTimeout(t.timer);
       if (this.s === s) {
-        this.capture();
+        this.capture(true);
         this.s = undefined;
         this.editor.clear();
         this.draw();
@@ -287,11 +294,7 @@ export class Files {
 
   /** Chiusura della finestra: vero se si può chiudere. */
   async closeWindow(): Promise<boolean> {
-    const all = [...this.sessions.values()];
-    await Promise.all(all.map((s) => this.unsaved(s)));
-    const left = all.map((s) => texts(s).filter((t) => this.saver.dirty(t)));
-    const groups = all.map((s, i) => ({ name: s.project.name, items: left[i].map(line) })).filter((g) => g.items.length);
-    return leaveWindow(groups);
+    return leaveWindow(await unsavedGroups(this.sessions.values(), this.saver));
   }
 
   /** Un file è cambiato su disco: si controllano la scheda mostrata e, se cambia l'elenco, l'esistenza delle altre. */
@@ -365,7 +368,6 @@ export class Files {
     });
   }
 
-  /** Porta lo stato attivo nel file della scheda attiva. */
   focus(): void {
     if (this.mounted) this.editor.focus();
   }
@@ -403,9 +405,14 @@ export class Files {
   }
 
   /** Il testo della scheda mostrata torna nella scheda. */
-  private capture(): void {
+  private remember(): void {
+    if (this.mounted?.kind === "file" && this.mounted.live && this.view) this.visited.record(this.mounted.path, this.view);
+  }
+
+  private capture(replay = false): void {
     const t = this.mounted;
     if (!t) return;
+    if (!replay) this.remember();
     if (this.view) t.scroll = this.editor.scroll;
     const f = textOf(t);
     if (f?.live) Object.assign(f, { stash: this.editor.stash(), live: false });
@@ -435,7 +442,6 @@ export class Files {
     await shown;
   }
 
-  /** File eliminato su disco da una scheda senza testo da salvare: la scheda si chiude. */
   private drop(t: FileTab): void {
     const s = this.s;
     for (const x of this.everyTab) if (textOf(x) === t) this.detach(x);
@@ -459,12 +465,6 @@ export class Files {
       if (t.loaded) return this.saver.check(t);
       this.drop(t);
     }));
-  }
-
-  /** Prova a salvare e restituisce le schede rimaste con testo non salvato. */
-  private async unsaved(s: Session): Promise<FileTab[]> {
-    await Promise.all(texts(s).map((t) => this.saver.save(t)));
-    return texts(s).filter((t) => this.saver.dirty(t));
   }
 
   private draw(): void {

@@ -61,15 +61,21 @@ pub(crate) struct Parsed {
     pub project: Option<ProjectFile>,
 }
 
-/// Testo di un file come lo legge l'editor; `Err` con lo stato se non entra nell'indice.
+/// Testo di un file come lo legge l'editor, con i fine riga `\n`; `Err` con lo stato se non entra nell'indice.
 pub(crate) fn decode(bytes: &[u8]) -> Result<String, State> {
     if bytes.len() as u64 > MAX_SIZE {
         return Err(State::TooBig);
     }
     match crate::text::decode(bytes) {
-        crate::text::Decoded::Text { text, lossless: true, .. } => Ok(text),
+        crate::text::Decoded::Text { text, lossless: true, .. } => Ok(lf(text)),
         _ => Err(State::Unreadable),
     }
+}
+
+/// Fine riga `\r\n` e `\r` come `\n`, come li conta l'editor: posizioni e hash valgono così per il file su disco e
+/// per il testo di una scheda (REQ-515, REQ-516).
+pub(crate) fn lf(text: String) -> String {
+    if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text }
 }
 
 /// Hash del contenuto (FNV-1a a 64 bit), per riconoscere i file cambiati con la stessa data (REQ-529).
@@ -82,7 +88,7 @@ pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
     h
 }
 
-/// Hash del testo senza `\r`: lo stesso per il file su disco e per il testo di una scheda (REQ-515).
+/// Hash del testo senza `\r`, che dopo `lf` resta solo per prudenza: lo stesso per il file su disco e per una scheda.
 pub(crate) fn text_hash(text: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in text.as_bytes() {

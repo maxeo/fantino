@@ -14,21 +14,41 @@ use std::collections::HashMap;
 pub type Unsaved = HashMap<String, String>;
 
 pub(crate) const NOT_CODE: &str = "La navigazione vale solo per il codice C# e Razor";
+/// Parole chiave contestuali di C#: sono nomi solo dove qualcosa le dichiara (REQ-523).
+const CONTEXTUAL: &[&str] = &[
+    "add", "allows", "alias", "and", "args", "ascending", "async", "await", "by", "descending", "dynamic", "equals",
+    "extension", "field", "file", "from", "get", "global", "group", "init", "into", "join", "let", "managed", "nameof",
+    "nint", "not", "notnull", "nuint", "on", "or", "orderby", "partial", "record", "remove", "required", "scoped",
+    "select", "set", "unmanaged", "value", "var", "when", "where", "with", "yield",
+];
 
 impl Index {
+    /// Stato del file su disco con la regola dell'indice (REQ-535): un file escluso per dimensione o codifica resta
+    /// escluso anche quando il suo testo arriva da una scheda.
+    pub(crate) fn disk_state(&self, path: &str) -> State {
+        match self.file(path) {
+            Some(i) => self.files[i as usize].state,
+            None => std::fs::read(self.root.join(path)).map_or(State::Ok, |b| file::decode(&b).err().unwrap_or(State::Ok)),
+        }
+    }
+
     /// Indice con i file non salvati al posto di quelli su disco; senza differenze è l'indice stesso.
     pub(crate) fn view<'a>(&'a self, unsaved: &Unsaved, current: &str) -> Cow<'a, Index> {
         let navigable = |p: &str| matches!(Lang::of(p), Some(Lang::Cs | Lang::Razor | Lang::Cshtml));
-        let mut need: Vec<(String, String)> = vec![];
-        for (p, t) in unsaved {
-            let same = self.file(p).is_some_and(|i| self.files[i as usize].hash == file::text_hash(t));
-            if navigable(p) && !same {
-                need.push((p.clone(), t.clone()));
+        let mut need: Vec<(String, Result<String, State>)> = vec![];
+        for (p, t) in unsaved.iter().filter(|(p, _)| navigable(p)) {
+            let state = self.disk_state(p);
+            let same = self.file(p).is_some_and(|i| {
+                let f = &self.files[i as usize];
+                f.state == state && (state != State::Ok || f.hash == file::text_hash(t))
+            });
+            if !same {
+                need.push((p.clone(), if state == State::Ok { Ok(file::lf(t.clone())) } else { Err(state) }));
             }
         }
         if navigable(current) && self.file(current).is_none() && !unsaved.contains_key(current) {
             if let Some(t) = std::fs::read(self.root.join(current)).ok().and_then(|b| file::decode(&b).ok()) {
-                need.push((current.to_string(), t));
+                need.push((current.to_string(), Ok(t)));
             }
         }
         if need.is_empty() {
@@ -37,8 +57,10 @@ impl Index {
         let mut v = self.clone();
         for (p, t) in need {
             let lang = Lang::of(&p).unwrap_or(Lang::Cs);
-            let parsed = file::parse(&p, lang, &t);
-            v.insert(&p, (t.len() as u64, 0, file::text_hash(&t)), lang, State::Ok, parsed);
+            match t {
+                Ok(t) => v.insert(&p, (t.len() as u64, 0, file::text_hash(&t)), lang, State::Ok, file::parse(&p, lang, &t)),
+                Err(state) => v.insert(&p, (0, 0, 0), lang, state, file::Parsed::default()),
+            }
         }
         v.link();
         Cow::Owned(v)
@@ -115,7 +137,12 @@ impl Ctx<'_, '_> {
 
     pub(crate) fn lookup(&self, texts: &Texts, off: u32) -> Lookup {
         let Some((at, name, _)) = self.what(off) else { return Lookup::none(NOT_CODE) };
-        self.to_lookup(texts, at, &name)
+        let found = self.to_lookup(texts, at, &name).checked(|| self.absent_message(&name));
+        // Una parola chiave contestuale senza dichiarazione è usata come parola chiave, quindi non è un nome (REQ-523).
+        match &found {
+            Lookup::None { message } if CONTEXTUAL.contains(&name.as_str()) && message.starts_with("Nessuna dichiarazione di ") => Lookup::none(NOT_CODE),
+            _ => found,
+        }
     }
 
     pub(crate) fn local_target(&self, texts: &Texts, tok: u32, certain: bool) -> Target {
@@ -130,7 +157,7 @@ impl Ctx<'_, '_> {
 
     pub(crate) fn targets(&self, texts: &Texts, cands: &[D], certain: bool, reason: Option<String>) -> Vec<Target> {
         let mut v: Vec<Target> = cands.iter().map(|&d| self.r.target_of(texts, d, certain, reason.clone())).collect();
-        self.r.sort_targets(self.file, &mut v);
+        self.r.sort_targets(self.file, &mut v, &self.r.part_keys(cands));
         v
     }
 
@@ -140,6 +167,10 @@ impl Ctx<'_, '_> {
             At::Decl(d) => Lookup::Declaration { name: name.to_string(), target: r.target_of(texts, d, true, None) },
             At::LocalDecl(tok) => Lookup::Declaration { name: name.to_string(), target: self.local_target(texts, tok, true) },
             At::Hit(Hit::Local(tok)) => Lookup::Found { name: name.to_string(), certain: true, reason: None, targets: vec![self.local_target(texts, tok, true)] },
+            At::Hit(Hit::LocalArgs(tok)) => {
+                let reason = Some(super::lookup::R_ARGS.to_string());
+                Lookup::Found { name: name.to_string(), certain: false, reason, targets: vec![self.local_target(texts, tok, false)] }
+            }
             At::Hit(Hit::Decls(f)) if !f.cands.is_empty() => {
                 let targets = self.targets(texts, &f.cands, f.certain, f.reason.clone());
                 Lookup::Found { name: name.to_string(), certain: f.certain, reason: f.reason, targets }
@@ -157,7 +188,7 @@ impl Ctx<'_, '_> {
                         target(texts, &r.idx.files[d.0 as usize].path, p.pos, r.s(p.name).len(), Kind::Parameter, certain, reason.clone(), r.project_name(d.0), r.name(d).to_string())
                     })
                     .collect();
-                r.sort_targets(self.file, &mut targets);
+                r.sort_targets(self.file, &mut targets, &[]);
                 Lookup::Found { name: name.to_string(), certain, reason, targets }
             }
         }

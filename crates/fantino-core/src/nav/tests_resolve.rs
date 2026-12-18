@@ -278,3 +278,42 @@ fn uses_unsaved_text() {
     // Su disco il metodo non c'è.
     assert!(p.go("Web/Servizio.cs", "Calcola(|totale: 2)").starts_with("certo"));
 }
+
+/// REQ-561: tra le parti di un tipo il file `.cs` senza suffisso viene prima di `.razor.cs` e `.Designer.cs`.
+#[test]
+fn orders_partial_parts() {
+    let part = "namespace N;\npartial class Scheda { }\n";
+    let p = super::tests_util::sample_project("parti", &[
+        ("N.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />"),
+        ("Scheda.Designer.cs", part),
+        ("Scheda.razor.cs", part),
+        ("Scheda.cs", part),
+        ("Uso.cs", "namespace N;\nclass Uso { Scheda s; }\n"),
+    ]);
+    assert_eq!(p.go("Uso.cs", "{ |Scheda s"), "certo Scheda.cs:2 Class, Scheda.razor.cs:2 Class, Scheda.Designer.cs:2 Class");
+}
+
+/// REQ-561: tra le parti i suffissi vengono prima del file da cui si parte.
+#[test]
+fn orders_partial_parts_from_the_designer_file() {
+    let part = "namespace N;\npartial class Scheda { }\n";
+    let p = super::tests_util::sample_project("parti-designer", &[
+        ("N.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />"),
+        ("Scheda.Designer.cs", "namespace N;\npartial class Scheda { Scheda Copia; }\n"),
+        ("Scheda.razor.cs", part),
+        ("Scheda.cs", part),
+    ]);
+    assert_eq!(p.go("Scheda.Designer.cs", "{ |Scheda Copia"), "certo Scheda.cs:2 Class, Scheda.razor.cs:2 Class, Scheda.Designer.cs:2 Class");
+}
+
+/// REQ-561: fuori dalle parti di un tipo i suffissi non contano, vale il percorso.
+#[test]
+fn orders_other_results_by_path() {
+    let p = super::tests_util::sample_project("ordine-percorso", &[
+        ("N.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />"),
+        ("Z.cs", "namespace N;\nclass Z { public int Value; }\n"),
+        ("A.razor.cs", "namespace N;\nclass A { public int Value; }\n"),
+        ("Uso.cs", "namespace N;\nclass Uso { int F(object o) => Ignoto().Value; }\n"),
+    ]);
+    assert_eq!(p.go("Uso.cs", ").|Value"), "possibile A.razor.cs:2 Field, Z.cs:2 Field");
+}

@@ -262,6 +262,12 @@ impl Throttle {
         ready
     }
 
+    /// Più di 200 file in attesa: conviene una scansione completa, con una scadenza massima, invece di aspettare
+    /// che la raffica finisca (REQ-532).
+    pub fn burst(&self) -> bool {
+        self.pending.len() > BURST
+    }
+
     /// Quando chiamare di nuovo `due`, se c'è qualcosa in attesa.
     pub fn next(&self) -> Option<Instant> {
         if self.pending.len() > BURST {

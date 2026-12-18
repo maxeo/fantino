@@ -55,6 +55,7 @@ impl Found {
 pub(crate) const R_UNKNOWN: &str = "tipo prima del punto non noto";
 pub(crate) const R_MANY: &str = "più simboli con questo nome";
 pub(crate) const R_OVERLOAD: &str = "overload non distinti";
+pub(crate) const R_ARGS: &str = "nessun overload accetta questo numero di argomenti";
 pub(crate) const R_IMPORT: &str = "namespace non importato nel file";
 pub(crate) const R_EXT: &str = "metodo di estensione non certo";
 pub(crate) const R_IF: &str = "Dichiarato in più rami di #if";

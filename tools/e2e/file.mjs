@@ -270,7 +270,7 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   await js(`[...document.querySelectorAll("dialog.confirm button")].find((b) => b.textContent === "Annulla").click()`);
   await sleep(200);
   check("REQ-85 «Annulla» lascia la scheda aperta", (await js(`t.tabs()`)).includes("note-1252.txt"));
-  await key("z", { ctrl: true });
+  await js(`t.focus()`); await key("z", { ctrl: true });
   check("REQ-96 tornando a un testo salvabile la barra sparisce", await js(`new Promise(async (ok) => { for (let i = 0; i < 100; i++) { if (!t.notice()) return ok(true); await new Promise((r) => setTimeout(r, 50)); } ok(false); })`));
 
   // REQ-109 - REQ-112: cerca e sostituisci
@@ -308,7 +308,7 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   // REQ-10, REQ-11, REQ-12, REQ-14, REQ-177: menu del clic destro
   await js(`t.focus()`);
   await key("Home", { ctrl: true });
-  check("REQ-11 menu nel testo", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)) === JSON.stringify(["TagliaCtrl+X (off)", "CopiaCtrl+C (off)", "IncollaCtrl+V", "Seleziona tuttoCtrl+A", "Mostra cronologia"]));
+  check("REQ-11 menu nel testo", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)) === JSON.stringify(["Vai alla dichiarazioneCtrl+B (off)", "TagliaCtrl+X (off)", "CopiaCtrl+C (off)", "IncollaCtrl+V", "Seleziona tuttoCtrl+A", "Mostra cronologia"]));
   const menuOpen = () => js(`document.getElementById("menu").matches(":popover-open")`);
   const openMenu = () => js(`document.querySelector("#editor .cm-content").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 600, clientY: 200 }))`);
   await openMenu();
@@ -323,10 +323,10 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   await key("End", { shift: true });
   await js(`Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
     writeText: async () => { throw Error("negato"); }, readText: () => new Promise(ok => window.pasteLater = ok)
-  }}); t.menu(document.querySelector("#editor .cm-content")); document.querySelector("#menu button").click()`);
+  }}); t.menu(document.querySelector("#editor .cm-content")); [...document.querySelectorAll("#menu button")].find((b) => b.textContent.startsWith("Taglia")).click()`);
   await sleep(100);
   check("REQ-11 Taglia con appunti negati conserva il testo", await js(`t.text().startsWith("// nota")`));
-  await js(`t.menu(document.querySelector("#editor .cm-content")); document.querySelectorAll("#menu button")[2].click();
+  await js(`t.menu(document.querySelector("#editor .cm-content")); [...document.querySelectorAll("#menu button")].find((b) => b.textContent.startsWith("Incolla")).click();
     document.querySelectorAll(".ftab")[1].click(); window.pasteLater("incolla in ritardo"); delete navigator.clipboard`);
   await sleep(100);
   check("REQ-11 Incolla non cambia scheda di destinazione", await js(`!t.text().includes("incolla in ritardo")`));

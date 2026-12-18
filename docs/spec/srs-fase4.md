@@ -123,7 +123,7 @@ Fuori da questa funzione: pinning dei pacchetti transitivi con la gestione centr
 
 ## Aggiornamento su più repository
 
-REQ-482: Fantino ricorda fino a 50 progetti recenti, dal più recente; la prima importazione da Rider (REQ-20) ne prende fino a 50. Il menu dei progetti, la ricerca dei recenti e la sezione «Progetti recenti» della vista Modifiche continuano a usare i primi 15 (REQ-19, REQ-169).
+REQ-482: Fantino ricorda fino a 50 progetti recenti, dal più recente; la prima importazione da Rider (REQ-20) ne prende fino a 50. Il menu dei progetti, la ricerca dei recenti e la sezione «Progetti recenti» della vista Modifiche continuano a usare i primi 15 (REQ-19, REQ-169). L'indice di navigazione di un progetto uscito dai recenti è cancellato all'avvio successivo (REQ-527 della fase 5).
 REQ-483: «Più repository...» nel pannello, o «Aggiorna in più repository...» nel menu del clic destro di un pacchetto installato, mostra nel pannello la vista «Aggiorna in più repository», con il pulsante «‹ Pacchetti» per tornare. In alto ci sono la casella «Pacchetto», già riempita se si arriva da un pacchetto, che mentre si scrive propone i nomi dei pacchetti usati nei repository recenti; il selettore «Versione» come in REQ-466; «Pre-release».
 REQ-484: scelto il pacchetto, Fantino legge i repository recenti e mostra man mano, con l'avanzamento «Letti <n> di <N> repository», una riga per ogni repository che usa il pacchetto, nell'ordine dei recenti: casella, nome, percorso, branch, versione attuale con i file in cui è scritta nel suggerimento, stato (REQ-486). In fondo compare «<N> repository recenti non usano <pacchetto>». Le cartelle che non esistono più non compaiono. La lettura usa solo i file e Git: niente rete, niente processi del .NET SDK, nessuna modifica.
 REQ-485: in ogni repository Fantino cerca i riferimenti nei file di progetto sotto le cartelle dei progetti recenti che contiene, esclusi gli elementi fuori indice, e nei `Directory.Packages.props`, `Directory.Build.props` e `Directory.Build.targets` di quelle cartelle e delle cartelle superiori fino alla radice del repository; le versioni si trovano come in REQ-470. Più progetti recenti nello stesso repository formano una riga sola.
@@ -252,4 +252,5 @@ database, plugin, test runner, navigazione nei sorgenti dei pacchetti NuGet.
 
 | Data | Requisiti | Cosa cambia | Perché |
 |---|---|---|---|
+| 2026-12-18 | REQ-482 | Collegata la rimozione dell'indice di navigazione all'elenco dei recenti. | Gestione dell'indice della fase 5. |
 | 2026-12-17 | REQ-430 - REQ-499 | Prima stesura dei requisiti della fase 4: pannello NuGet, pacchetti installati, aggiornabili, vulnerabili e deprecati, feed e credenziali, ricerca, installazione, rimozione, aggiornamento con i casi difficili, aggiornamento su più repository; fatti verificati, requisiti delle fasi precedenti che cambiano e scelte fatte da rivedere | Avvio della fase 4 del piano |

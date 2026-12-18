@@ -14,6 +14,7 @@ mod infoops;
 mod icon;
 mod instance;
 mod memory;
+mod navops;
 mod watch;
 
 use fantino_core::{
@@ -95,7 +96,7 @@ fn start(app: State<App>) -> Launch {
 
 /// Passa a un altro progetto, rilasciando la sorveglianza di quello precedente.
 #[tauri::command(async)]
-fn open_project(handle: AppHandle, app: State<App>, path: PathBuf) -> Result<RepoInfo, String> {
+fn open_project(handle: AppHandle, app: State<App>, nav: State<navops::Navigation>, path: PathBuf) -> Result<RepoInfo, String> {
     if !path.exists() {
         return Err(format!("{} non esiste più", path.display()));
     }
@@ -109,15 +110,18 @@ fn open_project(handle: AppHandle, app: State<App>, path: PathBuf) -> Result<Rep
     app.search_id.fetch_add(1, Ordering::SeqCst);
     let _ = recent::touch(&app.recent_file, &mut app.recent.lock().unwrap(), path);
     *app.watcher.lock().unwrap() = watch::start(handle, &project.root).ok();
-    Ok(describe(project))
+    let info = describe(project);
+    nav.open(info.project.root.clone());
+    Ok(info)
 }
 
 /// Progetto che non esiste più su disco, mostrato solo per il suo testo non salvato (REQ-30): non si sorveglia più nulla.
 #[tauri::command]
-fn leave_project(app: State<App>) {
+fn leave_project(app: State<App>, nav: State<navops::Navigation>) {
     *app.watcher.lock().unwrap() = None;
     *app.current.lock().unwrap() = None;
     app.search_id.fetch_add(1, Ordering::SeqCst);
+    nav.leave();
 }
 
 #[tauri::command(async)]
@@ -165,8 +169,10 @@ fn files_exist(app: State<App>, root: PathBuf, paths: Vec<String>) -> Result<Vec
 }
 
 #[tauri::command(async)]
-fn save_file(app: State<App>, root: PathBuf, path: &str, text: &str, base: Option<String>, format: Format) -> Result<Saved, String> {
-    document::save(&app.known(&root)?, path, text, base.as_deref(), &format)
+fn save_file(app: State<App>, nav: State<navops::Navigation>, root: PathBuf, path: &str, text: &str, base: Option<String>, format: Format) -> Result<Saved, String> {
+    let saved = document::save(&app.known(&root)?, path, text, base.as_deref(), &format)?;
+    if matches!(saved, Saved::Saved { .. }) { nav.saved(root, path); }
+    Ok(saved)
 }
 
 /// Apre il gestore dei file sulla cartella che contiene l'elemento.
@@ -312,6 +318,7 @@ fn main() {
     };
     let recent_file = data.join("progetti.json");
     let recent = recent::load(&recent_file, dirs::config_dir().map(|d| d.join("JetBrains")).as_deref());
+    let index_roots = recent.iter().map(|r| r.root.clone()).collect();
     // Senza un percorso valido si apre il recente più nuovo che esiste ancora, o nessun progetto (REQ-35 - REQ-38).
     let mut launch = Launch::new(arg);
     launch.path = launch.path.or_else(|| recent.iter().find(|r| startup::check(&r.path).is_ok()).map(|r| r.path.clone()));
@@ -329,7 +336,9 @@ fn main() {
         .manage(instance::Requests::default())
         .manage(gitops::Ops::default())
         .manage(historyops::Histories::default())
-        .setup(|app| {
+        .setup(move |app| {
+            use tauri::Manager;
+            app.manage(navops::Navigation::new(app.handle().clone(), data, index_roots));
             // La finestra si crea qui per dare all'interfaccia l'accesso agli appunti senza richieste del sistema.
             let config = app.config().app.windows.first().cloned().ok_or("finestra mancante")?;
             let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
@@ -352,6 +361,7 @@ fn main() {
             browseops::browse_places, browseops::browse_list, browseops::browse_solutions, browseops::browse_target, browseops::browse_around,
             historyops::history_open, historyops::history_close, historyops::history_rows, historyops::history_find,
             historyops::history_details, historyops::history_stamp, historyops::history_known, historyops::history_lines,
+            navops::nav_declaration, navops::nav_cancel,
             preview_link, read_image, open_url, about, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
             gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard_plan, gitops::git_discard,
             gitops::git_cancel, gitops::git_answer,
