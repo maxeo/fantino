@@ -1,0 +1,5 @@
+@using Sample.Data
+@* vai sotto Order: certo Data/Order.cs:3, Data/NotCompiled/Order.Generated.cs:4, Data/Order.Notes.cs:3 *@
+@model Order
+<input asp-for="Total" /> @* vai Total: certo Data/Order.cs:5 *@
+<p>@Model.Customer.Name</p> @* vai Name: certo Data/Other.cs:7 *@

@@ -1,0 +1,78 @@
+@using Sample.Web.Sales
+@using Sample.Web.Sales.Detail
+<OrderList /> @* vai OrderList: certo Web/Pages/Orders/OrderList.razor:1 *@
+<OrderDetail /> @* vai OrderDetail: certo Web/Pages/Orders/Detail/OrderDetail.razor:1 *@
+<Badge Text="c" /> @* vai Badge: possibile Web/Components/Shared/Badge.razor:1 *@
+<div class="box">vuoto</div> @* vai div: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Card Title="Elenco" Value="@count" ValueChanged="OnChanged" /> @* vai Elenco: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Card Title="@heading" /> @* vai heading: certo Web/Pages/Reports.razor:68 *@
+<Card ValueChanged="OnChanged" /> @* vai ValueChanged: certo Web/Components/Card.razor:11 *@
+<Card ValueChanged="OnChanged" /> @* vai OnChanged: certo Web/Pages/Reports.razor:71 *@
+<Card @bind-Value="count" @bind-Value:after="Refresh" /> @* vai Value#2: certo Web/Components/Card.razor:10 *@
+<Card @bind-Value="count" @bind-Value:after="Refresh" /> @* vai Refresh: certo Web/Pages/Reports.razor:72 *@
+<Card Value="@count" /> @* vai count: certo Web/Pages/Reports.razor:67 *@
+<Card Title="t">
+    <ChildContent>corpo</ChildContent> @* vai ChildContent#2: certo Web/Components/Card.razor:8 *@
+    <Footer>piede</Footer>
+</Card> @* vai Card: certo Web/Components/Card.razor:1 *@
+<TextInput Label="n" Theme="dark" /> @* vai Label: certo Web/Components/Inputs.cs:9 *@
+<TextInput Label="n" Theme="dark" /> @* vai Theme: certo Web/Components/Inputs.cs:10 *@
+<FancyPanel Size="3" Text="t" /> @* vai FancyPanel: certo Web/Components/Inputs.cs:14 *@
+<FancyPanel Size="3" Text="t" /> @* vai Size: certo Web/Components/Inputs.cs:16 *@
+<FancyPanel Size="3" Text="t" /> @* vai Text: certo Web/Components/Panel.cs:7 *@
+<Grid TItem="Order" Items="orders"> @* vai TItem: certo Web/Components/Grid.razor:1 *@
+    <Row>@context.Total</Row> @* vai Row: certo Web/Components/Grid.razor:11 *@
+</Grid>
+<Grid TItem="Order" Items="orders" /> @* vai Order: certo Data/Order.cs:3, Data/NotCompiled/Order.Generated.cs:4, Data/Order.Notes.cs:3 *@
+<Grid TItem="Order" Items="orders" /> @* vai orders: certo Web/Pages/Reports.razor:69 *@
+<button @onclick="Refresh">aggiorna</button> @* vai Refresh: certo Web/Pages/Reports.razor:72 *@
+<p>@Compute(2)</p> @* vai Compute: certo Web/Pages/Reports.razor:73 *@
+<p>@(count + 1)</p> @* vai count: certo Web/Pages/Reports.razor:67 *@
+<p>@Helper()</p> @* vai Helper: certo Web/Pages/Reports.razor:77 *@
+<p>@Load()</p> @* vai Load: certo Web/Pages/Reports.razor.cs:5 *@
+@{ var local = 2; }
+<p>@local</p> @* vai local: certo Web/Pages/Reports.razor:33 *@
+@for (var i = 0; i < count; i++)
+{
+    <b>@i</b> @* vai i: certo Web/Pages/Reports.razor:35 *@
+}
+@* vai sotto count: certo Web/Pages/Reports.razor:67 *@
+@while (count < 0)
+{
+    count++; // vai count: certo Web/Pages/Reports.razor:67
+}
+@switch (count)
+{
+    case 1:
+        <p>@heading</p> @* vai heading: certo Web/Pages/Reports.razor:68 *@
+        break;
+}
+@using (var scope = Open())
+{
+    <p>@scope</p> @* vai scope: certo Web/Pages/Reports.razor:50 *@
+}
+@try
+{
+    <p>@Compute(1)</p>
+}
+catch (Exception ex)
+{
+    <p>@ex.Message</p> @* vai ex: certo Web/Pages/Reports.razor:58 *@
+}
+@lock (gate)
+{
+    <p>@gate</p> @* vai gate: certo Web/Pages/Reports.razor:70 *@
+}
+@code {
+    int count;
+    string heading = "";
+    List<Order> orders = new();
+    object gate = new();
+    void OnChanged(int value) { }
+    public void Refresh() { }
+    int Compute(int n) => n;
+    IDisposable Open() => null;
+}
+@functions {
+    int Helper() => 1;
+}

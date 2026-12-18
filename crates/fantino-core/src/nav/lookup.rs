@@ -4,7 +4,7 @@ use super::file::Lang;
 use super::index::{IDecl, IUsing, Index};
 use super::syntax::{Kind, NONE, UsingKind, m};
 use super::typ::parse_text;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -63,11 +63,13 @@ pub(crate) const R_IF: &str = "Dichiarato in più rami di #if";
 pub(crate) struct Resolver<'i> {
     pub idx: &'i Index,
     usings: RefCell<HashMap<u32, Rc<Vec<IUsing>>>>,
+    /// Vero mentre si risolve la parte destra di un alias, che non vede gli alias del file: `using A = A;` è valido.
+    in_alias: Cell<bool>,
 }
 
 impl<'i> Resolver<'i> {
     pub fn new(idx: &'i Index) -> Self {
-        Resolver { idx, usings: RefCell::default() }
+        Resolver { idx, usings: RefCell::default(), in_alias: Cell::new(false) }
     }
 
     pub fn decl(&self, d: D) -> &'i IDecl {
@@ -394,8 +396,14 @@ impl<'i> Resolver<'i> {
 
     /// Alias di `using` con quel nome (REQ-538, passo 3).
     fn alias(&self, name: &str, scope: &Scope) -> Found {
+        if self.in_alias.get() {
+            return Found::default();
+        }
         for u in self.usings(scope.file).iter().filter(|u| u.kind == UsingKind::Alias && self.s(u.alias) == name) {
-            if let Ty::Types(v, c) = self.resolve_text(self.s(u.target), &Scope { file: scope.file, ..Default::default() }) {
+            self.in_alias.set(true);
+            let ty = self.resolve_text(self.s(u.target), &Scope { file: scope.file, ..Default::default() });
+            self.in_alias.set(false);
+            if let Ty::Types(v, c) = ty {
                 return Found { cands: v, certain: c, reason: (!c).then(|| R_MANY.to_string()) };
             }
         }

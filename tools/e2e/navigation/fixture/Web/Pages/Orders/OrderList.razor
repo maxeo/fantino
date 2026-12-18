@@ -1,0 +1,17 @@
+@page "/orders"
+@* vai sotto Service: certo Web/Service.cs:9 *@
+@inject Service Svc
+@* vai sotto MainLayout: certo Web/Components/MainLayout.razor:1 *@
+@layout MainLayout
+@* vai sotto Legacy: certo Data/Other.cs:27 *@
+@attribute [Legacy]
+@* vai sotto IDisposable: nessuno: Nessuna dichiarazione di IDisposable nel progetto: può venire da .NET o da un pacchetto *@
+@implements IDisposable
+<Badge Text="a" /> @* vai Badge: certo Web/Components/Shared/Badge.razor:1 *@
+<Sample.Web.Components.Shared.Badge Text="b" /> @* vai Badge: certo Web/Components/Shared/Badge.razor:1 *@
+<OrderDetail /> @* vai OrderDetail: possibile Web/Pages/Orders/Detail/OrderDetail.razor:1 *@
+<p>@Svc</p> @* vai Svc: certo Web/Pages/Orders/OrderList.razor:3 *@
+@code {
+    void Go() { Svc.Run(null, null); } // vai Run: certo Web/Service.cs:12
+    public void Dispose() { }
+}

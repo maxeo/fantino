@@ -1,0 +1,15 @@
+@typeparam TItem
+@* vai sotto IThing: certo Web/Components/Inputs.cs:5 *@
+@implements IThing
+@Header
+@foreach (TItem item in Items)
+{
+    <div>@Row(item)</div> @* vai item: certo Web/Components/Grid.razor:5 *@
+}
+@code {
+    [Parameter] public IEnumerable<TItem> Items { get; set; }
+    [Parameter] public RenderFragment<TItem> Row { get; set; }
+    [Parameter] public RenderFragment Header { get; set; }
+    TItem current; // vai TItem: certo Web/Components/Grid.razor:1
+    public void Touch() { }
+}

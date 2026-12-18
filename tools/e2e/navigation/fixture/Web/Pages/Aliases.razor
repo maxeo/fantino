@@ -1,0 +1,10 @@
+@* vai sotto AspNetCore: nessuno: AspNetCore è un namespace *@
+@using Microsoft.AspNetCore.Components.Forms
+@* vai sotto EventArgs#2: nessuno: Nessuna dichiarazione di EventArgs nel progetto: può venire da .NET o da un pacchetto *@
+@using EventArgs = EventArgs
+@* vai sotto Customer#2: certo Data/Other.cs:5 *@
+@using Customer = Sample.Data.Customer
+@* vai sotto Routing: nessuno: Routing è un namespace *@
+@using Microsoft.AspNetCore.Components.Routing
+<p>@typeof(EventArgs).Name</p> @* vai EventArgs: nessuno: Nessuna dichiarazione di EventArgs nel progetto: può venire da .NET o da un pacchetto *@
+<p>@typeof(Customer).Name</p> @* vai Customer: certo Data/Other.cs:5 *@
