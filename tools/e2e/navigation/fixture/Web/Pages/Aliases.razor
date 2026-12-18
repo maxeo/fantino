@@ -12,3 +12,7 @@
 @using Product = Models.Product
 @using Models = Sample.Data.Models
 <p>@typeof(Product).Name</p> @* vai Product: possibile Data/Models/Product.cs:3 *@
+@* Anche cliccando sulla parte destra di un alias, l'alias Cust dichiarato sotto non vale. *@
+@* vai sotto Address: nessuno: Address appartiene a Cust, che non è nel progetto *@
+@using Street = Cust.Address
+@using Cust = Sample.Data.Customer

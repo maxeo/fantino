@@ -26,3 +26,11 @@
     // Per `@bind:culture`.
     System.Globalization.CultureInfo culture;
 }
+<Card Title="@* "Value" *@" /> @* vai Value: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Card Title="@await Format("abc", count)" /> @* vai count: certo Web/Pages/Fragments.razor:22 *@
+<Card Title="ID@(Format("abc", count))" /> @* vai count: certo Web/Pages/Fragments.razor:22 *@
+<Card Title="@Format(@* count *@ 0)" /> @* vai count: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Card Title="hello.world test" /> @* vai test: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Grid TItem="Order" Items="orders" Caption="hello.world" Hint="testo" /> @* vai world: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Grid TItem="Order" Items="orders" Caption="hello.world" Hint="testo" /> @* vai testo: nessuno: La navigazione vale solo per il codice C# e Razor *@
+<Card Title="@Format(" /> <Grid /> @* vai Grid: certo Web/Components/Grid.razor:1 *@

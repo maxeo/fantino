@@ -89,3 +89,39 @@ fn deep_tags_and_long_aliases_fit_a_small_stack() {
     let long = on_small_stack(|| brief(&p.idx.declaration("App/Alias.razor", l, c, &empty)));
     assert!(long.starts_with("nessuno: "), "{long}");
 }
+
+/// Lettura di `text` in un thread a parte, con un tempo massimo: se tornasse una lettura esponenziale o quadratica
+/// la prova fallisce invece di restare ferma.
+fn parse_within(text: String, limit: std::time::Duration) -> std::time::Duration {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        razor::parse(&text, "P", true);
+        let _ = tx.send(started.elapsed());
+    });
+    let took = rx.recv_timeout(limit * 10).expect("lettura troppo lenta");
+    assert!(took < limit, "lettura in {took:?}");
+    took
+}
+
+/// La fine del valore di un attributo si trova una volta sola: le transizioni dentro il valore non la superano.
+#[test]
+fn attribute_values_are_read_once() {
+    let nested = |n: usize| "@{<p a=".repeat(n) + "@count" + &" /> }".repeat(n) + " <Fine />";
+    let comments = |n: usize| "<p title=\"ID@(@*\">".repeat(n) + " <Fine />";
+    let limit = std::time::Duration::from_millis(500);
+    parse_within(nested(256), limit);
+    parse_within(comments(4_000), limit);
+}
+
+/// Oltre 256 livelli il blocco saltato finisce alla sua vera graffa: quelle in stringhe, caratteri e commenti non
+/// contano.
+#[test]
+fn skipped_blocks_ignore_braces_in_strings_and_comments() {
+    let inner = format!("@{{ var s = \"{}\"; var c = '}}'; /* }} */ @* }} *@ // }}\n }} @z ", "}".repeat(60));
+    let text = "@{ <p>".repeat(300) + &inner + &"</p> }".repeat(300) + " @y";
+    let (s, _) = on_stack(APP_STACK, || razor::parse(&text, "P", true));
+    let names: Vec<&str> = s.toks.iter().filter(|t| !t.synth()).map(|t| t.t).collect();
+    assert!(!names.contains(&"z") && !names.contains(&"s"), "il blocco saltato non è codice: {names:?}");
+    assert!(names.contains(&"y"), "dopo il blocco il codice riprende");
+}

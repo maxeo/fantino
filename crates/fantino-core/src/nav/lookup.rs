@@ -403,6 +403,14 @@ impl<'i> Resolver<'i> {
         self.is_namespace(name).then(|| name.to_string())
     }
 
+    /// Esegue `f` senza gli alias del file: vale nella parte destra di una direttiva alias.
+    pub fn without_aliases<R>(&self, f: impl FnOnce() -> R) -> R {
+        let before = self.in_alias.replace(true);
+        let out = f();
+        self.in_alias.set(before);
+        out
+    }
+
     /// Alias di `using` con quel nome (REQ-538, passo 3).
     fn alias(&self, name: &str, scope: &Scope) -> Found {
         if self.in_alias.get() {

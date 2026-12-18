@@ -47,6 +47,8 @@ pub(crate) struct Scan<'a> {
     pub cshtml: bool,
     /// Blocchi di codice e sezioni aperti uno dentro l'altro: oltre `MAX_DEPTH` il contenuto si salta.
     depth: u32,
+    /// Ultimo `*@` del testo: un `@*` dopo non si chiude, senza cercarlo ogni volta.
+    pub last_close: Option<usize>,
 }
 
 /// Livelli di blocchi annidati letti come codice; oltre, il blocco si salta fino alla graffa che lo chiude, così la
@@ -67,7 +69,7 @@ fn word_at(s: &str) -> &str {
 
 impl<'a> Scan<'a> {
     pub fn new(src: &'a str, cshtml: bool) -> Self {
-        Scan { src, pos: 0, members: vec![], render: vec![], tags: vec![], head: vec![], directives: vec![], open: vec![], to: To::Render, cshtml, depth: 0 }
+        Scan { src, pos: 0, members: vec![], render: vec![], tags: vec![], head: vec![], directives: vec![], open: vec![], to: To::Render, cshtml, depth: 0, last_close: src.rfind("*@") }
     }
 
     fn rest(&self) -> &'a str {
@@ -356,19 +358,7 @@ impl<'a> Scan<'a> {
 
     /// Blocco oltre `MAX_DEPTH`, da `{`: si salta fino alla graffa che lo chiude e il contenuto non è codice.
     fn skip_block(&mut self) {
-        let mut depth = 0usize;
-        for (i, b) in self.rest().bytes().enumerate() {
-            if b == b'{' {
-                depth += 1;
-            } else if b == b'}' {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    self.pos += i + 1;
-                    return;
-                }
-            }
-        }
-        self.pos = self.src.len();
+        self.pos = attr::block_end(self.src, self.pos);
     }
 
     fn code_block_inner(&mut self, to: To) {

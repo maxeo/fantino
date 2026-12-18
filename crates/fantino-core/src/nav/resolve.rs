@@ -182,9 +182,25 @@ impl Ctx<'_, '_> {
         None
     }
 
-    /// Risolve il nome nel token `i`.
+    /// Risolve il nome nel token `i`. Nella parte destra di una direttiva alias gli alias del file non valgono, come
+    /// quando l'alias si espande (REQ-538).
     pub fn at(&self, i: usize) -> At {
+        let alias_target = self.s.usings.iter().any(|u| {
+            let from = u.tok as usize;
+            u.kind == super::syntax::UsingKind::Alias && from <= i && (from..self.s.toks.len()).find(|&k| self.is(k, ";")).is_some_and(|e| i < e)
+        });
+        if alias_target { self.r.without_aliases(|| self.at_name(i)) } else { self.at_name(i) }
+    }
+
+    fn at_name(&self, i: usize) -> At {
         let iu = i as u32;
+        // Il valore di un parametro `string` non è codice, nemmeno dopo un punto o dove sembra una dichiarazione:
+        // `Titolo="testo.Length"`, `Titolo="ciao.mondo prova"`.
+        if let Some(info) = self.razor {
+            if let Some(hit) = self.attribute_value(info, i) {
+                return hit;
+            }
+        }
         if let Some(d) = self.s.decls.iter().position(|d| d.tok == iu) {
             return At::Decl((self.file, d as u32));
         }
@@ -195,12 +211,6 @@ impl Ctx<'_, '_> {
         let scope = self.scope_at(i);
         let open = self.call_paren(i);
         let prev = i.checked_sub(1).and_then(|p| self.t(p)).copied();
-        // Il valore di un parametro `string` non è codice, anche dopo un punto: `Titolo="testo.Length"`.
-        if let Some(info) = self.razor {
-            if let Some(hit) = self.attribute_value(info, i) {
-                return hit;
-            }
-        }
         // In `using A.B.C;` ogni parte è un namespace, anche dopo un punto e fuori dal progetto (REQ-558).
         if self.in_namespace_name(i) {
             return At::Hit(Hit::None(format!("{name} è un namespace")));
@@ -456,7 +466,11 @@ impl Ctx<'_, '_> {
                     let found = r.find_types(self.s.toks[i].t, self.generic_arity(i), &scope);
                     return Some(At::Hit(if found.is_empty() { Hit::absent(self.s.toks[i].t) } else { Hit::Decls(found) }));
                 }
-                if f.cands.iter().all(|&d| matches!(r.s(r.decl(d).ty), "string" | "string?")) {
+                let text = |d: D| {
+                    let ty = r.s(r.decl(d).ty).trim_end_matches('?');
+                    matches!(ty.strip_prefix("global::").unwrap_or(ty), "string" | "System.String")
+                };
+                if f.cands.iter().all(|&d| text(d)) {
                     return Some(msg());
                 }
                 return None;
