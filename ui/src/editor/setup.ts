@@ -49,15 +49,24 @@ const AHEAD = 30_000;
  * scorrimento, e intanto le righe nuove restano senza colori. */
 const parseAhead = ViewPlugin.define((view) => {
   let frame = 0;
+  /** Fotogrammi rimasti per la lettura dopo l'ultimo spostamento: non continua all'infinito su file enormi. */
+  let left = 0;
+  const step = () => {
+    frame = 0;
+    if (!view.state.facet(parser) || left-- <= 0) return;
+    const { from, to } = view.viewport;
+    const upto = Math.min(view.state.doc.length, to + AHEAD + (to - from));
+    // Prima le righe visibili, anche a costo di un fotogramma più lungo: dopo un salto il testo non resta bianco.
+    if (!syntaxTreeAvailable(view.state, to)) forceParsing(view, to, 100);
+    else if (!syntaxTreeAvailable(view.state, upto)) forceParsing(view, upto, 15);
+    else return;
+    frame = requestAnimationFrame(step);
+  };
   return {
     update(u) {
-      if (!u.viewportChanged || frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const { from, to } = view.viewport;
-        const upto = Math.min(view.state.doc.length, to + AHEAD + (to - from));
-        if (view.state.facet(parser) && !syntaxTreeAvailable(view.state, upto)) forceParsing(view, upto, 15);
-      });
+      if (!u.viewportChanged) return;
+      left = 60;
+      if (!frame) frame = requestAnimationFrame(step);
     },
     destroy: () => cancelAnimationFrame(frame),
   };
