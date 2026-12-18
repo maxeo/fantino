@@ -4,14 +4,15 @@ import { Rows } from "../explorer/rows";
 import { type MenuItem, addMenu } from "../menu/context";
 import { FILE_ROW, LABEL, counts } from "./filerow";
 import { type Folder, grouped, nameOf } from "./folders";
+import type { OtherProjects, Section } from "./others";
 
 /** Scelta di «Raggruppa per cartella», uguale per tutti i progetti (REQ-303). */
 const GROUP = "modifiche-per-cartella";
 /** Rientro di ogni livello. */
 const STEP = 16;
 
-/** Un altro progetto recente con il suo stato Git. */
-export interface Other { project: Recent; status: Status }
+/** Un altro progetto, aperto in una scheda o solo recente, con il suo stato Git. */
+export interface Other { project: Recent; status: Status; open: boolean }
 
 /** Suggerimento del segno di REQ-215. */
 export const PREPARED = "Un altro programma ha preparato per il commit una versione diversa da quella su disco";
@@ -21,7 +22,9 @@ type Line =
   | { kind: "head" }
   | { kind: "file"; root: string; change: Change; other?: Other; depth?: number }
   | { kind: "folder"; root: string; folder: Folder; other?: Other; depth: number; open: boolean }
-  | { kind: "project"; other: Other; open: boolean };
+  | { kind: "project"; other: Other; open: boolean }
+  /** Intestazione di «Altri progetti» o di «Progetti recenti», che si apre e si chiude. */
+  | { kind: "others"; section: Section; open: boolean };
 
 export interface ChangesEvents {
   open: (root: string, c: Change) => void;
@@ -34,6 +37,8 @@ export interface ChangesEvents {
   history: (path: string, folder: boolean) => MenuItem;
   /** Cambiano i file scelti per il commit. */
   picked: () => void;
+  /** Sezioni «Altri progetti» e «Progetti recenti»: aperte o chiuse, e se si stanno leggendo. */
+  others: OtherProjects;
 }
 
 /** Somma delle righe aggiunte e tolte. */
@@ -48,7 +53,7 @@ export function totals(changes: Change[]): HTMLElement[] {
 
 /** Progetto di una riga: due soluzioni nella stessa cartella hanno la stessa root ma non le stesse righe. */
 const owner = (l: { root: string; other?: Other }) => (l.other ? `other:${l.other.project.path}` : l.root);
-const id = (l: Line) => (l.kind === "file" ? `${owner(l)}|${l.change.path}` : l.kind === "folder" ? `folder:${owner(l)}|${l.folder.path}` : l.kind === "project" ? `project:${l.other.project.path}` : l.kind === "head" ? "head" : "");
+const id = (l: Line) => (l.kind === "file" ? `${owner(l)}|${l.change.path}` : l.kind === "folder" ? `folder:${owner(l)}|${l.folder.path}` : l.kind === "project" ? `project:${l.other.project.path}` : l.kind === "others" ? `others:${l.section}` : l.kind === "head" ? l.kind : "");
 /** File del progetto attivo che si possono scegliere per il commit: non quelli in conflitto (REQ-221). */
 const pickable = (c: Change) => c.kind !== "conflict";
 
@@ -63,6 +68,8 @@ export interface ChangesState { selected: string; expanded: string[]; top: numbe
 
 export class ChangesList {
   private restoreTop?: number;
+  /** Posizione dopo l'ultimo disegno: se cambia, ha fatto scorrere l'utente e non si ripristina più nulla. */
+  private painted = 0;
   private selected = "";
   private expanded = new Set<string>();
   private filter = "";
@@ -85,6 +92,9 @@ export class ChangesList {
 
   constructor(private host: HTMLElement, private on: ChangesEvents) {
     this.rows = new Rows(host, FILE_ROW, (l) => this.row(l));
+    host.addEventListener("scroll", () => {
+      if (this.rows.top !== this.painted) this.restoreTop = undefined;
+    });
     host.addEventListener("click", (e) => {
       const l = this.lineAt(e.target);
       if (!l || (e.target as Element).closest("button")) return;
@@ -244,7 +254,7 @@ export class ChangesList {
   key(key: string): boolean {
     const i = this.index();
     const l = this.rows.item(i);
-    const usable = (j: number) => ["file", "folder", "project", "head"].includes(this.rows.item(j)?.kind ?? "");
+    const usable = (j: number) => ["file", "folder", "project", "head", "others"].includes(this.rows.item(j)?.kind ?? "");
     const step = (d: number) => {
       for (let j = i < 0 ? (d > 0 ? 0 : this.rows.length - 1) : i + d; j >= 0 && j < this.rows.length; j += d) if (usable(j)) return this.select(j);
     };
@@ -256,11 +266,13 @@ export class ChangesList {
     } else if (!l) return key === "ArrowRight" || key === "ArrowLeft" || key === "Enter";
     else if (key === "ArrowRight") {
       if (l.kind === "project" && !l.open) this.toggle(l.other);
+      else if (l.kind === "others" && !l.open) this.toggleOthers(l.section);
       else if (l.kind === "folder" && !l.open) this.toggleFolder(l);
       else if (l.kind === "project" || l.kind === "folder") this.select(i + 1);
       else step(1);
     } else if (key === "ArrowLeft") {
       if (l.kind === "project" && l.open) this.toggle(l.other);
+      else if (l.kind === "others" && l.open) this.toggleOthers(l.section);
       else if (l.kind === "folder" && l.open) this.toggleFolder(l);
       else if (l.kind === "file" || l.kind === "folder") this.selectParent(i, l);
     } else if (key === "Enter") this.choose(l);
@@ -298,18 +310,29 @@ export class ChangesList {
     const mine = this.visible();
     if (mine.length) lines.push({ kind: "head" });
     add(this.root, mine);
-    const changed = this.others.filter((o) => this.matching(o.status.changes).length);
-    if (changed.length) lines.push({ kind: "text", text: "Altri progetti", className: "section" });
-    for (const other of changed) {
-      const open = this.otherOpen(other);
-      lines.push({ kind: "project", other, open });
-      if (open) add(other.project.root, this.matching(other.status.changes), other);
-    }
+    const shown = this.on.others;
+    let found = 0;
+    const section = (s: Section, empty: string) => {
+      const open = shown.expanded[s];
+      const changed = open ? this.others.filter((o) => o.open === (s === "open") && this.matching(o.status.changes).length) : [];
+      found += changed.length;
+      lines.push({ kind: "others", section: s, open });
+      if (open && !changed.length) lines.push({ kind: "text", text: shown.reading ? "Lettura dei progetti..." : empty, className: "empty" });
+      for (const other of changed) {
+        const open = this.otherOpen(other);
+        lines.push({ kind: "project", other, open });
+        if (open) add(other.project.root, this.matching(other.status.changes), other);
+      }
+    };
+    // «Altri progetti» c'è solo se nelle schede ce ne sono altri aperti.
+    if (shown.openCount) section("open", "Nessun altro progetto aperto con modifiche");
+    section("recent", "Nessun progetto recente con modifiche");
     let message: string | undefined;
-    if (f && !mine.length && !changed.length) message = `Nessun file contiene "${this.filter}"`;
+    if (f && !mine.length && !found) message = `Nessun file contiene "${this.filter}"`;
     else if (!mine.length && !f) message = this.problem ?? "Nessuna modifica nel progetto corrente";
     if (message) lines.unshift({ kind: "text", text: message, className: "empty" });
     this.rows.set(lines, top);
+    this.painted = this.rows.top;
   }
 
   private choose(l: Line): void {
@@ -317,9 +340,16 @@ export class ChangesList {
     this.restoreTop = undefined;
     this.selected = id(l);
     this.rows.redraw();
-    if (l.kind === "file") this.on.open(l.root, l.change);
+    if (l.kind === "others") this.toggleOthers(l.section);
+    else if (l.kind === "file") this.on.open(l.root, l.change);
     else if (l.kind === "folder") this.toggleFolder(l);
     else this.toggle(l.other);
+  }
+
+  /** REQ-169: le sezioni degli altri progetti si aprono e si chiudono; chiuse non leggono nulla. */
+  private toggleOthers(s: Section): void {
+    this.on.others.toggle(s);
+    this.paint();
   }
 
   private toggleFolder(l: Line & { kind: "folder" }): void {
@@ -377,6 +407,13 @@ export class ChangesList {
       row.className = `change head${sel}`;
       row.title = "Seleziona tutti";
       row.append(check(this.state(this.visible())), span("name", this.name));
+      return row;
+    }
+    if (l.kind === "others") {
+      row.className = `change othershead${sel}`;
+      const opened = l.section === "open";
+      row.title = l.open ? "Chiudi la sezione" : opened ? "Mostra le modifiche degli altri progetti aperti" : "Mostra le modifiche dei progetti recenti non aperti";
+      row.append(Object.assign(document.createElement("i"), { className: l.open ? "open" : "closed" }), span("name", opened ? "Altri progetti" : "Progetti recenti"));
       return row;
     }
     if (l.kind === "project") {

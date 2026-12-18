@@ -285,10 +285,11 @@ async function steps({ js, until, cdp, type, closes }) {
   check("REQ-65 cambiando vista il filtro resta", (await js(`document.getElementById("filter-text").value`)) === "guida" && (await rows()).includes("guida.md"));
   await js(`c.filter("ordini")`);
   await view("changes");
-  check("REQ-63 nella vista Modifiche filtra i file del progetto", JSON.stringify(await rows()) === JSON.stringify(["Officina", "Officina.Dati", "Ordini.cs"]), (await rows()).join(","));
+  check("REQ-63 nella vista Modifiche filtra i file del progetto", JSON.stringify(await rows()) === JSON.stringify(["Officina", "Officina.Dati", "Ordini.cs", "Progetti recenti"]), (await rows()).join(","));
+  await js(`[...document.querySelectorAll("#tree .othershead")].find((r) => r.textContent === "Progetti recenti")?.click()`);
   await js(`c.filter("scorte")`);
   await until(`c.rows().includes("Scorte.cs")`).catch(() => {});
-  check("REQ-63 nella vista Modifiche filtra anche gli altri progetti", JSON.stringify(await rows()) === JSON.stringify(["Altri progetti", "Magazzino", "Scorte.cs"]), (await rows()).join(","));
+  check("REQ-63 nella vista Modifiche filtra anche gli altri progetti", JSON.stringify(await rows()) === JSON.stringify(["Progetti recenti", "Magazzino", "Scorte.cs"]), (await rows()).join(","));
   await view("solution");
   await act(`c.filter("riga01")`, 200);
   await act(`document.getElementById("filter-close").click()`, 300);

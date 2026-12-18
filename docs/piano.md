@@ -57,7 +57,7 @@ Il codice è scritto in buona parte da agenti, quindi contano soprattutto la let
 ### Git
 - Usa il Git installato, con le credenziali e gli hook già configurati.
 - **Modifiche**: pulsante in alto a sinistra accanto a Soluzione e Cartelle, con il numero di file e il totale delle righe (`5 +16 -431`) sempre visibili da qualsiasi vista. Filtra l'elenco ai soli file modificati, nuovi, eliminati o rinominati, con righe aggiunte e tolte (`+5 -4`). Un clic apre il diff. Si aggiorna da solo quando un file cambia dall'esterno.
-- **Altri progetti**: sotto le modifiche del progetto aperto compaiono i recenti che ne hanno, con branch e totale delle righe. Si espandono per vedere file e diff senza cambiare progetto.
+- **Altri progetti e Progetti recenti**: sotto le modifiche del progetto aperto compaiono, in due sezioni, gli altri progetti aperti nelle schede e i recenti non aperti che ne hanno, con branch e totale delle righe. Si espandono per vedere file e diff senza cambiare progetto; i recenti sono chiusi all'inizio e si leggono solo da aperti.
 - Pull e push sono visibili solo per il progetto aperto.
 - Diff unificato o affiancato e scelta dei file da committare.
 - Branch: cercare, cambiare, creare. Cronologia del repo e del file, blame.

@@ -46,7 +46,7 @@ type Opened = Repo & { gone?: string };
 let git = NO_STATUS;
 /** Perché lo stato Git non si legge, da mostrare nella vista Modifiche. */
 let gitProblem: string | undefined;
-const others = new OtherProjects(() => {
+const others = new OtherProjects(() => tabs.opened, () => {
   if (view === "changes") {
     showChanges();
     if (expandOthers) list.expandAll(expandOthers.open, expandOthers.known);
@@ -103,7 +103,7 @@ const entries = new Entries({
 const otherName = (root: string) => (root === repo.project.root ? undefined : others.list.find((o) => o.project.root === root)?.project.name);
 const list = new ChangesList(el("tree"), {
   open: (root, change) => void files.openDiff(root, change, otherName(root)),
-  switchTo: (p) => void openProject(p.path), status,
+  switchTo: (p) => void openProject(p.path), status, others,
   picked: () => gitView.paint(),
   history: (path, folder) => history.item(path, folder),
   discard: (c) => void gitView.discard(c),

@@ -109,7 +109,7 @@ async function steps({ js, click, until, key, type, cdp }) {
   console.log("OK REQ-23 selezione e posizione indipendenti dalla scheda attiva");
 
   await click('[data-view="changes"]');
-  await until('qs("#tree .change")');
+  await until('qs("#tree .change.head")');
   await js('qs("#tree").scrollTop = 1700');
   await until('qs("#tree .change[title$=\'R080.txt\']")');
   await js('qs("#tree").focus(); qs("#tree .change[title$=\'R080.txt\']").click()');

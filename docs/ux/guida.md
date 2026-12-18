@@ -299,8 +299,11 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
   a destra il file su disco. I due lati scorrono insieme. La scelta vale per tutti i confronti e resta riaprendo
   Fantino.
 - Il confronto è in sola lettura. Aprendone un altro si riusa la stessa scheda.
-- Sotto «Altri progetti» trovi i progetti recenti con modifiche. Un clic apre l'elenco dei loro file, «Apri» passa a
-  quel progetto.
+- Sotto le tue modifiche ci sono due sezioni: «Altri progetti», con i progetti aperti nelle altre schede, e «Progetti
+  recenti», con i recenti non aperti. Mostrano solo i progetti con modifiche. Un clic su un progetto apre l'elenco dei
+  suoi file, «Apri» passa a quel progetto.
+- Un clic sull'intestazione apre o chiude la sezione. «Progetti recenti» all'inizio è chiusa: finché resta chiusa
+  Fantino non legge i recenti, così la vista resta leggera.
 - Se il progetto non ha modifiche, la vista dice «Nessuna modifica nel progetto corrente».
 
 ### Scartare le modifiche di un file

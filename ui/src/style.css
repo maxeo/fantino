@@ -451,3 +451,6 @@ select { font: inherit; color: inherit; background: var(--field); border: 1px so
 .about dt { color: var(--muted); }
 .about dd { margin: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .about a { color: #589df6; cursor: pointer; }
+/* Intestazione «Altri progetti» nella vista Modifiche, aperta o chiusa (REQ-169). */
+.change.othershead { margin-top: 6px; color: var(--faint); font-size: 12px; }
+.change.othershead .name { color: var(--faint); }

@@ -44,6 +44,11 @@ export class Tabs {
     return !!this.active && this.list.length > 1;
   }
 
+  /** Progetti aperti nelle schede (REQ-169). */
+  get opened(): Recent[] {
+    return this.list;
+  }
+
   activate(p: Recent, gone = false): void {
     if (!this.list.some((t) => t.path === p.path)) this.list.push(p);
     this.active = p.path;

@@ -53,7 +53,7 @@ const HELPERS = `
   window.qs = (s) => document.querySelector(s);
   window.say = () => qs("#status").textContent;
   window.alertText = () => qs("#alert").hidden ? "" : qs("#alert .title").textContent;
-  window.rows = () => [...document.querySelectorAll("#tree .change:not(.head):not(.other)")];
+  window.rows = () => [...document.querySelectorAll("#tree .change:not(.head):not(.other):not(.othershead)")];
   window.row = (n) => rows().find((r) => r.querySelector(".name").textContent === n);
   window.dialog = () => qs("dialog.confirm[open]");
   window.texts = () => [...dialog().querySelectorAll(":scope > .text")].map((t) => t.textContent).join("|");

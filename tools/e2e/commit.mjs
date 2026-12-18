@@ -74,7 +74,7 @@ await launchApp({ repo, out, recent: [repo, other], data }, async ({ js, until, 
   await altZero();
   await until(`!!rowOf("a.txt") && !!rowOf("b.txt") && !!rowOf("src/Clienti.cs") && !qs("#commit").hidden`);
   check("REQ-211 Alt+0 apre la vista Modifiche con lo stato attivo nell'elenco", await js(`qs("[data-view=changes]").classList.contains("on") && document.activeElement === qs("#tree")`));
-  check("REQ-206 casella per ogni file e «Seleziona tutti» nella riga del progetto", await js(`qs("#tree .change.head").textContent === "Officina" && [...document.querySelectorAll("#tree .change:not(.head)")].every((r) => r.querySelector(".check"))`));
+  check("REQ-206 casella per ogni file e «Seleziona tutti» nella riga del progetto", await js(`qs("#tree .change.head").textContent === "Officina" && [...document.querySelectorAll("#tree .change:not(.head):not(.othershead)")].every((r) => r.querySelector(".check"))`));
   check("REQ-207 tutti i file sono già selezionati, anche i nuovi", await js(`head().classList.contains("on") && checkOf("nuovo con spazi è [1].txt").classList.contains("on")`));
   check("REQ-209 area del commit", (await js(`qs("#commit-branch").textContent`)) === "Commit su main" && (await js(`count()`)) === "5 di 5 file", await js(`count()`));
   check("REQ-215 segno della versione preparata", await js(`!!rowOf("b.txt").querySelector(".prepared") && rowOf("b.txt").querySelector(".prepared").title.startsWith("Un altro programma ha preparato")`));

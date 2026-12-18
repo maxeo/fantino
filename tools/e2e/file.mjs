@@ -387,6 +387,7 @@ await launchApp({ repo, out: base, recent, data }, async ({ js, until, key, type
   check("REQ-90 una sola scheda «(modifiche)», riusata", (await js(`t.tabs().filter((n) => n.includes("(modifiche)")).length`)) === 1);
   check("REQ-90 nel confronto si può incollare", JSON.stringify(await js(`t.menu(document.querySelector("#editor .cm-content"))`)).includes('"IncollaCtrl+V"'));
   await js(`t.closeMenu()`);
+  await js(`[...document.querySelectorAll("#tree .othershead")].find((r) => r.textContent === "Progetti recenti")?.click()`);
   await until(`!!document.querySelector(".change.other")`);
   await js(`document.querySelector(".change.other").click()`);
   await change("Altro.cs");

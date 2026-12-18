@@ -60,9 +60,14 @@ await launchApp(run, async ({ js, until, key, cdp, shot }) => {
   await js(HELPERS);
   const eq = async (name, expr, want) => { const got = await js(expr); check(name, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got)); };
   const space = async () => { for (const type of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 }); };
-  const mine = `names().slice(0, names().findIndex((n) => n.endsWith("Magazzino")))`;
+  const mine = `names().slice(0, names().findIndex((n) => n.endsWith("Progetti recenti")))`;
   check("REQ-303 nelle altre viste il pulsante non c'è", await js(`qs("#btn-group").hidden`));
   await js(`qs('[data-view="changes"]').click()`);
+  // I progetti recenti si leggono solo con la loro sezione aperta (REQ-169).
+  await until(`!!row("Progetti recenti")`);
+  await sleep(500);
+  await eq("REQ-169 progetti recenti chiusi all'inizio e non letti; senza altre schede «Altri progetti» non c'è", `names().slice(-1).concat(qs("#tree .other") ? "letti" : "")`, ["+Progetti recenti", ""]);
+  await js(`row("Progetti recenti").click()`);
   await until(`!!row("Magazzino") && !!row("banco.cs")`);
 
   await eq("REQ-303 attivo all'inizio: cartelle prima dei file, ordine alfabetico, catene su una riga", mine, TREE);
@@ -137,7 +142,7 @@ await launchApp(run, async ({ js, until, key, cdp, shot }) => {
   await key("ArrowLeft"); await key("ArrowLeft"); await key("ArrowLeft");
   await eq("REQ-304 dalle cartelle di un altro progetto si risale alla sua riga", `sel()`, "Magazzino");
   await js(`qs("#btn-collapse").click()`);
-  await eq("REQ-304 «Comprimi tutto» chiude tutto", `names()`, ["Officina", "+docs", "+src", "alfa.bin", "leggimi.md", "+Magazzino"]);
+  await eq("REQ-304 «Comprimi tutto» chiude tutto", `names()`, ["Officina", "+docs", "+src", "alfa.bin", "leggimi.md", "-Progetti recenti", "+Magazzino"]);
   await js(`row("Magazzino").querySelector(".name").click()`);
   await eq("REQ-304 anche le cartelle del progetto che era aperto", `names().slice(-2)`, ["-Magazzino", "+lib"]);
 
@@ -158,6 +163,7 @@ await launchApp(run, async ({ js, until, key, cdp, shot }) => {
   await js(`qs('[data-view="changes"]').click()`);
   await until(`row("Magazzino")?.matches(".head") && !!row("Officina")`);
   await eq("REQ-304 le cartelle chiuse valgono anche quando il progetto diventa attivo", `names().slice(0, 2)`, ["Magazzino", "+lib"]);
+  await eq("REQ-169 il progetto aperto nell'altra scheda sta in «Altri progetti», sopra i recenti", `names().filter((n) => /rogetti|Officina/.test(n))`, ["-Altri progetti", "+Officina", "-Progetti recenti"]);
   await js(`row("Officina").querySelector("button").click()`);
   await until(`qs(".tab.on .name")?.textContent === "Officina"`);
   await js(`qs('[data-view="changes"]').click()`);
@@ -180,6 +186,8 @@ write(twins, "src/a.cs", "uno\n");
 await launchApp({ ...run, repo: join(twins, "Prima.slnx"), recent: [join(twins, "Prima.slnx"), join(twins, "Seconda.slnx")], data: join(base, "dati-gemelli") }, async ({ js, until, key, cdp }) => {
   await js(HELPERS);
   await js(`qs('[data-view="changes"]').click()`);
+  await until(`!!row("Progetti recenti")`);
+  await js(`row("Progetti recenti").click()`);
   await until(`!!row("Seconda")`);
   await js(`qs("#tree").focus(); row("Seconda").querySelector(".name").click()`);
   const press = async () => { for (const type of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 }); };

@@ -192,7 +192,8 @@ await launchApp({ repo, out, recent: [repo, other], data: join(base, "dati") }, 
   await key("s", { ctrl: true });
   check("REQ-90 clic rapidi: ogni testo va nel suo file", await eventually(() => read("due.txt").startsWith("Ka\n") && read("nuovo.txt") === "VZnuovo\n"), JSON.stringify([read("due.txt"), read("nuovo.txt")]));
 
-  // Lo stesso file da due progetti: un testo solo.
+  // Lo stesso file da due progetti: un testo solo. I progetti recenti si leggono con la loro sezione aperta.
+  await js(`[...document.querySelectorAll("#tree .othershead")].find((r) => r.textContent === "Progetti recenti")?.click()`);
   await until(`!!qs(".change.other")`);
   await js(`qs(".change.other").click()`);
   await until(`!!row("scorte.txt")`);

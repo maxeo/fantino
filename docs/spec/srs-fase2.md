@@ -49,7 +49,7 @@ Fuori da questa funzione: configurare credenziali, chiavi o gestori delle creden
 
 ## Commit
 
-REQ-206: nella vista Modifiche ogni file del progetto attivo ha una casella a sinistra dell'icona. Sopra l'elenco, nella riga del progetto, una casella «Seleziona tutti» è piena se tutti i file sono selezionati, vuota se nessuno, con un trattino se alcuni. I file della sezione «Altri progetti» non hanno caselle.
+REQ-206: nella vista Modifiche ogni file del progetto attivo ha una casella a sinistra dell'icona. Sopra l'elenco, nella riga del progetto, una casella «Seleziona tutti» è piena se tutti i file sono selezionati, vuota se nessuno, con un trattino se alcuni. I file delle sezioni «Altri progetti» e «Progetti recenti» non hanno caselle.
 REQ-207: un file che compare nell'elenco è già selezionato, compresi i file nuovi mai aggiunti con `git add`. Un file tolto dalla selezione resta non selezionato finché rimane nell'elenco, anche cambiando progetto; se esce dall'elenco e poi ricompare, torna selezionato. Riaprendo Fantino tutti i file sono selezionati.
 REQ-208: un clic sulla casella cambia la selezione senza aprire il confronto; Spazio cambia la casella della riga attiva. Un clic su «Seleziona tutti» seleziona tutti i file se non lo erano tutti, altrimenti li toglie tutti. Con il filtro aperto (REQ-63) «Seleziona tutti» agisce solo sui file visibili.
 REQ-209: in fondo alla vista Modifiche, sempre visibile anche quando l'elenco scorre, c'è l'area del commit: una riga con a sinistra «Commit su <branch>» e a destra «<N> di <M> file», con l'aggiunta «, <K> nascosti dal filtro» se ci sono file selezionati non visibili; una casella su più righe con la scritta «Messaggio del commit», che si allarga fino a 10 righe e poi scorre; il pulsante «Commit».
@@ -67,7 +67,7 @@ REQ-220: se il branch cambia mentre si prepara il commit, per esempio per mano d
 REQ-221: un file in conflitto (in rosso) non si può selezionare: la sua casella è disattivata con il suggerimento «File in conflitto».
 REQ-222: in un repository senza commit il primo commit si fa nello stesso modo.
 
-Fuori da questa funzione: modifica dell'ultimo commit (amend), commit e push in un solo comando, commit di una parte delle righe di un file, gruppi di modifiche (changelist), modelli e cronologia dei messaggi, commit negli altri progetti della sezione «Altri progetti».
+Fuori da questa funzione: modifica dell'ultimo commit (amend), commit e push in un solo comando, commit di una parte delle righe di un file, gruppi di modifiche (changelist), modelli e cronologia dei messaggi, commit negli altri progetti (REQ-169).
 
 ## Vista Modifiche ad albero
 
@@ -76,7 +76,7 @@ REQ-304: le cartelle della vista ad albero si aprono e si chiudono con un clic s
 
 ## Scartare le modifiche di un file
 
-REQ-223: nel menu del clic destro su un file del progetto attivo nella vista Modifiche c'è «Scarta modifiche...» (Ctrl+Alt+Z); Ctrl+Alt+Z nella vista Modifiche agisce sulla riga attiva. I file della sezione «Altri progetti» non hanno questa voce.
+REQ-223: nel menu del clic destro su un file del progetto attivo nella vista Modifiche c'è «Scarta modifiche...» (Ctrl+Alt+Z); Ctrl+Alt+Z nella vista Modifiche agisce sulla riga attiva. I file degli altri progetti (REQ-169) non hanno questa voce.
 REQ-224: «Scarta modifiche...» apre la conferma «Scartare le modifiche a <nome>?» con il testo che dice cosa si perde: per un file modificato «Il file torna com'era nell'ultimo commit: si perdono 17 righe aggiunte e 4 tolte.»; per un file nuovo «Il file non è nell'ultimo commit: viene spostato nel Cestino.»; per un file eliminato «Il file viene ripristinato com'era nell'ultimo commit.»; per un file rinominato «Il file torna a chiamarsi <vecchio nome>», seguito dalle righe perse se anche il contenuto è cambiato; per un file binario «Il file torna com'era nell'ultimo commit: la versione attuale si perde.». Si aggiungono, quando vale, «Si perde anche il testo non salvato della scheda aperta.» e «Si perde anche la versione preparata da un altro programma.». Prima della conferma il testo della scheda che si può salvare viene salvato, così le righe contate sono quelle che si perdono davvero. I pulsanti sono «Scarta» e «Annulla»; all'apertura lo stato attivo è su «Annulla».
 REQ-225: con «Scarta» il file torna com'era nell'ultimo commit (contenuto, nome, presenza) ed esce dall'elenco; la sua scheda, se aperta, mostra il contenuto ripristinato senza la barra di REQ-99. Un file nuovo va nel Cestino come in REQ-284 e REQ-285 e la sua scheda si chiude. La barra di stato dice «Modifiche a <nome> scartate» o «<nome> spostato nel Cestino».
 REQ-226: se il file è cambiato su disco da quando la conferma è comparsa, le modifiche non vengono scartate e il riquadro di avviso dice «<file> è cambiato su disco: controlla le modifiche e riprova».
@@ -113,7 +113,7 @@ REQ-245: a push riuscito la barra di stato dice «Push completato: <N> commit su
 REQ-246: con HEAD staccato «Push...» è disattivato con il suggerimento «Non sei su un branch».
 REQ-247: durante un fetch, la parte di download di un pull e un push, «Annulla» nella barra di stato interrompe l'operazione: i file e i branch locali non cambiano e la barra di stato dice «<operazione> annullato», per esempio «Fetch annullato»; per il push il riquadro di avviso aggiunge «Controlla con un fetch se il remoto ha ricevuto i commit». Mentre il pull sta cambiando i file «Annulla» è disattivato con il suggerimento «Il pull sta aggiornando i file: non si può più annullare».
 REQ-248: se il remoto non si raggiunge, il riquadro di avviso dice «Impossibile raggiungere <remoto>: <motivo>»; se rifiuta l'accesso vale REQ-204.
-REQ-249: fetch, pull e push riguardano solo il progetto attivo; i progetti della sezione «Altri progetti» non hanno questi comandi.
+REQ-249: fetch, pull e push riguardano solo il progetto attivo; gli altri progetti della vista Modifiche (REQ-169) non hanno questi comandi.
 
 Fuori da questa funzione: push forzato, push dei tag, pull con rebase, stash, risoluzione dei conflitti, fetch automatico a intervalli, push verso un branch diverso da quello collegato, push di più branch insieme.
 
