@@ -110,7 +110,7 @@ async function steps({ js, click, until, key, type, cdp }) {
 
   await click('[data-view="changes"]');
   await until('qs("#tree .change.head")');
-  await js('qs("#tree").scrollTop = 1700');
+  await js('qs("#tree").dispatchEvent(new WheelEvent("wheel")); qs("#tree").scrollTop = 1700');
   await until('qs("#tree .change[title$=\'R080.txt\']")');
   await js('qs("#tree").focus(); qs("#tree .change[title$=\'R080.txt\']").click()');
   await until('qs("#file").textContent.includes("R080.txt")');

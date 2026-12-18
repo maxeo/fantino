@@ -12,7 +12,7 @@ const GROUP = "modifiche-per-cartella";
 const STEP = 16;
 
 /** Un altro progetto, aperto in una scheda o solo recente, con il suo stato Git. */
-export interface Other { project: Recent; status: Status; open: boolean }
+export interface Other { project: Recent; status: Status }
 
 /** Suggerimento del segno di REQ-215. */
 export const PREPARED = "Un altro programma ha preparato per il commit una versione diversa da quella su disco";
@@ -68,8 +68,6 @@ export interface ChangesState { selected: string; expanded: string[]; top: numbe
 
 export class ChangesList {
   private restoreTop?: number;
-  /** Posizione dopo l'ultimo disegno: se cambia, ha fatto scorrere l'utente e non si ripristina più nulla. */
-  private painted = 0;
   private selected = "";
   private expanded = new Set<string>();
   private filter = "";
@@ -92,9 +90,8 @@ export class ChangesList {
 
   constructor(private host: HTMLElement, private on: ChangesEvents) {
     this.rows = new Rows(host, FILE_ROW, (l) => this.row(l));
-    host.addEventListener("scroll", () => {
-      if (this.rows.top !== this.painted) this.restoreTop = undefined;
-    });
+    // Se l'utente scorre mentre gli altri progetti si leggono, la posizione da ripristinare non vale più.
+    for (const e of ["wheel", "pointerdown", "keydown"]) host.addEventListener(e, () => { this.restoreTop = undefined; });
     host.addEventListener("click", (e) => {
       const l = this.lineAt(e.target);
       if (!l || (e.target as Element).closest("button")) return;
@@ -314,10 +311,12 @@ export class ChangesList {
     let found = 0;
     const section = (s: Section, empty: string) => {
       const open = shown.expanded[s];
-      const changed = open ? this.others.filter((o) => o.open === (s === "open") && this.matching(o.status.changes).length) : [];
+      const ours = this.others.filter((o) => shown.opens(o.project.path) === (s === "open") && o.status.changes.length);
+      const changed = open ? ours.filter((o) => this.matching(o.status.changes).length) : [];
       found += changed.length;
       lines.push({ kind: "others", section: s, open });
-      if (open && !changed.length) lines.push({ kind: "text", text: shown.reading ? "Lettura dei progetti..." : empty, className: "empty" });
+      const text = shown.loading(s) ? "Lettura dei progetti..." : f && ours.length ? `Nessun file contiene "${f}"` : empty;
+      if (open && !changed.length) lines.push({ kind: "text", text, className: "empty" });
       for (const other of changed) {
         const open = this.otherOpen(other);
         lines.push({ kind: "project", other, open });
@@ -328,11 +327,10 @@ export class ChangesList {
     if (shown.openCount) section("open", "Nessun altro progetto aperto con modifiche");
     section("recent", "Nessun progetto recente con modifiche");
     let message: string | undefined;
-    if (f && !mine.length && !found) message = `Nessun file contiene "${this.filter}"`;
+    if (f && !mine.length && !found && !shown.reading) message = `Nessun file contiene "${this.filter}"`;
     else if (!mine.length && !f) message = this.problem ?? "Nessuna modifica nel progetto corrente";
     if (message) lines.unshift({ kind: "text", text: message, className: "empty" });
     this.rows.set(lines, top);
-    this.painted = this.rows.top;
   }
 
   private choose(l: Line): void {

@@ -10,6 +10,8 @@ export interface TabsEvents {
   /** Falso se i progetti devono restare aperti, per esempio per file non salvati. */
   close: (projects: Recent[], next?: string) => Promise<boolean>;
   status: (text: string) => void;
+  /** Una scheda è stata tolta: il suo progetto passa da «Altri progetti» ai recenti (REQ-169). */
+  dropped: () => void;
   /** Clic sul nome del branch della scheda attiva (REQ-234). */
   branch: (at: HTMLElement) => void;
 }
@@ -77,6 +79,7 @@ export class Tabs {
   drop(path: string): void {
     this.list = this.list.filter((t) => t.path !== path);
     this.draw();
+    this.on.dropped();
   }
 
   /** «Chiudi progetto» del pulsante menu. */

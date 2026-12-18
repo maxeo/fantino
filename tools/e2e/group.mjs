@@ -164,6 +164,11 @@ await launchApp(run, async ({ js, until, key, cdp, shot }) => {
   await until(`row("Magazzino")?.matches(".head") && !!row("Officina")`);
   await eq("REQ-304 le cartelle chiuse valgono anche quando il progetto diventa attivo", `names().slice(0, 2)`, ["Magazzino", "+lib"]);
   await eq("REQ-169 il progetto aperto nell'altra scheda sta in «Altri progetti», sopra i recenti", `names().filter((n) => /rogetti|Officina/.test(n))`, ["-Altri progetti", "+Officina", "-Progetti recenti"]);
+  await js(`[...document.querySelectorAll(".tab")].find((t) => t.textContent.includes("Officina")).querySelector("button").click()`);
+  await until(`!!qs("dialog.confirm[open]")`);
+  await js(`[...document.querySelectorAll("dialog.confirm[open] button")].find((b) => b.textContent === "Chiudi").click()`);
+  await until(`!names().includes("-Altri progetti") && names().includes("+Officina")`).catch(() => {});
+  await eq("REQ-169 chiudendo la scheda il progetto passa tra i recenti", `names().filter((n) => /rogetti|Officina/.test(n))`, ["-Progetti recenti", "+Officina"]);
   await js(`row("Officina").querySelector("button").click()`);
   await until(`qs(".tab.on .name")?.textContent === "Officina"`);
   await js(`qs('[data-view="changes"]').click()`);

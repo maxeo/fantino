@@ -51,7 +51,7 @@ const others = new OtherProjects(() => tabs.opened, () => {
     showChanges();
     if (expandOthers) list.expandAll(expandOthers.open, expandOthers.known);
   }
-  expandOthers = undefined;
+  if (!others.reading) expandOthers = undefined;
 });
 let expandOthers: { open: boolean; known: Set<string> } | undefined;
 let readingStatus = false;
@@ -137,7 +137,7 @@ const tabs = new Tabs(el("tabs"), {
     for (const { path } of projects) left.delete(path);
     return true;
   },
-  status,
+  status, dropped: () => others.retab(),
   branch: (at) => gitView.branchMenu(at),
 });
 const gitView = new GitView({
