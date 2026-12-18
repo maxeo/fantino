@@ -4,6 +4,19 @@ import { fullPath, span } from "../api";
 import { type Config, type Configs, plain } from "./api";
 import { pickFolder } from "./folder";
 
+/** Copia modificabile di una configurazione: un indirizzo relativo diventa assoluto sul primo indirizzo del profilo,
+ * così si vede nel campo «Indirizzo» e non resta una base nascosta (REQ-355). */
+function copyOf(x: Config, name: string): Config {
+  const copy = { ...plain(x), name, base: "" };
+  const first = x.base.split(";").map((u) => u.trim()).find(Boolean);
+  const url = x.url.trim();
+  if (first && url && !url.startsWith("http://") && !url.startsWith("https://")) {
+    const host = first.replace(/^(\w+:\/\/)(\*|\+|0\.0\.0\.0|\[::\])(?=[:/]|$)/, "$1localhost");
+    copy.url = `${host.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`;
+  }
+  return copy;
+}
+
 export interface ConfigsEvents {
   save: (mine: Config[], selected: string | null) => Promise<void>;
   /** Apre in una scheda il file da cui è letta una configurazione automatica. */
@@ -171,7 +184,7 @@ export function editConfigs(c: Configs, root: string, on: ConfigsEvents): void {
     for (let n = 2; [...auto, ...mine].some((y) => same(y.name, name)); n++) name = `Nuova configurazione ${n}`;
     add({ name, project: c.projects[0]?.file ?? "", framework: "", args: "", workdir: "", vars: [], browser: false, url: "", base: "" });
   };
-  copy.onclick = () => { const x = current(); if (x) add({ ...plain(x), name: `${x.name} (copia)` }); };
+  copy.onclick = () => { const x = current(); if (x) add(copyOf(x, `${x.name} (copia)`)); };
   del.onclick = () => {
     if (!shown?.mine) return;
     if (selected === mine[shown.i]) selected = undefined;

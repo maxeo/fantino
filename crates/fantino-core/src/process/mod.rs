@@ -117,6 +117,23 @@ pub fn stream(c: Command, cancel: &Cancel, mut started: impl FnMut(u32), mut lin
 
 /// Blocchi letti e non ancora passati a chi legge l'output.
 const QUEUE: usize = 64;
+/// Dati che possono essere già prodotti quando il comando finisce: la coda, il blocco in mano a ogni lettore e i canali
+/// del sistema, con un margine largo.
+const BACKLOG: usize = (QUEUE + 2) * 16384 + 2 * 1024 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    /// Nelle prove il limite dopo la fine del comando si può accorciare.
+    pub(crate) static LAST_WAIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::from_secs(10)) };
+}
+
+/// Attesa massima dei dati dopo la fine del comando.
+fn last_wait() -> Duration {
+    #[cfg(test)]
+    return LAST_WAIT.get();
+    #[cfg(not(test))]
+    Duration::from_secs(10)
+}
 
 /// Avvia il comando e passa a `data` i byte di stdout (`false`) e di stderr (`true`) appena arrivano. `bound`: il
 /// comando termina con Fantino. `started` riceve il numero del processo del comando, anche dietro il guardiano.
@@ -193,13 +210,22 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
         };
         let _ = tx.send(Event::End(status));
     });
-    // Dopo la fine del comando basta un secondo senza dati per smettere, e comunque dieci in tutto.
+    // Dopo la fine del comando basta un secondo senza dati per smettere, e comunque dieci in tutto: il limite serve per i
+    // canali tenuti aperti da un processo rimasto. I dati già prodotti alla fine del comando, in coda o nei canali, si
+    // leggono comunque tutti, anche se chi li raccoglie ci mette più di dieci secondi: sono al più `BACKLOG` byte.
     const QUIET: Duration = Duration::from_secs(1);
-    const LAST: Duration = Duration::from_secs(10);
+    let last = last_wait();
+    let mut backlog = BACKLOG;
     let mut end: Option<(std::io::Result<ExitStatus>, Instant)> = None;
     loop {
         let event = match &end {
-            Some((_, at)) if at.elapsed() >= LAST => break,
+            Some((_, at)) if at.elapsed() >= last => match rx.try_recv() {
+                Ok(Event::Data(err, bytes)) if bytes.len() <= backlog => {
+                    backlog -= bytes.len();
+                    Some(Event::Data(err, bytes))
+                }
+                _ => break,
+            },
             Some(_) => rx.recv_timeout(QUIET).ok(),
             None => rx.recv().ok(),
         };

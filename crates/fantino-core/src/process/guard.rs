@@ -151,8 +151,9 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
             Err(_) => break Event::Stop,
         }
     };
-    // Una richiesta di arresto arrivata insieme alla fine del comando ha la precedenza sull'esito.
-    if let Event::Exited(status) = event && !STOP_REQUESTED.load(Ordering::SeqCst) {
+    // Una richiesta di arresto arrivata insieme alla fine del comando ha la precedenza sull'esito, anche se il thread che
+    // legge lo stdin o il segnale non l'hanno ancora registrata.
+    if let Event::Exited(status) = event && !STOP_REQUESTED.load(Ordering::SeqCst) && !stop_pending(&link, parent) {
         let _ = link.write_all(&status.into_raw().to_ne_bytes());
         // Fine normale: nessun segnale al gruppo, così i server dell'SDK restano in vita (REQ-320).
         if !STOP_REQUESTED.load(Ordering::SeqCst) {
@@ -162,8 +163,18 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
     close()
 }
 
+/// Fantino ha già chiesto l'arresto o è terminato: lo stdin è finito o il padre non è più Fantino.
+fn stop_pending(link: &UnixStream, parent: libc::pid_t) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut byte = 0u8;
+    // SAFETY: lettura di prova di un byte, senza toglierlo e senza attendere, su un socket aperto.
+    let n = unsafe { libc::recv(link.as_raw_fd(), (&raw mut byte).cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+    // SAFETY: nessun parametro.
+    n == 0 || (n > 0 && byte == b'\n') || unsafe { libc::getppid() } != parent
+}
+
 /// Solo in caso di arresto, SIGTERM al gruppo e ai discendenti usciti dal gruppo, e dopo al massimo due secondi SIGKILL,
-/// guardiano compreso.
+/// guardiano compreso. Se `/proc` non si legge si continua a riprovare e alla fine vale almeno il gruppo.
 fn close() -> ! {
     let group = std::process::id() as libc::pid_t;
     // SAFETY: al momento della chiusura nessun nuovo comando erediterà questa scelta.
@@ -171,7 +182,9 @@ fn close() -> ! {
     signal_group(group, libc::SIGTERM);
     signal_descendants(libc::SIGTERM);
     let until = Instant::now() + GRACE;
-    while Instant::now() < until && (others(group) || !descendants().is_empty()) {
+    while Instant::now() < until && (others(group) || descendants().is_none_or(|d| !d.is_empty())) {
+        // Chi è nato o è stato adottato dopo il primo segnale lo riceve ora.
+        signal_descendants(libc::SIGTERM);
         thread::sleep(Duration::from_millis(50));
     }
     // Uccidendo un processo i suoi figli diventano orfani e passano al guardiano: si ripete finché ne restano. Per ultimo
@@ -186,27 +199,55 @@ fn close() -> ! {
     std::process::abort()
 }
 
-/// Processi vivi che discendono dal guardiano, letti da `/proc`.
-fn descendants() -> Vec<libc::pid_t> {
+/// Processo letto da `/proc`: numero, padre, se è terminato in attesa di essere raccolto e istante di avvio, che lo
+/// distingue da un processo nuovo con lo stesso numero.
+#[derive(Clone, Copy)]
+struct Proc {
+    pid: libc::pid_t,
+    ppid: libc::pid_t,
+    zombie: bool,
+    start: u64,
+}
+
+/// Processi vivi che discendono dal guardiano, letti da `/proc`; niente se `/proc` non si legge.
+fn descendants() -> Option<Vec<Proc>> {
     let me = std::process::id() as libc::pid_t;
-    let all: Vec<(libc::pid_t, libc::pid_t, bool)> = processes().collect();
+    let all = processes()?;
     let mut found = vec![me];
     let mut i = 0;
     while i < found.len() {
         let parent = found[i];
-        found.extend(all.iter().filter(|(pid, ppid, _)| *ppid == parent && !found.contains(pid)).map(|(pid, ..)| *pid).collect::<Vec<_>>());
+        found.extend(all.iter().filter(|p| p.ppid == parent && !found.contains(&p.pid)).map(|p| p.pid).collect::<Vec<_>>());
         i += 1;
     }
-    found.retain(|pid| *pid != me && all.iter().any(|(p, _, zombie)| p == pid && !zombie));
-    found
+    Some(all.into_iter().filter(|p| p.pid != me && !p.zombie && found.contains(&p.pid)).collect())
 }
 
-/// Manda il segnale a ogni discendente vivo; vero se ce n'era almeno uno.
+/// Manda il segnale a ogni discendente vivo; vero se ce n'era almeno uno o se `/proc` non si legge.
+///
+/// Fra la lettura di `/proc` e il segnale un discendente può terminare ed essere raccolto dal padre, e il suo numero
+/// passare a un altro processo. Il segnale parte quindi da un pidfd aperto prima di rileggere l'istante di avvio: se
+/// coincide, il pidfd è proprio quel discendente. Senza pidfd (Linux prima della 5.3) si usa `kill` dopo lo stesso
+/// controllo.
 fn signal_descendants(signal: libc::c_int) -> bool {
-    let all = descendants();
-    for pid in &all {
-        // SAFETY: il processo è un discendente del guardiano, appena letto da `/proc`.
-        unsafe { libc::kill(*pid, signal) };
+    let Some(all) = descendants() else { return true };
+    for p in &all {
+        // SAFETY: chiamate di sistema senza puntatori, tranne il nullo ammesso da pidfd_send_signal.
+        unsafe {
+            let fd = libc::syscall(libc::SYS_pidfd_open, p.pid, 0) as libc::c_int;
+            if read(p.pid).is_none_or(|now| now.start != p.start || now.zombie) {
+                if fd >= 0 {
+                    libc::close(fd);
+                }
+                continue;
+            }
+            if fd >= 0 {
+                libc::syscall(libc::SYS_pidfd_send_signal, fd, signal, std::ptr::null::<libc::siginfo_t>(), 0);
+                libc::close(fd);
+            } else {
+                libc::kill(p.pid, signal);
+            }
+        }
     }
     !all.is_empty()
 }
@@ -214,25 +255,25 @@ fn signal_descendants(signal: libc::c_int) -> bool {
 /// Raccoglie i figli adottati già terminati, tranne il comando, che attende un altro thread.
 fn reap(main: u32) {
     let me = std::process::id() as libc::pid_t;
-    for (pid, ppid, zombie) in processes() {
-        if zombie && ppid == me && pid as u32 != main {
+    for p in processes().unwrap_or_default() {
+        if p.zombie && p.ppid == me && p.pid as u32 != main {
             // SAFETY: il processo è un figlio terminato del guardiano.
-            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+            unsafe { libc::waitpid(p.pid, std::ptr::null_mut(), libc::WNOHANG) };
         }
     }
 }
 
-/// Processi del sistema: numero, padre e se è terminato in attesa di essere raccolto.
-fn processes() -> impl Iterator<Item = (libc::pid_t, libc::pid_t, bool)> {
-    std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| {
-        let pid = e.file_name().to_str()?.parse().ok()?;
-        let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
-        // Dopo il nome tra parentesi: stato e padre.
-        let mut f = stat.rsplit_once(')')?.1.split_whitespace();
-        let state = f.next()?;
-        let ppid = f.next()?.parse().ok()?;
-        Some((pid, ppid, state == "Z"))
-    })
+/// Processi del sistema; niente se `/proc` non si legge.
+fn processes() -> Option<Vec<Proc>> {
+    let dir = std::fs::read_dir("/proc").ok()?;
+    Some(dir.flatten().filter_map(|e| read(e.file_name().to_str()?.parse().ok()?)).collect())
+}
+
+fn read(pid: libc::pid_t) -> Option<Proc> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // Dopo il nome tra parentesi: stato, padre, poi l'istante di avvio, ventesimo campo da lì (`starttime`).
+    let f: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    Some(Proc { pid, ppid: f.get(1)?.parse().ok()?, zombie: *f.first()? == "Z", start: f.get(19)?.parse().ok()? })
 }
 
 fn signal_group(group: libc::pid_t, signal: libc::c_int) {
@@ -295,4 +336,32 @@ fn normal_exit_and_external_sigterm() {
             assert_eq!(lines.next().unwrap().unwrap(), "vivo");
         }
     }
+}
+
+/// L'arresto già chiesto ha la precedenza sull'uscita normale: si vede dalla fine dello stdin, anche se un altro thread
+/// l'ha già letta.
+#[test]
+fn a_stop_already_asked_is_seen() {
+    let (link, fantino) = UnixStream::pair().unwrap();
+    // SAFETY: nessun parametro.
+    let parent = unsafe { libc::getppid() };
+    assert!(!stop_pending(&link, parent));
+    assert!(stop_pending(&link, parent + 1), "padre cambiato");
+    fantino.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(stop_pending(&link, parent));
+    let mut rest = Vec::new();
+    (&link).read_to_end(&mut rest).unwrap();
+    assert!(stop_pending(&link, parent), "la fine resta visibile dopo la lettura");
+}
+
+/// I discendenti si trovano anche fuori dal gruppo e si riconoscono dall'istante di avvio.
+#[test]
+fn finds_descendants_with_their_start() {
+    let mut child = Command::new("sh").args(["-c", "sleep 5"]).spawn().unwrap();
+    let me = read(std::process::id() as libc::pid_t).unwrap();
+    let found = descendants().unwrap();
+    let kid = found.iter().find(|p| p.pid as u32 == child.id()).expect("figlio non trovato");
+    assert!(kid.start >= me.start && !kid.zombie);
+    let _ = child.kill();
+    let _ = child.wait();
 }

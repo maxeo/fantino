@@ -24,7 +24,7 @@ export interface BuildEvents {
 
 /** Ciò che aggiunge l'avvio delle app (REQ-319, REQ-333, REQ-341, REQ-358), impostato da `run/runner`. */
 export interface AppHooks {
-  /** Configurazione dell'app avviata, o in avvio, nel progetto aperto con il percorso `project`. */
+  /** Configurazione dell'app avviata, o in avvio anche mentre compila, nel progetto aperto con il percorso `project`. */
   running: (project: string) => string | undefined;
   /** Progetti con un'app avviata o in avvio, per la conferma alla chiusura; `building`: l'avvio sta ancora compilando. */
   apps: () => { project: string; name: string; config: string; building: boolean }[];
@@ -175,11 +175,12 @@ async function compile(): Promise<void> {
   await build(r, target(r).path!);
 }
 
-/** Salva i file del progetto (REQ-317) e compila `path`: la soluzione, o il progetto .NET da avviare con il suo
- * `framework` (REQ-353). Vero se la compilazione è riuscita. */
-export async function build(r: Repo, path: string, framework?: string): Promise<boolean> {
+/** Salva i file del progetto (REQ-317) e compila `path`: la soluzione, o il progetto .NET da avviare (REQ-353). Per
+ * l'avvio `framework` è quello della configurazione, vuoto per il primo del progetto, scelto dopo il salvataggio. Se la
+ * compilazione è riuscita dà il framework compilato, vuoto per «Compila»; altrimenti niente. */
+export async function build(r: Repo, path: string, framework?: string): Promise<string | undefined> {
   const { root, name, path: project } = r.project;
-  if (running.has(project)) return false;
+  if (running.has(project)) return undefined;
   let end = () => {};
   const run: Run = { name, root, started: Date.now(), done: new Promise((ok) => (end = ok)), id: ++requests, stopped: false };
   running.set(project, run);
@@ -191,18 +192,18 @@ export async function build(r: Repo, path: string, framework?: string): Promise<
     // «Ferma» durante il salvataggio: la compilazione non parte.
     if (run.stopped) {
       say("Compilazione fermata");
-      return false;
+      return undefined;
     }
     if (saved.failed.length) {
       showAlert(buildAlert(project), { title: "Compilazione non avviata: alcuni file non sono stati salvati", items: saved.failed });
-      return false;
+      return undefined;
     }
     const f = await buildRun(project, root, path, new Date().toLocaleTimeString("it-IT"), run.id, framework);
     report(project, f, say);
-    return f.ok && !f.stopped;
+    return f.ok && !f.stopped ? f.framework : undefined;
   } catch (e) {
     failed(project, e as BuildError, say);
-    return false;
+    return undefined;
   } finally {
     running.delete(project);
     end();
@@ -236,7 +237,8 @@ function failed(project: string, e: BuildError, say: (text: string) => void): vo
 function stop(): void {
   const project = on.repo()?.project.path;
   const run = project ? running.get(project) : undefined;
-  if (project && !run && hooks.running(project)) void hooks.stop(project);
+  // Ferma anche un avvio ancora in compilazione o non ancora registrato: non partirà più.
+  if (project && hooks.running(project)) void hooks.stop(project);
   if (!project || !run) return;
   run.stopped = true;
   void buildStop(project, run.id);
@@ -326,9 +328,10 @@ export async function runGuard(projects?: string[]): Promise<boolean> {
   const mine = (project: string) => !projects || projects.includes(project);
   const list = [...running].filter(([project]) => mine(project));
   const apps = hooks.apps().filter((a) => mine(a.project));
+  // Un avvio che sta compilando è già nella riga della compilazione; prima che la compilazione parta ha la sua riga.
   const items = [
     ...list.map(([, r]) => `Nel progetto ${r.name} è in corso una compilazione`),
-    ...apps.filter((a) => !a.building).map((a) => `Nel progetto ${a.name} è avviata ${a.config}`),
+    ...apps.filter((a) => !a.building || !running.has(a.project)).map((a) => `Nel progetto ${a.name} è avviata ${a.config}`),
   ];
   if (!items.length) return true;
   const ok = projects?.length === 1 && items.length === 1

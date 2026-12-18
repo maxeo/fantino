@@ -121,6 +121,35 @@ fn a_slow_reader_loses_no_lines() {
     assert!(seen.iter().enumerate().all(|(i, l)| *l == format!("riga {}", i + 1)));
 }
 
+/// I dati già prodotti alla fine del comando arrivano tutti, anche se chi li raccoglie supera il limite di attesa.
+#[test]
+fn data_left_in_the_queue_is_not_lost() {
+    const N: usize = 20000;
+    let dir = crate::testgit::temp("coda");
+    let file = dir.join("righe.txt");
+    std::fs::write(&file, (1..=N).map(|i| format!("riga {i}\n")).collect::<String>()).unwrap();
+    let mut c = if cfg!(windows) { Command::new("cmd") } else { Command::new("cat") };
+    if cfg!(windows) {
+        c.arg("/c").arg("type").arg(&file);
+    } else {
+        c.arg(&file);
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    LAST_WAIT.set(Duration::from_millis(100));
+    let mut seen = 0;
+    let status = stream(c, &Cancel::default(), |_| {}, |l, _| {
+        seen += 1;
+        assert_eq!(l.trim(), format!("riga {seen}"));
+        if seen % 1000 == 0 {
+            thread::sleep(Duration::from_millis(30));
+        }
+    });
+    LAST_WAIT.set(Duration::from_secs(10));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.unwrap().success());
+    assert_eq!(seen, N);
+}
+
 #[cfg(windows)]
 fn alive(name: &str) -> Vec<u32> {
     let out = Command::new("tasklist").args(["/FI", &format!("IMAGENAME eq {name}"), "/FO", "CSV", "/NH"]).output().unwrap();

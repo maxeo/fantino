@@ -187,6 +187,7 @@ try {
     await shot("avvio-configurazioni-automatica");
     await js(`qs(".run-configs .copy").click()`);
     check("REQ-347 «Duplica» crea una copia modificabile", (await js(`field("Nome").value`)) === "Officina.Web: http (copia)" && !(await js(`field("Nome").readOnly`)));
+    check("REQ-355 nella copia l'indirizzo relativo diventa assoluto sull'indirizzo del profilo", (await js(`field("Indirizzo").value`)) === `http://localhost:${port}/stato`, await js(`field("Indirizzo").value`));
     // Nuova configurazione per la console, con un valore da chiedere.
     await js(`qs(".run-configs .new").click()`);
     await js(`setField("Nome", "")`);
@@ -366,15 +367,15 @@ try {
     await js(`setField("Argomenti", "molte")`);
     await js(`qs(".run-configs .ok").click()`);
     await until(`!qs("dialog.run-configs")`);
-    // Reattività mentre arrivano le righe, da quando la scheda segna l'app avviata: intervalli tra i fotogrammi, ritardo
-    // di un timer di 50 ms (come un tasto, aspetta che il thread dell'interfaccia sia libero) e blocchi lunghi.
+    // Reattività da «Avvia» fino all'ultima riga, compresa la compilazione: intervalli tra i fotogrammi, ritardo di un
+    // timer di 50 ms (come un tasto, aspetta che il thread dell'interfaccia sia libero) e blocchi lunghi.
     await js(`(() => {
-      window.busy = { on: true, from: 0, frames: [], timers: [], longest: 0 };
+      window.busy = { on: true, from: performance.now(), frames: [], timers: [], longest: 0 };
       new PerformanceObserver((l) => { for (const e of l.getEntries()) if (busy.on && busy.from && e.startTime >= busy.from) busy.longest = Math.max(busy.longest, e.duration); }).observe({ entryTypes: ["longtask"] });
       let last = performance.now();
-      const frame = () => { const now = performance.now(); if (busy.from) busy.frames.push(Math.round(now - last)); else if (qs("#tabs .tab .app")) busy.from = now; last = now; if (busy.on) requestAnimationFrame(frame); };
+      const frame = () => { const now = performance.now(); busy.frames.push(Math.round(now - last)); last = now; if (busy.on) requestAnimationFrame(frame); };
       requestAnimationFrame(frame);
-      const timer = () => { const t = performance.now(); setTimeout(() => { if (busy.from && t >= busy.from) busy.timers.push(Math.round(performance.now() - t - 50)); if (busy.on) timer(); }, 50); };
+      const timer = () => { const t = performance.now(); setTimeout(() => { busy.timers.push(Math.round(performance.now() - t - 50)); if (busy.on) timer(); }, 50); };
       timer();
     })()`);
     await js(`launchButton().click()`);
@@ -387,6 +388,9 @@ try {
     const last = await js(end);
     const [written, at] = last.match(/\d+/g).map(Number);
     check(`REQ-414 100.000 righe scritte in ${written} ms, nel pannello ${seen - at} ms dopo`, written < 10000 && seen - at < 1000 && (await js(`runOut().includes("\\nriga 100000\\n")`)), last);
+    // Tutte e in ordine, entro le ultime 50.000 righe conservate (REQ-330): l'ultima è la 100.000 e non ne manca nessuna.
+    const order = await js(`(() => { const n = runLines().filter((l) => /^riga \\d+$/.test(l)).map((l) => Number(l.slice(5))); return { count: n.length, last: n.at(-1), gaps: n.filter((v, i) => i > 0 && v !== n[i - 1] + 1).length }; })()`);
+    check(`REQ-414 righe arrivate tutte e in ordine (${order.count} conservate)`, order.last === 100000 && order.gaps === 0 && order.count >= 49990, JSON.stringify(order));
     const frameMax = Math.max(0, ...busy.frames), timerMax = Math.max(0, ...busy.timers);
     const responsive = `fotogramma più lungo ${frameMax} ms su ${busy.frames.length}, timer in ritardo al massimo di ${timerMax} ms, blocco più lungo ${busy.longest} ms`;
     if (frameMax > 200 && ps("[bool](Get-Process LogonUI -ErrorAction SilentlyContinue)") === "True") console.log(`NOTA REQ-414 reattività non misurabile a schermo bloccato (${responsive})`);

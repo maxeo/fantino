@@ -19,7 +19,7 @@ pub struct Program {
     pub env: Vec<(String, String)>,
 }
 
-/// Argomenti scritti come in una riga di comando di Windows (REQ-349): separati da spazi, tra virgolette doppie quelli con
+/// Argomenti scritti come in una riga di comando di Windows (REQ-349): separati da spazi o tabulazioni, tra virgolette doppie quelli con
 /// spazi. Le barre inverse contano solo prima di una virgoletta: un numero pari ne lascia la metà e la virgoletta apre o
 /// chiude, un numero dispari ne lascia la metà e una virgoletta; `""` dentro le virgolette è una virgoletta.
 pub fn split_args(text: &str) -> Vec<String> {
@@ -50,7 +50,8 @@ pub fn split_args(text: &str) -> Vec<String> {
                 quoted = !quoted;
                 current.get_or_insert_with(String::new);
             }
-            c if c.is_whitespace() && !quoted => args.extend(current.take()),
+            // Come nella riga di comando di Windows separano solo lo spazio e la tabulazione.
+            ' ' | '\t' if !quoted => args.extend(current.take()),
             c => current.get_or_insert_with(String::new).push(c),
         }
     }
@@ -131,6 +132,12 @@ pub fn properties(output: &str) -> Option<HashMap<String, String>> {
     Some(props.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
 }
 
+/// Framework con cui si compila e si avvia: quello della configurazione o, se è vuoto, il primo del progetto .NET.
+/// «Avvia» lo sceglie una volta sola, dopo il salvataggio dei file, e lo passa alla compilazione e all'avvio (REQ-353).
+pub fn framework(chosen: &str, project: Option<&ExeProject>) -> String {
+    if chosen.is_empty() { project.and_then(|p| p.frameworks.first().cloned()).unwrap_or_default() } else { chosen.to_string() }
+}
+
 /// Chiede a MSBuild come si avvia il progetto .NET compilato in Debug e prepara il programma (REQ-353, REQ-364).
 pub fn resolve(root: &Path, data: &Path, config: &Config, project: &ExeProject, values: &HashMap<String, String>, cancel: &Cancel) -> Result<Program, String> {
     let file = root.join(&project.file);
@@ -149,7 +156,7 @@ pub fn resolve(root: &Path, data: &Path, config: &Config, project: &ExeProject, 
         Tool::MsBuild { exe, .. } => build::command(exe, dir),
     };
     c.arg(&file).args(["-nologo", "-getProperty:RunCommand", "-getProperty:RunArguments", "-getProperty:TargetPath", "-p:Configuration=Debug"]);
-    let framework = if config.framework.is_empty() { project.frameworks.first().cloned().unwrap_or_default() } else { config.framework.clone() };
+    let framework = framework(&config.framework, Some(project));
     if !framework.is_empty() {
         c.arg(format!("-p:TargetFramework={framework}"));
     }

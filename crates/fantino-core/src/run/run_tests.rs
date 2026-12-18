@@ -127,6 +127,9 @@ fn splits_arguments_and_finds_the_folder() {
     assert_eq!(start::split_args(r#"--porta 80  "due parole" "" fine"x y"z"#), ["--porta", "80", "due parole", "", "finex yz"]);
     assert_eq!(start::split_args(r#"exec "C:\app\App.dll" "a \"b\"""#), ["exec", r"C:\app\App.dll", r#"a "b""#]);
     assert!(start::split_args("   ").is_empty());
+    // Separano solo spazio e tabulazione: gli altri spazi Unicode e gli a capo restano nell'argomento.
+    assert_eq!(start::split_args("a\u{a0}b\tc \u{2003}d e\nf"), ["a\u{a0}b", "c", "\u{2003}d", "e\nf"]);
+    assert!(start::split_args(" \t ").is_empty());
     // Regole di Windows per le barre inverse prima delle virgolette.
     assert_eq!(start::split_args(r#""C:\cartella\" dopo"#), [r#"C:\cartella" dopo"#]);
     assert_eq!(start::split_args(r#""C:\cartella\\" dopo"#), [r"C:\cartella\", "dopo"]);
@@ -138,6 +141,16 @@ fn splits_arguments_and_finds_the_folder() {
     assert_eq!(start::workdir(dir, "dati"), dir.join("dati"));
     let absolute = std::env::temp_dir();
     assert_eq!(start::workdir(dir, &absolute.to_string_lossy()), absolute);
+}
+
+/// REQ-353: il framework della configurazione, o il primo del progetto .NET, uguale per compilazione e avvio.
+#[test]
+fn chooses_the_framework_once() {
+    let many = projects::parse("M.csproj", r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFrameworks>net10.0;net8.0</TargetFrameworks></PropertyGroup></Project>"#).unwrap();
+    assert_eq!(start::framework("", Some(&many)), "net10.0");
+    assert_eq!(start::framework("net8.0", Some(&many)), "net8.0");
+    assert_eq!(start::framework("", projects::parse("A.csproj", EXE).as_ref()), "net10.0");
+    assert_eq!(start::framework("", None), "");
 }
 
 /// REQ-351, REQ-352, REQ-356: valori chiesti, caselle vuote, cartella di WebView2.

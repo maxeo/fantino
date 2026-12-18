@@ -49,14 +49,6 @@ let reading = 0;
 /** Il progetto contiene progetti .NET (REQ-310). */
 const net = (r: Repo) => /\.slnx?$/i.test(r.project.path) || r.files.some(isProject);
 
-/** Framework con cui compilare e avviare la configurazione: il suo, o il primo di un progetto con più framework
- * (REQ-346, REQ-353). */
-function framework(project: string, e: Entry): string {
-  if (e.framework) return e.framework;
-  const all = configs.get(project)?.projects.find((p) => p.file === e.project)?.frameworks ?? [];
-  return all.length > 1 ? all[0] : "";
-}
-
 /** File di progetto .NET: quelli della soluzione o della cartella. */
 function projectFiles(r: Repo): string[] {
   return (r.solution ? r.solution.projects.map((p) => p.file) : r.files).filter(isProject);
@@ -100,7 +92,7 @@ export function setupRun(events: RunEvents): void {
   bar.children[0].after(holder);
   bar.prepend(selector.button);
   setAppHooks({
-    running: (project) => { const l = launches.get(project); return l && l.stage !== "build" ? l.config : undefined; },
+    running: (project) => launches.get(project)?.config,
     apps: () => [...launches].map(([project, l]) => ({ project, name: l.name, config: l.config, building: l.stage === "build" })),
     stop,
     chosen: (project) => chosen(project)?.project,
@@ -199,12 +191,13 @@ async function launch(): Promise<void> {
     // Registrato prima di compilare: «Ferma», «Compila» o la chiusura del progetto lo annullano anche prima che parta.
     me.run = await runBegin(project, entry.name);
     if (me.stopped || launches.get(project) !== me) return;
-    const ok = await build(r, fullPath(root, entry.project), framework(project, entry));
-    if (!ok || launches.get(project) !== me) return;
+    // Il framework si sceglie una volta sola, dopo il salvataggio: la compilazione e l'avvio usano lo stesso.
+    const framework = await build(r, fullPath(root, entry.project), entry.framework);
+    if (framework === undefined || launches.get(project) !== me) return;
     if (me.stopped) return say(project, name, `${entry.name} fermata`);
     me.stage = "start";
     buildChanged();
-    const started = await runStart(project, me.run, root, plain(entry), values, new Date().toLocaleTimeString("it-IT"));
+    const started = await runStart(project, me.run, root, { ...plain(entry), framework }, values, new Date().toLocaleTimeString("it-IT"));
     if (launches.get(project) !== me) return;
     if (started.pid === null) return say(project, name, `${entry.name} fermata`);
     me.stage = "running";

@@ -12,6 +12,8 @@ export interface Lines { start: number; lines: string[]; trimmed: number; styles
 export interface Finished {
   ok: boolean; stopped: boolean; errors: number; warnings: number; locked: boolean; lockers: string[];
   millis: number; classic: boolean;
+  /** Framework compilato prima dell'avvio, quello con cui l'app parte (REQ-353). */
+  framework: string;
 }
 /** Una pagina dello stato di un progetto: `from` è il numero del primo errore, `more` dice che ce ne sono altre. */
 export interface Snapshot { running: boolean; build: number; lines: Lines; diagnostics: Diagnostic[]; from: number; more: boolean; finished: boolean }
@@ -24,7 +26,7 @@ export type BuildError = { kind: "noSdk" } | { kind: "globalJson"; version: stri
 
 // Un progetto si riconosce dal percorso con cui è aperto (`project`); `root` è la sua cartella, per i file.
 export const buildRun = (project: string, root: string, target: string, time: string, id: number, framework?: string) =>
-  invoke<Finished>("build_run", { project, root, target, time, id, framework: framework || null });
+  invoke<Finished>("build_run", { project, root, target, time, id, framework: framework ?? null });
 export const buildStop = (project: string, id: number) => invoke<void>("build_stop", { project, id });
 export const buildClear = (project: string) => invoke<void>("build_clear", { project });
 export const buildState = (project: string, line: number, from: number) => invoke<Snapshot>("build_state", { project, line, from });
