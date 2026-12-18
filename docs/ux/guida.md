@@ -530,19 +530,24 @@ com'è: feed, credenziali e gestori delle credenziali. Non legge password e non 
   - un segno rosso o giallo per le vulnerabilità, secondo la gravità;
   - il nome barrato per i pacchetti deprecati.
 - «Transitivi», chiusa all'inizio, elenca i pacchetti che arrivano tramite altri pacchetti; il titolo dice quanti sono
-  vulnerabili.
+  vulnerabili. Un pacchetto diretto in un progetto e transitivo in un altro resta tra gli installati, con i segni di
+  tutti e due; il dettaglio dice in quale progetto arriva tramite altri.
+- Se `dotnet` non riesce a leggere un solo progetto, in cima all'elenco compaiono il nome del progetto e il motivo; gli
+  altri progetti si vedono lo stesso.
 - I progetti con `packages.config` hanno un gruppo a parte, in sola lettura.
 - Con le frecce scegli il pacchetto; a destra il dettaglio mostra, per ogni progetto, la versione, i framework, le
   condizioni («solo se ...»), le vulnerabilità con il collegamento all'avviso e il motivo della deprecazione con
   l'alternativa.
 - «Pre-release» fa considerare anche le versioni pre-release negli aggiornamenti; la scelta resta per ogni progetto.
-- Il controllo dei feed si fa all'apertura del pannello e con «Ricarica», mai da solo a intervalli. «Restore» fa il
-  restore della soluzione o dei progetti della cartella.
+- Il controllo dei feed si fa all'apertura del pannello e con «Ricarica», mai da solo a intervalli; se apri il pannello
+  durante una compilazione, parte quando la compilazione finisce. «Restore» fa il restore della soluzione o dei progetti
+  della cartella.
 
 ### Feed e accesso
 
 - «Feed» mostra i feed nell'ordine di NuGet, con l'indirizzo o la cartella, «disattivato» se lo è e il `nuget.config`
-  che lo definisce: un clic lo apre. «‹ Pacchetti» torna all'elenco.
+  che lo definisce: un clic lo apre. «‹ Pacchetti» torna all'elenco. Utente, password e token scritti nell'indirizzo
+  non si mostrano mai, neanche nei messaggi.
 - Se un feed non risponde o rifiuta l'accesso, gli altri si usano lo stesso e in cima all'elenco compare il motivo.
 - Se un gestore delle credenziali chiede di accedere, per esempio con un codice da scrivere nel browser, in basso a
   destra compare «NuGet chiede di accedere» con il messaggio, gli indirizzi cliccabili e «Copia codice». Il resto di
