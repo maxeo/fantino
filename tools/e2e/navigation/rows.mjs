@@ -74,6 +74,16 @@ assert.equal(shown.length, LIMIT);
 assert.equal(key(shown[LIMIT - 1]), key(certainRows[600]));
 assert(shown.every((t) => t.certain) && ordered(shown), "riga certa fuori dal suo gruppo");
 
+// Le righe mostrate sono una copia: un pacchetto con righe che vengono prima, arrivato prima del ridisegno, non sposta
+// quelle su cui valgono frecce e Invio.
+const drawn = new RowSet(usageOrder);
+drawn.add(sorted.slice(10, 20));
+const lines = drawn.shown();
+const before = lines.map(key);
+drawn.add(sorted.slice(0, 5));
+assert.deepEqual(lines.map(key), before, "righe disegnate cambiate da un pacchetto");
+assert.equal(key(drawn.shown()[0]), key(sorted[0]));
+
 // Dichiarazioni: righe già in ordine, mostrate così come arrivano.
 const declarations = RowSet.of(sorted.slice(0, 3).reverse());
 assert.deepEqual(declarations.shown().map(key), sorted.slice(0, 3).reverse().map(key));

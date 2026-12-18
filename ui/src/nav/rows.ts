@@ -102,11 +102,12 @@ export class RowSet {
 
   /**
    * Righe da mostrare, al più `LIMIT` (REQ-566): le prime; se la riga scelta è uscita dalle prime ma passa ancora il
-   * filtro prende il posto dell'ultima. Viene dopo tutte le prime, quindi l'ordine e i gruppi restano quelli.
+   * filtro prende il posto dell'ultima. Viene dopo tutte le prime, quindi l'ordine e i gruppi restano quelli. È una
+   * copia: le righe che arrivano dopo non cambiano quelle già disegnate, su cui valgono frecce e Invio.
    */
   shown(): Target[] {
     const chosen = this.chosen;
-    if (!chosen || !this.passes(chosen) || this.top.some((t) => same(t, chosen))) return this.top;
+    if (!chosen || !this.passes(chosen) || this.top.some((t) => same(t, chosen))) return this.top.slice();
     return [...this.top.slice(0, LIMIT - 1), chosen];
   }
 

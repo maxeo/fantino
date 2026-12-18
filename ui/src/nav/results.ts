@@ -94,7 +94,10 @@ export function showResults(
     row.onclick = () => accept(t);
     return row;
   };
-  /** Righe mostrate: le prime 500 e, se è uscita da queste, la riga scelta in fondo (REQ-565, REQ-566). */
+  /**
+   * Righe mostrate: le prime 500 e, se è uscita da queste, la riga scelta in fondo (REQ-565, REQ-566). `shown` è la
+   * copia delle righe disegnate: frecce e Invio valgono su quelle anche se ne arrivano altre prima del fotogramma dopo.
+   */
   const draw = (keep = false) => {
     frame = 0;
     const scroll = list.scrollTop;
