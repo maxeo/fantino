@@ -211,6 +211,8 @@ pub(super) fn value_end(src: &str, start: usize, q: u8, last_close: Option<usize
     let ident_start = |p: usize| src[p..].chars().next().is_some_and(|c| c.is_alphabetic() || c == '_');
     let ident_end = |p: usize| src[p..].find(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(n, |k| p + k);
     let tag_at = |p: usize| b[p] == b'<' && b.get(p + 1).is_some_and(|x| x.is_ascii_alphabetic() || *x == b'/');
+    // Il `>` di una freccia `=>`, come in `OnClick="(_) => Salva()"`, non chiude il tag.
+    let closes = |p: usize| b[p] == b'>' && (p == 0 || b[p - 1] != b'=');
     let (mut depth, mut i, mut s) = (0usize, start, Str::No);
     let (mut gt, mut nl, mut string_gt): (Option<usize>, Option<usize>, Option<usize>) = (None, None, None);
     let (mut line_start, mut new_line) = (false, false);
@@ -273,7 +275,7 @@ pub(super) fn value_end(src: &str, start: usize, q: u8, last_close: Option<usize
                 b')' | b']' => depth -= 1,
                 b'"' => s = if i > 0 && b[i - 1] == b'@' { Str::Verbatim } else { Str::Regular },
                 b'\'' => s = Str::Char,
-                b'>' => {
+                b'>' if closes(i) => {
                     gt.get_or_insert(i);
                 }
                 _ => {}
@@ -284,7 +286,7 @@ pub(super) fn value_end(src: &str, start: usize, q: u8, last_close: Option<usize
         if c == q {
             return (i, i + 1);
         }
-        if c == b'>' {
+        if closes(i) {
             gt.get_or_insert(i);
             break;
         }

@@ -115,6 +115,10 @@ assert.equal(R('<Card Title="ID@(Format("abc", count))" Value="x" />', "count"),
 assert.equal(R('<Card Title="ID@(Format("abc", count))" Value="x" />', "Value"), "Value");
 assert.equal(R('<Card Title="@Format(@* count *@ 0)" />', "count"), undefined);
 assert.equal(R('<Card Title="a > b" Value="x" />', "Value"), undefined, "senza chiusura prima del primo > il tag finisce lì");
+// Il `>` di `=>` non chiude il tag: dopo il valore il tag e il blocco `@code` si leggono come prima.
+assert.equal(R('<Card OnClick="(_) => Fai()" Value="x" />', "Value"), "Value");
+const arrow = '<A>\n@if (x)\n{\n    <B OnClick="(_) => F(c)" />\n}\n</A>\n@code {\n    private List<int> items;\n    int N() => items.Count;\n}\n';
+assert.equal(R(arrow, "items", 2), "items");
 
 // I due generatori della revisione: transizioni dentro i valori e commenti non chiusi, migliore di tre giri sotto 50 ms.
 const generators = {

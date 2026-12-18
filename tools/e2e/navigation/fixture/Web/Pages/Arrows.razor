@@ -1,0 +1,12 @@
+@page "/arrows"
+<Frame>
+@if (shown)
+{
+    <Unknown OnClick="(_) => Fai(1)" />
+}
+</Frame>
+@code {
+    bool shown;
+    private List<int> items = new();
+    void Fai(int n) { shown = items.Count > n; } // vai items: certo Web/Pages/Arrows.razor:10
+}
