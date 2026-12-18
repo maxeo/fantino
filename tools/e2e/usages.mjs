@@ -235,6 +235,17 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await key("Escape");
   await closed();
 
+  // Il file di partenza cambia su disco durante la ricerca e si ricarica: la tabella si chiude, mentre con Esc resta
+  // con i risultati parziali. Il testo cambia solo in fondo, così le righe dei passi dopo restano quelle.
+  await mouse(await point("Common", 6), 2);
+  await until(`note() === "Ricerca..."`);
+  write("Target.cs", readFileSync(join(repo, "Target.cs"), "utf8") + "\n// cambiato\n");
+  await until(`q("#editor .cm-content").textContent.includes("// cambiato") && rows() === -1`)
+    .catch(async (e) => { throw new Error(`${e.message}\nstato: ${await js(`JSON.stringify([title(), rows(), note(), active()])`)}`); });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await js(`rows()`), -1, "tabella riaperta dopo il cambio del file");
+  console.log("OK tabella chiusa quando il file di partenza cambia durante la ricerca");
+
   // Una risposta calcolata sul testo di prima non apre la tabella e non salta: prima la ricerca senza scrivere, per
   // sapere quanto dura (salta all'unico utilizzo, o apre la tabella se dura più di 100 ms), poi la stessa con Alt+F7,
   // che la avvia subito, e una lettera scritta appena dopo. Con Ctrl+clic la lettera arriverebbe prima della risposta

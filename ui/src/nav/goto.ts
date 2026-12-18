@@ -217,8 +217,9 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
 
   /**
    * Utilizzi del simbolo in `at` (REQ-567 - REQ-570): le righe arrivano man mano, Esc ferma la ricerca e la tabella
-   * resta con quelle trovate. Da un uso non certo si sceglie prima la dichiarazione. Se il testo è cambiato dall'avvio
-   * la risposta, calcolata sul testo di prima, non salta e non apre tabelle, come per la dichiarazione.
+   * resta con quelle trovate. Da un uso non certo si sceglie prima la dichiarazione. Se il file di partenza cambia
+   * durante la ricerca, anche ricaricato dal disco, pacchetti e risposta valgono per il testo di prima: non saltano, non
+   * aprono tabelle e chiudono quella aperta.
    */
   async function find(s: Start, at: Position, name: string) {
     const id = request();
@@ -226,7 +227,7 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
       if (usages !== rows) return;
       usages = undefined;
       cancel();
-    }));
+    }), () => !same(s));
     usages?.close();
     usages = rows;
     const finished = () => {
@@ -239,7 +240,8 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
       // Una risposta che non è più quella attuale, per esempio arrivata dopo Esc o dopo una modifica del testo, non
       // scrive nella barra di stato.
       if (id === serial) done();
-      const current = id === serial && same(s);
+      const changed = !same(s);
+      const current = id === serial && !changed;
       if (!answer || root !== s.root || ("Err" in answer && !current)) return finished();
       if ("Err" in answer) {
         finished();
@@ -251,8 +253,9 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
         return;
       }
       const u = answer.Ok;
-      rows.finish(u);
-      const outcome = usagesOutcome(u, current, !!rows.table);
+      const outcome = usagesOutcome(u, current, !!rows.table, changed);
+      // Con il file cambiato la risposta si scarta senza toccare le righe: la tabella si chiude.
+      if (outcome !== "close") rows.finish(u);
       if (outcome === "fill") return;
       if (outcome !== "table") finished();
       if (outcome === "jump") await jump(s, u.targets[0]);
@@ -347,6 +350,14 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
   // Righe degli utilizzi a pacchetti; il primo dice che la ricerca nei file è cominciata e l'attesa dell'indice è finita.
   await listen<{ id: number; targets: Target[] }>("nav-usages", ({ payload }) => {
     if (usages?.id !== payload.id) return;
+    if (usages.changed()) {
+      // Il file di partenza è cambiato: si ferma la ricerca e si chiude la tabella, che Esc invece lascia.
+      const rows = usages;
+      usages = undefined;
+      rows.close();
+      cancel();
+      return;
+    }
     if (!usages.started) {
       clearTimeout(timer);
       if (el("status").textContent === WAITING) status("");

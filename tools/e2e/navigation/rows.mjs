@@ -100,5 +100,9 @@ assert.equal(usagesOutcome({ certain: 4, possible: 1, complete: false }, true, t
 assert.equal(usagesOutcome({ certain: 1, possible: 0, complete: false }, true, false), "close");
 assert.equal(usagesOutcome({ certain: 0, possible: 0, complete: true }, true, false), "none");
 assert.equal(usagesOutcome({ certain: 0, possible: 0, complete: true }, false, false), "close");
+// Con il file di partenza cambiato si chiude anche la tabella aperta, che dopo Esc invece si riempie.
+assert.equal(usagesOutcome({ certain: 4, possible: 1, complete: false }, false, true, true), "close");
+assert.equal(usagesOutcome({ certain: 4, possible: 1, complete: true }, true, true, true), "close");
+assert.equal(usagesOutcome(one, true, false, true), "close");
 
 console.log(`Righe della tabella: tutte le verifiche riuscite (3.000 righe in 300 pacchetti in ${elapsed.toFixed(1)} ms)`);

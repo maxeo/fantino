@@ -126,9 +126,13 @@ export class RowSet {
 /**
  * Cosa fare con la risposta degli utilizzi (REQ-569, REQ-570): saltare all'unico utilizzo certo, dire che non ce ne
  * sono, aprire la tabella, riempire quella aperta o chiudere tutto. Una risposta che non è più quella attuale, per
- * esempio arrivata dopo Esc, o una ricerca fermata non fanno mai saltare né aprire una tabella.
+ * esempio arrivata dopo Esc, o una ricerca fermata non fanno mai saltare né aprire una tabella. Se il file di partenza
+ * è cambiato (`changed`) la risposta vale per il testo di prima: si chiude tutto, anche la tabella che Esc lascia.
  */
-export function usagesOutcome(u: { certain: number; possible: number; complete: boolean }, current: boolean, open: boolean): "jump" | "none" | "table" | "fill" | "close" {
+export function usagesOutcome(
+  u: { certain: number; possible: number; complete: boolean }, current: boolean, open: boolean, changed = false,
+): "jump" | "none" | "table" | "fill" | "close" {
+  if (changed) return "close";
   if (!current || !u.complete) return open ? "fill" : "close";
   if (u.certain === 1 && !u.possible) return "jump";
   if (!u.certain && !u.possible) return "none";

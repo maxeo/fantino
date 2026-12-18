@@ -28,12 +28,15 @@ export class UsageRows {
   readonly id: number;
   private name: string;
   private open: (title: string, rows: RowSet) => ResultsTable | undefined;
+  /** Vero se il file di partenza è cambiato dall'avvio: righe e risposta valgono per il testo di prima. */
+  readonly changed: () => boolean;
 
   /** `open` apre la tabella, o non la apre se la ricerca non vale più, per esempio con il testo cambiato. */
-  constructor(id: number, name: string, open: (title: string, rows: RowSet) => ResultsTable | undefined) {
+  constructor(id: number, name: string, open: (title: string, rows: RowSet) => ResultsTable | undefined, changed: () => boolean) {
     this.id = id;
     this.name = name;
     this.open = open;
+    this.changed = changed;
   }
 
   get title(): string {
