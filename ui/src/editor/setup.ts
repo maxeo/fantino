@@ -44,6 +44,9 @@ function lazy(kind: string, loading: Promise<Language | undefined>): Extension {
 
 /** Testo analizzato oltre la parte visibile perché scorrendo compaia già colorato. */
 const AHEAD = 30_000;
+/** Distanza entro cui conviene analizzare fino alle righe visibili invece di lasciarle saltare a CodeMirror, che salta
+ * oltre i 100.000 caratteri. */
+const NEAR = 90_000;
 
 /** Analisi del testo durante lo scorrimento: quella di CodeMirror aspetta che il programma sia libero, cioè la fine dello
  * scorrimento, e intanto le righe nuove restano senza colori. */
@@ -56,11 +59,14 @@ const parseAhead = ViewPlugin.define((view) => {
     if (!view.state.facet(parser) || left-- <= 0) return;
     const { from, to } = view.viewport;
     const upto = Math.min(view.state.doc.length, to + AHEAD + (to - from));
-    // Prima le righe visibili, anche a costo di un fotogramma più lungo: dopo un salto il testo non resta bianco.
-    if (!syntaxTreeAvailable(view.state, to)) forceParsing(view, to, 100);
-    else if (!syntaxTreeAvailable(view.state, upto)) forceParsing(view, upto, 15);
+    if (!syntaxTreeAvailable(view.state, to)) {
+      // Dopo un salto lontano l'analisi forzata ripartirebbe dall'inizio del file: CodeMirror invece salta alle righe
+      // visibili e le colora per prime.
+      if (!syntaxTreeAvailable(view.state, Math.max(0, from - NEAR))) return;
+      forceParsing(view, to, 50);
+    } else if (!syntaxTreeAvailable(view.state, upto)) forceParsing(view, upto, 15);
     else return;
-    frame = requestAnimationFrame(step);
+    if (left > 0) frame = requestAnimationFrame(step);
   };
   return {
     update(u) {
