@@ -56,6 +56,13 @@ pub(super) fn wrap(c: &mut Command) -> io::Result<Arc<UnixStream>> {
     Ok(Arc::new(link))
 }
 
+/// Numero del processo del comando, che il guardiano scrive appena lo avvia; niente se non è partito.
+pub(super) fn started(mut link: &UnixStream) -> Option<u32> {
+    let mut bytes = [0; 4];
+    link.read_exact(&mut bytes).ok()?;
+    Some(u32::from_ne_bytes(bytes))
+}
+
 /// Dopo la fine del guardiano il codice è già disponibile, salvo arresto o errore di avvio.
 pub(super) fn outcome(mut link: &UnixStream) -> Option<ExitStatus> {
     let mut bytes = [0; 4];
@@ -99,10 +106,12 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
     let mut child = match c.spawn() {
         Ok(child) => child,
         Err(e) => {
-            eprintln!("Impossibile avviare la compilazione: {}", crate::document::message(&e));
+            eprintln!("Impossibile avviare il comando: {}", crate::document::message(&e));
             return 127;
         }
     };
+    // Prima dell'esito Fantino legge il numero del processo, per mostrarlo (REQ-354).
+    let _ = link.write_all(&child.id().to_ne_bytes());
     let (tx, rx) = mpsc::channel();
     let stop = tx.clone();
     thread::spawn(move || {
@@ -207,6 +216,7 @@ fn normal_exit_and_external_sigterm() {
             assert!(lines.next().is_none(), "Il discendente ha ignorato l'arresto");
         } else {
             assert_eq!(child.wait().unwrap().code(), Some(42));
+            assert!(started(&link).is_some_and(|pid| pid != child.id()));
             assert_eq!(outcome(&link).unwrap().code(), Some(42));
             assert_eq!(lines.next().unwrap().unwrap(), "vivo");
         }

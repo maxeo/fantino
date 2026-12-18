@@ -120,7 +120,7 @@ fn install_dirs() -> Vec<PathBuf> {
 }
 
 /// Comando senza finestre, ingresso e colori, con le variabili che tengono l'output nella forma di sempre.
-fn command(exe: &Path, dir: &Path) -> Command {
+pub(crate) fn command(exe: &Path, dir: &Path) -> Command {
     let mut c = Command::new(exe);
     c.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Il logger a terminale di MSBuild riscrive le righe; il benvenuto del primo avvio non serve.
@@ -255,7 +255,7 @@ pub fn run(plan: &Plan, root: &Path, cancel: &Cancel, mut line: impl FnMut(&str,
     };
     let mut collector = Collector::new(root);
     let mut outcome = Outcome::default();
-    let status = process::stream(c, cancel, |text, _| {
+    let status = process::stream(c, cancel, |_| {}, |text, _| {
         let d = collector.add(text);
         if let Some(d) = d.as_ref().filter(|d| d.error && LOCKED.contains(&d.code.as_str())) {
             outcome.locked = true;

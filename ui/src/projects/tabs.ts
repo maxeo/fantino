@@ -36,6 +36,8 @@ export class Tabs {
   /** Progetti con un'operazione Git in corso (REQ-192) e con una compilazione in corso (REQ-318). */
   private busy = new Set<string>();
   private building = new Set<string>();
+  /** Progetti con un'app avviata, con il suggerimento (REQ-318). */
+  private apps = new Map<string, string>();
   private listeners: (() => void)[] = [];
   private tabOf = new WeakMap<Element, Recent>();
 
@@ -86,6 +88,12 @@ export class Tabs {
   /** Progetti con una compilazione in corso, per percorso. */
   setBuilding(paths: Set<string>): void {
     this.building = paths;
+    this.draw();
+  }
+
+  /** Progetti con un'app avviata, per percorso, con il suggerimento del segno. */
+  setRunning(apps: Map<string, string>): void {
+    this.apps = apps;
     this.draw();
   }
 
@@ -164,6 +172,13 @@ export class Tabs {
         const spin = span("spin step", "");
         spin.title = "Compilazione in corso";
         tab.append(spin);
+      }
+      const app = this.apps.get(t.path);
+      if (app) {
+        const mark = span("app", "");
+        mark.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 1v8l7-4z" fill="currentColor"/></svg>';
+        mark.title = app;
+        tab.append(mark);
       }
       if (this.list.length > 1) {
         const x = document.createElement("button");

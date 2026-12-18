@@ -185,7 +185,7 @@ fn stop_ends_the_whole_process_tree() {
     let stopper = cancel.clone();
     let started = Instant::now();
     let mut lines = vec![];
-    let status = process::stream(c, &cancel, |l, _| {
+    let status = process::stream(c, &cancel, |_| {}, |l, _| {
         lines.push(l.to_string());
         if l.contains("partito") {
             stopper.cancel();

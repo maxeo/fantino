@@ -29,8 +29,9 @@ write(join(dir("Officina"), "src/Officina App/Program.cs"), "Console.WriteLine(n
 write(join(dir("Officina"), "src/Officina.Lib/Officina.Lib.csproj"), csproj("", false));
 write(join(dir("Officina"), "src/Officina.Lib/Totali.cs"), "namespace Officina.Lib;\n\npublic class Totali\n{\n    public int Somma()\n    {\n        int inutile;\n        return 2;\n    }\n}\n");
 write(join(dir("Note"), "leggimi.txt"), "Nessun progetto .NET qui.\n");
-write(join(dir("Doppio"), "A/A.csproj"), csproj());
-write(join(dir("Doppio"), "B/B.csproj"), csproj());
+// Due librerie: nessuna configurazione di avvio, quindi nessun progetto da scegliere (REQ-333).
+write(join(dir("Doppio"), "A/A.csproj"), csproj("", false));
+write(join(dir("Doppio"), "B/B.csproj"), csproj("", false));
 // Compilazione lunga: un comando che aspetta un minuto, da fermare con «Ferma».
 write(join(dir("Lento"), "Lento.csproj"), csproj(`<Target Name="Attesa" BeforeTargets="Build"><Exec Command="ping -n 61 127.0.0.1 &gt; nul" /></Target>`));
 write(join(dir("Lento"), "Program.cs"), "Console.WriteLine(1);\n");
@@ -134,7 +135,7 @@ try {
     await js(`qs("#btn-menu").click()`);
     check("REQ-325 menu «Esegui» dopo «Git»", (await js(`names("#menubar button").join()`)).includes("Git,Esegui,Progetti recenti"));
     await js(`byText("#menubar button", "Esegui").click()`);
-    check("REQ-325 voci «Compila» (Ctrl+F9) e «Ferma» (Ctrl+F2)", (await js(`names("#menu button").join("|")`)) === "CompilaCtrl+F9|FermaCtrl+F2", await js(`names("#menu button").join("|")`));
+    check("REQ-325 voci «Compila» (Ctrl+F9) e «Ferma» (Ctrl+F2)", (await js(`names("#menu button").join("|")`)) === "CompilaCtrl+F9|AvviaMaiusc+F10|FermaCtrl+F2|Avvia...Alt+Maiusc+F10|Modifica configurazioni...", await js(`names("#menu button").join("|")`));
     await js(`byText("#menubar button", "Visualizza").click()`);
     check("REQ-325 «Compilazione» in «Visualizza»", (await js(`names("#menu button span:first-child").join()`)).includes("Git,Compilazione"));
     await key("Escape");

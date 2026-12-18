@@ -1,0 +1,68 @@
+/* Selettore e «Avvia» nella barra di esecuzione, pannello «Avvio», segno sulla scheda e finestre delle configurazioni
+   (REQ-318, REQ-321 - REQ-324, REQ-345 - REQ-354). */
+#runbar button.launch:enabled { color: var(--green); }
+#run-config { display: flex; align-items: center; gap: 5px; max-width: 220px; padding: 3px 8px; color: var(--text); }
+#run-config .label { overflow: hidden; text-overflow: ellipsis; }
+#run-config svg { flex: none; color: var(--muted); }
+
+#run-list { position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 220px; max-height: 70vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; box-shadow: 0 6px 20px #0009; }
+#run-list .section { display: block; padding: 6px 10px 2px; color: var(--muted); font-size: 12px; }
+#run-list button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 10px; border-radius: 4px; text-align: left; }
+#run-list button:hover, #run-list button:focus-visible { background: var(--accent); outline: none; }
+#run-list .check { flex: none; display: grid; width: 12px; }
+#run-list button.sep { position: relative; margin-top: 7px; }
+#run-list button.sep::before { content: ""; position: absolute; left: 6px; right: 6px; top: -4px; border-top: 1px solid var(--border); }
+
+#strip-build + #strip-run, #strip-run + #strip-history { margin-top: 0; }
+.tab .app { flex: none; display: grid; color: var(--green); }
+
+#run { position: relative; flex: 0 1 var(--altezza); min-height: 120px; display: flex; border-top: 1px solid var(--border); }
+#run .edge-top { position: absolute; top: -3px; left: 0; right: 0; height: 5px; z-index: 1; cursor: row-resize; }
+#run .edge-top:hover, #run .drag { background: var(--faint); }
+#run .output { position: relative; flex: 1 1 0; min-width: 250px; display: flex; flex-direction: column; background: var(--editor); }
+#run .output .cm-editor { flex: 1; min-height: 0; }
+#run .output .cm-editor.cm-focused { outline: none; }
+#run .output .cm-content { user-select: text; -webkit-user-select: text; }
+#run .output .cm-link:hover { text-decoration: underline; cursor: pointer; }
+#run .output .none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
+#run .to-bottom { position: absolute; right: 16px; bottom: 12px; z-index: 2; padding: 3px 10px; background: var(--border); color: var(--text); font-size: 12px; box-shadow: 0 2px 8px #0008; }
+.cm-line.out-error { color: var(--red); }
+
+dialog.run-configs { width: min(980px, 94vw); height: min(640px, 88vh); }
+.run-configs .head { padding: 10px 14px; font-weight: 600; border-bottom: 1px solid var(--border); }
+.run-configs .body { flex: 1; min-height: 0; display: flex; }
+.run-configs .side { flex: none; width: 280px; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+.run-configs .tools { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
+.run-configs .tools button { padding: 2px 10px; }
+.run-configs .list { flex: 1; overflow: auto; padding: 4px 0; outline: none; }
+.run-configs .list .section { display: block; padding: 8px 12px 3px; color: var(--muted); font-size: 12px; }
+.run-configs .list .item { display: block; padding: 3px 12px 3px 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+.run-configs .list .item:hover { background: #2b2b2d; }
+.run-configs .list .item.sel { background: var(--sel); box-shadow: inset 2px 0 var(--line); }
+.run-configs .list .item.wrong { color: var(--red); }
+.run-configs .fields { flex: 1; min-width: 0; overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
+.run-configs .fields > label { display: grid; grid-template-columns: 170px 1fr; align-items: center; gap: 10px; }
+.run-configs .fields .caption { color: var(--muted); }
+.run-configs .fields .row { display: flex; gap: 6px; } .run-configs .fields .row input { flex: 1; min-width: 0; }
+.run-configs .fields input[readonly], .run-configs .fields select:disabled { color: var(--muted); }
+.run-configs .fields .error { margin: -2px 0 4px 180px; color: var(--red); font-size: 12px; }
+.run-configs .fields .note { padding: 6px 8px; margin-bottom: 4px; border-radius: 6px; background: var(--sel); color: var(--muted); }
+.run-configs .fields .note a { color: var(--blue); }
+.run-configs .fields .note.warn { color: var(--yellow); }
+.run-configs .fields .check { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.run-configs .vars { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.run-configs .vars table { width: 100%; border-collapse: collapse; }
+.run-configs .vars th { text-align: left; font-weight: normal; color: var(--muted); font-size: 12px; padding: 2px 4px; }
+.run-configs .vars td { padding: 2px 4px; } .run-configs .vars td input:not([type=checkbox]) { width: 100%; }
+.run-configs .vars td:nth-child(3) { text-align: center; } .run-configs .vars td:last-child { width: 28px; }
+.run-configs .vars .add { align-self: flex-start; padding: 2px 8px; color: var(--muted); }
+.run-configs > .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.run-configs > .buttons button { background: var(--border); padding: 4px 14px; }
+.run-configs > .buttons .primary { background: var(--accent); color: #fff; }
+.run-configs > .buttons .primary:disabled { opacity: .5; }
+
+.run-ask form { display: flex; flex-direction: column; gap: 8px; }
+.run-ask label { display: grid; grid-template-columns: 160px 1fr; align-items: center; gap: 10px; }
+.run-folder .path { color: var(--muted); overflow-wrap: anywhere; }
+.run-folder .list { max-height: 50vh; }
+.run-folder .list .item { cursor: default; } .run-folder .list .item:hover { background: #2b2b2d; }

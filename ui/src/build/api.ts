@@ -6,8 +6,9 @@ export interface Diagnostic {
   error: boolean; code: string; message: string; file: string | null; path: string | null;
   line: number | null; column: number | null; project: string | null; tool: string | null;
 }
-/** Righe da `start`, il numero della prima dall'inizio dell'output; `trimmed`: tolte perché oltre il massimo. */
-export interface Lines { start: number; lines: string[]; trimmed: number }
+/** Righe da `start`, il numero della prima dall'inizio dell'output; `trimmed`: tolte perché oltre il massimo; `styles`:
+ * aspetto di ogni riga, assente se sono tutte normali. */
+export interface Lines { start: number; lines: string[]; trimmed: number; styles?: number[] }
 export interface Finished {
   ok: boolean; stopped: boolean; errors: number; warnings: number; locked: boolean; lockers: string[];
   millis: number; classic: boolean;

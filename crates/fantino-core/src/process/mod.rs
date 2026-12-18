@@ -89,7 +89,7 @@ impl Cancel {
 pub fn run(c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, mut line: impl FnMut(&str)) -> std::io::Result<Output> {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let mut start = 0;
-    let status = drive(c, input, cancel, false, |err, bytes| {
+    let status = drive(c, input, cancel, false, &mut |_| {}, |err, bytes| {
         if !err {
             return stdout.extend(bytes);
         }
@@ -102,12 +102,13 @@ pub fn run(c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, mut line: 
     Ok(Output { ok: status.success(), stdout, stderr })
 }
 
-/// Comando lungo legato a Fantino, per la compilazione (REQ-320, REQ-339): se Fantino termina in modo improvviso
-/// termina anche lui con i processi che ha avviato. `line` riceve man mano le righe di stdout (`false`) e di stderr
-/// (`true`), senza il ritorno a capo; una riga troppo lunga arriva a pezzi (`Splitter`).
-pub fn stream(c: Command, cancel: &Cancel, mut line: impl FnMut(&str, bool)) -> std::io::Result<ExitStatus> {
+/// Comando lungo legato a Fantino, per la compilazione e l'app avviata (REQ-320, REQ-339, REQ-358): se Fantino termina
+/// in modo improvviso termina anche lui con i processi che ha avviato. `started` riceve il numero del processo appena
+/// partito; `line` riceve man mano le righe di stdout (`false`) e di stderr (`true`), senza il ritorno a capo; una riga
+/// troppo lunga arriva a pezzi (`Splitter`).
+pub fn stream(c: Command, cancel: &Cancel, mut started: impl FnMut(u32), mut line: impl FnMut(&str, bool)) -> std::io::Result<ExitStatus> {
     let mut parts = [Splitter::default(), Splitter::default()];
-    let status = drive(c, None, Some(cancel), true, |err, bytes| parts[usize::from(err)].push(bytes, |l| line(l, err)))?;
+    let status = drive(c, None, Some(cancel), true, &mut started, |err, bytes| parts[usize::from(err)].push(bytes, |l| line(l, err)))?;
     for (i, part) in parts.iter_mut().enumerate() {
         part.finish(|l| line(l, i == 1));
     }
@@ -115,8 +116,8 @@ pub fn stream(c: Command, cancel: &Cancel, mut line: impl FnMut(&str, bool)) -> 
 }
 
 /// Avvia il comando e passa a `data` i byte di stdout (`false`) e di stderr (`true`) appena arrivano. `bound`: il
-/// comando termina con Fantino.
-fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: bool, mut data: impl FnMut(bool, &[u8])) -> std::io::Result<ExitStatus> {
+/// comando termina con Fantino. `started` riceve il numero del processo del comando, anche dietro il guardiano.
+fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: bool, started: &mut dyn FnMut(u32), mut data: impl FnMut(bool, &[u8])) -> std::io::Result<ExitStatus> {
     if input.is_some() {
         c.stdin(Stdio::piped());
     }
@@ -133,6 +134,10 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
     let mut child = sys::start(&mut c, cancel.is_some(), bound && !guarded)?;
     // Il comando conserva una copia dello stdin del guardiano finché non viene rilasciato.
     drop(c);
+    #[cfg(target_os = "linux")]
+    let pid = link.as_ref().and_then(|socket| guard::started(socket)).unwrap_or(child.id());
+    #[cfg(not(target_os = "linux"))]
+    let pid = child.id();
     if let Some(k) = cancel {
         #[cfg(target_os = "linux")]
         let t = match &link {
@@ -147,6 +152,7 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
             k.tree.lock().unwrap().as_ref().unwrap().kill();
         }
     }
+    started(pid);
     // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
     if let (Some(bytes), Some(mut stdin)) = (input.map(<[u8]>::to_vec), child.stdin.take()) {
         thread::spawn(move || { let _ = stdin.write_all(&bytes); });

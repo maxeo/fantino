@@ -135,7 +135,7 @@ fn stop_reaches_processes_left_after_the_command() {
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let cancel = std::sync::Arc::new(Cancel::default());
     let mut seen = false;
-    let _ = stream(c, &cancel, |l, _| {
+    let _ = stream(c, &cancel, |_| {}, |l, _| {
         if l.trim() == "vivo" && !seen {
             seen = true;
             stop_soon(&cancel);
@@ -164,7 +164,7 @@ fn stop_reaches_processes_left_after_the_command() {
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let cancel = std::sync::Arc::new(Cancel::default());
     let mut pid = 0;
-    let _ = stream(c, &cancel, |l, _| {
+    let _ = stream(c, &cancel, |_| {}, |l, _| {
         if let Ok(n) = l.trim().parse::<i32>() {
             pid = n;
             stop_soon(&cancel);
@@ -193,7 +193,7 @@ fn a_build_outside_the_job_does_not_start() {
     c.arg("/c").arg(format!("echo si> \"{}\"", marker.display()));
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     REFUSE_JOB.set(true);
-    let result = stream(c, &Cancel::default(), |_, _| {});
+    let result = stream(c, &Cancel::default(), |_| {}, |_, _| {});
     REFUSE_JOB.set(false);
     let error = result.expect_err("la compilazione non doveva partire").to_string();
     assert!(error.starts_with("Impossibile controllare i processi della compilazione: "), "{error}");

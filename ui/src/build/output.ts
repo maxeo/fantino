@@ -1,6 +1,7 @@
 // Output di un pannello in basso: testo da selezionare, copiare e cercare (REQ-329), con le ultime righe (REQ-330), lo
-// scorrimento che segue le righe nuove (REQ-331) e i collegamenti a file e siti (REQ-332). Le righe lunghe arrivano già
-// spezzate dal programma; i collegamenti delle righe visibili li trova il programma, che controlla anche i file.
+// scorrimento che segue le righe nuove (REQ-331), i collegamenti a file e siti (REQ-332) e le righe in rosso (REQ-354).
+// Le righe lunghe arrivano già spezzate dal programma; i collegamenti delle righe visibili li trova il programma, che
+// controlla anche i file.
 import { selectAll, standardKeymap } from "@codemirror/commands";
 import { type ChangeSpec, EditorState, RangeSetBuilder, StateEffect } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, drawSelection, keymap } from "@codemirror/view";
@@ -25,11 +26,16 @@ export interface OutputEvents {
 const recheck = StateEffect.define<null>();
 /** Righe di cui si ricordano i collegamenti; oltre, si ricomincia. */
 const REMEMBERED = 20_000;
+/** Classe delle righe per aspetto, come nel programma: 1 è un errore. */
+const STYLES: Record<number, Decoration> = { 1: Decoration.line({ class: "out-error" }) };
 
 export class OutputView {
   readonly view: EditorView;
   private count = 0;
   private trimmed = 0;
+  /** Righe arrivate dall'ultimo `set` e aspetto di quelle non normali, per numero d'arrivo. */
+  private total = 0;
+  private marks = new Map<number, number>();
   /** Collegamenti per testo della riga, per non chiederli a ogni ridisegno; `asking`: chiesti e non ancora arrivati. */
   private known = new Map<string, Span[]>();
   private asking = new Set<string>();
@@ -44,11 +50,16 @@ export class OutputView {
         if (u.docChanged || u.viewportChanged || u.transactions.some((t) => t.effects.some((e) => e.is(recheck)))) this.decorations = self.links(u.view);
       }
     }, { decorations: (p) => p.decorations });
+    const styles = ViewPlugin.fromClass(class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) { this.decorations = self.styles(view); }
+      update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged) this.decorations = self.styles(u.view); }
+    }, { decorations: (p) => p.decorations });
     this.view = new EditorView({
       parent: host,
       state: EditorState.create({
         extensions: [
-          EditorState.readOnly.of(true), drawSelection({ cursorBlinkRate: 0 }), keymap.of(standardKeymap), find, theme, links,
+          EditorState.readOnly.of(true), drawSelection({ cursorBlinkRate: 0 }), keymap.of(standardKeymap), find, theme, links, styles,
           EditorView.domEventHandlers({ click: (e, view) => this.click(e, view, links) }),
           EditorView.updateListener.of(() => this.paintBottom()),
         ],
@@ -69,24 +80,36 @@ export class OutputView {
     return this.count === 0 && this.trimmed === 0;
   }
 
-  /** Sostituisce tutto il testo; con righe tolte la prima riga lo dice (REQ-330). */
-  set(lines: string[], trimmed: number): void {
+  /** Sostituisce tutto il testo; con righe tolte la prima riga lo dice (REQ-330). `styles`: aspetto di ogni riga. */
+  set(lines: string[], trimmed: number, styles?: number[]): void {
     this.known.clear();
     this.count = 0;
     this.trimmed = 0;
+    this.total = 0;
+    this.marks.clear();
     this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: "" } });
     if (trimmed > 0 && lines.length) {
       const kept = lines.slice(-MAX);
+      this.mark(styles?.slice(-MAX), kept.length);
       this.count = kept.length;
       this.trimmed = trimmed;
       this.view.dispatch({ changes: { from: 0, insert: [`Righe precedenti tolte: ${trimmed}`, ...kept].join("\n") } });
       this.toEnd();
-    } else this.append(lines, trimmed);
+    } else this.append(lines, trimmed, styles);
+  }
+
+  /** Ricorda l'aspetto delle `n` righe in arrivo. */
+  private mark(styles: number[] | undefined, n: number): void {
+    styles?.forEach((s, i) => { if (s) this.marks.set(this.total + i, s); });
+    this.total += n;
+    // Si dimenticano le righe tolte dall'inizio.
+    if (this.marks.size > MAX) for (const k of this.marks.keys()) if (k < this.total - MAX) this.marks.delete(k);
   }
 
   /** Righe nuove in fondo; oltre il massimo quelle più vecchie lasciano il posto a «Righe precedenti tolte». */
-  append(lines: string[], trimmed: number): void {
+  append(lines: string[], trimmed: number, styles?: number[]): void {
     if (!lines.length) return;
+    this.mark(styles, lines.length);
     const follow = this.atEnd();
     const { doc } = this.view.state;
     const remove = Math.max(0, this.count + lines.length - MAX);
@@ -128,6 +151,23 @@ export class OutputView {
 
   private paintBottom(): void {
     requestAnimationFrame(() => { this.bottom.hidden = this.empty || this.atEnd(); });
+  }
+
+  /** Righe visibili in rosso (REQ-354, REQ-360). */
+  private styles(view: EditorView): DecorationSet {
+    const b = new RangeSetBuilder<Decoration>();
+    if (!this.marks.size) return b.finish();
+    const first = this.total - this.count;
+    const head = this.trimmed ? 2 : 1;
+    for (const { from, to } of view.visibleRanges) {
+      for (let pos = from; pos <= to;) {
+        const line = view.state.doc.lineAt(pos);
+        const style = line.number >= head ? STYLES[this.marks.get(first + line.number - head) ?? 0] : undefined;
+        if (style) b.add(line.from, line.from, style);
+        pos = line.to + 1;
+      }
+    }
+    return b.finish();
   }
 
   /** Collegamenti nelle righe visibili; quelli delle righe nuove si chiedono al programma, poi si ridisegna. */
