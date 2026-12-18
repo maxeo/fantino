@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 
 const { nameAt } = await import(new URL("../../../ui/src/nav/names.ts", import.meta.url).href);
 
-/** Nome sotto la prima occorrenza di `word` (o la `nth`-esima) nel testo; `razor` per i file `.razor` e `.cshtml`. */
-function at(src, word, nth = 1, razor = false) {
+/** Nome sotto la prima occorrenza di `word` (o la `nth`-esima) nel testo; `kind` è "cs", "razor" o "cshtml". */
+function at(src, word, nth = 1, kind = "cs") {
   let pos = -1;
   for (let i = 0; i < nth; i++) pos = src.indexOf(word, pos + 1);
   assert(pos >= 0, `«${word}» non trovato`);
-  const name = nameAt({ toString: () => src }, pos, false, razor);
+  const name = nameAt({ toString: () => src }, pos, false, kind);
   return name ? src.slice(name.from, name.to) : undefined;
 }
 
@@ -57,7 +57,7 @@ const page = `@page "/ordini"
     string s = "Stringa";
 }
 `;
-const razor = (word, nth = 1) => at(page, word, nth, true);
+const razor = (word, nth = 1) => at(page, word, nth, "razor");
 const names = {
   Title: "Title", Card: "Card", Ciao: "Ciao", Ricarica: "Ricarica", lista: "lista", Salva: "Salva", ChildContent: "ChildContent",
   context: "context", totale: "totale", Calcola: "Calcola", Campo: "Campo", mostra: "mostra", altro: "altro", Elenco: "Elenco",
@@ -81,9 +81,53 @@ assert.equal(razor("numero", 3), "numero");
 assert.equal(razor("Commento", 2), undefined);
 assert.equal(razor("Nome"), "Nome");
 // `.cshtml`: i valori di `asp-for` sono espressioni sul modello.
-assert.equal(at('@model Ordine\n<input asp-for="Totale" class="Largo" />', "Totale", 1, true), "Totale");
-assert.equal(at('@model Ordine\n<input asp-for="Totale" class="Largo" />', "Largo", 1, true), undefined);
-assert.equal(at('@model Ordine\n<input asp-for="Totale" />', "Ordine", 1, true), "Ordine");
+assert.equal(at('@model Ordine\n<input asp-for="Totale" class="Largo" />', "Totale", 1, "cshtml"), "Totale");
+assert.equal(at('@model Ordine\n<input asp-for="Totale" class="Largo" />', "Largo", 1, "cshtml"), undefined);
+assert.equal(at('@model Ordine\n<input asp-for="Totale" />', "Ordine", 1, "cshtml"), "Ordine");
+
+// Casi della revisione: escape, commenti, chiamate nei valori, confronti nel codice, email, tag helper, `@class`, `@bind:`.
+const R = (src, word, nth = 1) => at(src, word, nth, "razor");
+assert.equal(R('<Card Title="@@count" />', "count"), undefined);
+assert.equal(R('<Card Title="@* count *@" />', "count"), undefined);
+assert.equal(R('<button @onclick="@@count" />', "count"), undefined);
+assert.equal(R('<Card Title="@Format("abc", count)" Value="x" />', "count"), "count");
+assert.equal(R('<Card Title="@Format("abc", count)" Value="x" />', "Value"), "Value");
+const compare = "@code { bool C() { if (Get()<count) { return true; } return Get() <count; } int After; }";
+assert.equal(R(compare, "count"), "count");
+assert.equal(R(compare, "count", 2), "count");
+assert.equal(R(compare, "After"), "After");
+assert.equal(R("<p>ID@(count)</p>", "count"), "count");
+assert.equal(R("<p>test@@count</p>", "count"), undefined);
+assert.equal(R('<div class="ID@(count)"></div>', "count"), "count");
+assert.equal(R('<div class="a@@count"></div>', "count"), undefined);
+assert.equal(R('<label for="count">x</label>', "count"), undefined);
+assert.equal(at('<label for="count">x</label>', "count", 1, "cshtml"), "count");
+assert.equal(R("@code { int @class; int F() => @class; }", "class", 2), "@class");
+assert.equal(R('<input @bind:culture="@cultura" @bind:format="yyyy" />', "cultura"), "cultura");
+assert.equal(R('<input @bind:culture="@cultura" @bind:format="yyyy" />', "yyyy"), undefined);
+
+// 32.000 elementi patologici, ognuno sotto i 50 ms: commenti e stringhe non chiusi negli attributi, file di `$`. Vale il
+// migliore di tre giri, per togliere compilazione e pulizia della memoria: un errore quadratico costerebbe secondi.
+const elements = {
+  "@* non chiuso in un attributo": ['<p title="@*">'.repeat(32000) + "<Fine />", "razor"],
+  "/* non chiuso in un attributo": ['<Card A="/*" />'.repeat(32000) + "<Fine />", "razor"],
+  "stringa non chiusa in un attributo": ["<Card A='\"x' />".repeat(32000) + "<Fine />", "razor"],
+  "new e commento in un attributo": ['<Card A="new /*" />'.repeat(32000) + "<Fine />", "razor"],
+  "sequenza di $ nel C#": ["$".repeat(32000) + " Fine", "cs"],
+  "sequenze di $@ nel C#": ["$$$@".repeat(32000) + " Fine", "cs"],
+  "sequenza di $ in @code": ["@code { " + "$".repeat(32000) + " Fine }", "razor"],
+};
+let slowest = 0;
+for (const [label, [src, kind]] of Object.entries(elements)) {
+  let took = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const started = performance.now();
+    assert.equal(at(src, "Fine", 1, kind), "Fine", label);
+    took = Math.min(took, performance.now() - started);
+  }
+  assert(took < 50, `${label}: ${took.toFixed(1)} ms`);
+  slowest = Math.max(slowest, took);
+}
 
 // Testi Razor patologici: la scansione è lineare.
 const heavy = [
@@ -96,10 +140,10 @@ const heavy = [
   "</Card ".repeat(20000),
 ].join("\n") + "\n<Fine />";
 // Annidamenti di migliaia di livelli non bloccano: i nomi oltre la pila non si riconoscono, senza errori.
-assert.equal(at("@{ <p>".repeat(20000) + " Fine", "Fine", 1, true), undefined);
+assert.equal(at("@{ <p>".repeat(20000) + " Fine", "Fine", 1, "razor"), undefined);
 assert.equal(at('$"{'.repeat(20000) + " Fine", "Fine"), undefined);
 const razorStarted = performance.now();
-assert.equal(at(heavy, "Fine", 1, true), "Fine");
+assert.equal(at(heavy, "Fine", 1, "razor"), "Fine");
 const razorMs = performance.now() - razorStarted;
 assert(razorMs < 400, `${heavy.length} caratteri Razor in ${razorMs.toFixed(1)} ms`);
-console.log(`Nomi: tutte le verifiche riuscite (1.000 commenti in ${ms.toFixed(2)} ms, ${(heavy.length / 1000).toFixed(0)} mila caratteri Razor in ${razorMs.toFixed(1)} ms)`);
+console.log(`Nomi: tutte le verifiche riuscite (1.000 commenti in ${ms.toFixed(2)} ms, 32.000 elementi patologici al più in ${slowest.toFixed(1)} ms, ${(heavy.length / 1000).toFixed(0)} mila caratteri Razor in ${razorMs.toFixed(1)} ms)`);

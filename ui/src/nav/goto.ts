@@ -7,7 +7,7 @@ import { addFileExtension } from "../editor/editor";
 import type { Files } from "../files/session";
 import { setTextLeadingItems } from "../menu/clipboard";
 import type { MenuItem } from "../menu/context";
-import { nameAt } from "./names";
+import { nameAt, type Kind } from "./names";
 import { showResults, type Target } from "./results";
 import "./nav.css";
 
@@ -20,10 +20,10 @@ const NOT_CODE = "La navigazione vale solo per il codice C# e Razor";
 const WAITING = "Aggiornamento dell'indice...";
 /** File C# e Razor (REQ-510): solo in questi c'è navigazione. */
 const navigable = (path: string) => /\.(cs|razor|cshtml)$/i.test(path);
-const isRazor = (path: string) => /\.(razor|cshtml)$/i.test(path);
+const kindOf = (path: string): Kind => (/\.razor$/i.test(path) ? "razor" : /\.cshtml$/i.test(path) ? "cshtml" : "cs");
 const source = Facet.define<string, string>({ combine: (paths) => paths[0] ?? "" });
 /** Nome sotto `pos` con le regole del file: nei file Razor anche tag e attributi dei componenti. */
-const nameIn = (view: EditorView, pos: number) => nameAt(view.state.doc, pos, true, isRazor(view.state.facet(source)));
+const nameIn = (view: EditorView, pos: number) => nameAt(view.state.doc, pos, true, kindOf(view.state.facet(source)));
 const underline = StateEffect.define<{ from: number; to: number } | undefined>();
 const link = StateField.define<DecorationSet>({
   create: () => Decoration.none,

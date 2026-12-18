@@ -51,15 +51,16 @@ Razor (`ui/src/nav/names.ts`), uno ogni tre, chiesti al motore come Ctrl+clic.
 | Misura | Valore |
 |---|---:|
 | File `.razor` e `.cshtml` | 772 |
-| Nomi riconosciuti dalla sottolineatura / tempo di lettura di tutti i file | 210.516 / 0,26 s |
-| Nomi chiesti al motore | 70.172 |
-| Dichiarazione certa / possibile | 39,5% / 4,2% |
+| Nomi riconosciuti dalla sottolineatura / tempo di lettura di tutti i file | 209.748 / 0,39 s |
+| Nomi chiesti al motore | 69.916 |
+| Dichiarazione certa / possibile | 39,4% / 4,1% |
 | Già sulla dichiarazione | 9,9% |
-| Namespace (REQ-558) / tipo esterno (REQ-562) / nessuna dichiarazione nel progetto | 9,1% / 7,0% / 17,7% |
-| «La navigazione vale solo per il codice C# e Razor» | 12,2% |
-| Altri messaggi (`new()` senza tipo, parametro assente) | 0,4% |
+| Namespace (REQ-558) / tipo esterno (REQ-562) / nessuna dichiarazione nel progetto | 9,1% / 6,8% / 17,6% |
+| «La navigazione vale solo per il codice C# e Razor» | 12,7% |
+| Altri messaggi (`new()` senza tipo, parametro assente) | 0,2% |
 | Risposta del motore | 95% entro 1 - 2 ms |
 
-Il 12,2% senza navigazione è fatto di parole chiave contestuali come `var`, `get`, `set`, `await` (come nel C#) e di
+Misura ripetuta dopo la revisione del blocco 3. Il 12,7% senza navigazione è fatto di parole chiave contestuali come `var`, `get`, `set`, `await` (come nel C#) e di
 valori di attributi senza `@` di parametri `string` o di componenti esterni al progetto, che non sono codice (REQ-541).
-La misura ha trovato una ricorsione infinita su `@using X = X`, corretta nel blocco 3.
+La misura ha trovato una ricorsione infinita su `@using X = X`, corretta nel blocco 3. Dopo la revisione i valori come
+`@Formato("x", n)` non spezzano più gli attributi che li seguono: «Nessun parametro» è sceso da 134 casi a 4.

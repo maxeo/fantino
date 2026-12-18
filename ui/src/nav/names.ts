@@ -2,6 +2,8 @@ import type { Text } from "@codemirror/state";
 
 type Name = { from: number; to: number };
 type Cursor = { at: number };
+/** Tipo di file: C#, componente `.razor` o pagina `.cshtml`, dove i tag HTML hanno i tag helper come `asp-for`. */
+export type Kind = "cs" | "razor" | "cshtml";
 /**
  * Dove finisce il codice C#. `code`: a `end`. `hole`: graffa o `:` di una stringa interpolata con `hole` dollari.
  * `expr`: chiusura della prima parentesi. `header`: `{` fuori dalle parentesi o `;` (intestazione di `@if` e simili).
@@ -9,26 +11,31 @@ type Cursor = { at: number };
  */
 type Mode = { kind: "code" | "hole" | "expr" | "header" | "block"; end: number; hole: number };
 const reserved = new Set("abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while".split(" "));
-const close = (text: string, from: number, end: string) => {
-  const at = text.indexOf(end, from);
-  return at < 0 ? text.length : at + end.length;
+/** Posizione dopo `end` cercato da `from`, senza superare `limit`: un commento o una stringa non chiusi finiscono lì. */
+const close = (text: string, from: number, end: string, limit = text.length) => {
+  const at = limit < text.length ? text.slice(from, limit).indexOf(end) : text.indexOf(end, from) - from;
+  return at < 0 ? Math.max(limit, from) : from + at + end.length;
 };
 const space = (c: string) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f" || c === "\v";
-const identStart = (c: string | undefined) => !!c && /[\p{L}_]/u.test(c);
-const identChar = (c: string | undefined) => !!c && /[\p{L}\p{N}\p{M}\p{Cf}_]/u.test(c);
-const alnum = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+// Per i caratteri ASCII basta il codice, senza espressioni regolari: sono quasi tutti.
+const letter = (n: number) => (n | 32) >= 97 && (n | 32) <= 122;
+const digit = (n: number) => n >= 48 && n <= 57;
+const identStart = (c: string | undefined) => !!c && (c.charCodeAt(0) < 128 ? letter(c.charCodeAt(0)) || c === "_" : /[\p{L}_]/u.test(c));
+const identChar = (c: string | undefined) => !!c && (c.charCodeAt(0) < 128 ? letter(c.charCodeAt(0)) || digit(c.charCodeAt(0)) || c === "_" : /[\p{L}\p{N}\p{M}\p{Cf}_]/u.test(c));
+const alnum = (c: string | undefined) => !!c && (c.charCodeAt(0) < 128 ? letter(c.charCodeAt(0)) || digit(c.charCodeAt(0)) : /[\p{L}\p{N}]/u.test(c));
 const lineEnd = (text: string, from: number) => {
   const at = text.indexOf("\n", from);
   return at < 0 ? text.length : at;
 };
 
-/** Primo carattere utile da `at` in avanti, saltando spazi e commenti; ogni commento finisce alla prima chiusura. */
-function ahead(text: string, at: number): string {
+/** Primo carattere utile da `at` fino a `limit`, saltando spazi e commenti; ogni commento finisce alla prima chiusura. */
+function ahead(text: string, at: number, limit = text.length): string {
   for (;;) {
-    while (at < text.length && space(text[at])) at++;
-    if (text.startsWith("/*", at)) at = close(text, at + 2, "*/");
-    else if (text.startsWith("//", at)) at = close(text, at + 2, "\n");
-    else return text[at] ?? "";
+    while (at < limit && space(text[at])) at++;
+    if (at >= limit) return "";
+    if (text.startsWith("/*", at)) at = close(text, at + 2, "*/", limit);
+    else if (text.startsWith("//", at)) at = close(text, at + 2, "\n", limit);
+    else return text[at];
   }
 }
 
@@ -38,15 +45,20 @@ function behind(text: string, at: number): string {
   return text[at - 1] ?? "";
 }
 
-const tokens = /^[\t ]*#[^\n]*|\/\/[^\n]*|\/\*|@\*|@[<:]|(?:\$*@?|@\$+)("{3,}|")|'|@?[\p{L}_][\p{L}\p{N}\p{M}\p{Cf}_]*|\d[\p{L}\p{N}_]*|::|<(?=[A-Za-z!])|[()[\]{}:;]/gmu;
+// Una sequenza di `$` si consuma tutta in un passo, con la virgoletta che la segue se c'è: la ricerca non torna indietro.
+const tokens = /^[\t ]*#[^\n]*|\/\/|\/\*|@\*|@[<:]|(?:\$+@?|@\$+)(?:"{3,}|")?|@?(?:"{3,}|")|'|@?[\p{L}_][\p{L}\p{N}\p{M}\p{Cf}_]*|\d[\p{L}\p{N}_]*|::|<(?=[A-Za-z!])|[()[\]{}:;]/gmu;
 const OPEN = "([{", CLOSE = ")]}";
 
 /**
- * Nomi del codice C# da `cursor.at` fino alla fine indicata da `mode`; `razor` vale nei file Razor. Restituisce, per
+ * Nomi del codice C# da `cursor.at` fino alla fine indicata da `mode`, con le regole del tipo di file. Restituisce, per
  * `header`, se si è fermato su una graffa.
  */
-function* scan(text: string, cursor: Cursor, mode: Mode, razor = false): Generator<Name, boolean> {
+function* scan(text: string, cursor: Cursor, mode: Mode, kind: Kind = "cs"): Generator<Name, boolean> {
+  const razor = kind !== "cs";
+  const limit = mode.end;
   let depth = 0;
+  // Parentesi tonde e quadre aperte in un blocco: dentro non c'è mai markup, per esempio in `if (Get()<conta)`.
+  let parens = 0;
   // Inizio di un'istruzione: in un blocco Razor lì un `<tag` apre il markup.
   let start: boolean = true;
   while (cursor.at < mode.end) {
@@ -57,13 +69,19 @@ function* scan(text: string, cursor: Cursor, mode: Mode, razor = false): Generat
     cursor.at = tokens.lastIndex;
     const was: boolean = start;
     // I commenti non cambiano l'inizio dell'istruzione.
-    const comment = token === "/*" || token === "@*" || token.startsWith("//") || token.trimStart().startsWith("#");
-    start = comment ? was : token === ";" || token === "{" || token === "}" || token === ":" || token === ")" || token === "else" || token === "do";
-    if (token === "/*") cursor.at = close(text, cursor.at, "*/");
+    const comment = token === "/*" || token === "@*" || token === "//" || token.trimStart().startsWith("#");
+    // Una `)` non apre un'istruzione: `Get() <conta` è un confronto.
+    start = comment ? was : token === ";" || token === "{" || token === "}" || token === ":" || token === "else" || token === "do";
+    const quote = token.indexOf('"');
+    if (token === "/*") cursor.at = close(text, cursor.at, "*/", limit);
+    else if (token === "//") cursor.at = close(text, cursor.at, "\n", limit);
     else if (token === "@*") {
-      if (razor) cursor.at = close(text, cursor.at, "*@");
-    } else if (m[1] || token === "'") {
-      yield* literal(text, cursor, m[1] ?? token, token.includes("@"), token.split("$").length - 1, razor);
+      if (razor) cursor.at = close(text, cursor.at, "*@", limit);
+    } else if (quote >= 0 || token === "'") {
+      const prefix = quote >= 0 ? token.slice(0, quote) : "";
+      yield* literal(text, cursor, quote >= 0 ? token.slice(quote) : token, prefix.includes("@"), prefix.split("$").length - 1, kind, limit);
+    } else if (token.includes("$")) {
+      // `$` senza virgolette dopo: non è un nome.
     } else if (mode.kind === "hole" && depth === 0 && (token === "}" || token === ":")) {
       if (token === ":") cursor.at = close(text, cursor.at, "}");
       for (let i = 1; i < mode.hole && text[cursor.at] === "}"; i++) cursor.at++;
@@ -71,34 +89,35 @@ function* scan(text: string, cursor: Cursor, mode: Mode, razor = false): Generat
     } else if (mode.kind === "header" && depth <= 0 && (token === "{" || token === ";")) {
       if (token === "{") cursor.at = m.index;
       return token === "{";
-    } else if (mode.kind === "block" && depth > 0 && razor && (token === "@<" || token === "@:" || token === "<" && was)) {
+    } else if (mode.kind === "block" && depth > 0 && razor && (token === "@<" || token === "@:" || token === "<" && was && parens === 0)) {
       // Markup dentro il codice: `<tag` all'inizio di un'istruzione, `@<tag`, `@:` testo fino a fine riga.
       if (token === "@:") cursor.at = lineEnd(text, cursor.at);
       else {
         cursor.at = m.index + (token === "@<" ? 1 : 0);
-        yield* markup(text, cursor, true);
+        yield* markup(text, cursor, true, kind);
       }
       start = true;
     } else if (OPEN.includes(token) && token.length === 1) {
       if (mode.kind !== "block" || token === "{") depth++;
+      else parens++;
     } else if (CLOSE.includes(token) && token.length === 1) {
       if (mode.kind !== "block" || token === "}") depth--;
+      else parens = Math.max(0, parens - 1);
       if (depth === 0 && (mode.kind === "expr" || mode.kind === "block")) return false;
       depth = Math.max(0, depth);
     } else if (/^[@\p{L}_]/u.test(token) && !token.startsWith("@<") && !token.startsWith("@:")) {
       // `new (` o `: this(`, anche con un commento in mezzo come `new /* c */ (`.
-      const constructor = /^(new|this|base)$/.test(token) && ahead(text, cursor.at) === "("
+      const constructor = /^(new|this|base)$/.test(token) && ahead(text, cursor.at, limit) === "("
         && (token === "new" || behind(text, m.index) === ":");
-      // Nei file Razor `@if` dentro un blocco è una parola chiave, non l'identificatore `if`.
-      const keyword = reserved.has(token) || razor && token[0] === "@" && reserved.has(token.slice(1));
-      if (!keyword || constructor) yield { from: m.index, to: cursor.at };
+      // `@class` è un identificatore con escape, anche nel codice dei file Razor.
+      if (!reserved.has(token) || constructor) yield { from: m.index, to: cursor.at };
     }
   }
   if (cursor.at > mode.end || mode.kind === "code") cursor.at = Math.min(Math.max(cursor.at, mode.end), text.length);
   return false;
 }
 
-function* literal(text: string, cursor: Cursor, quote: string, verbatim: boolean, dollars: number, razor: boolean): Generator<Name> {
+function* literal(text: string, cursor: Cursor, quote: string, verbatim: boolean, dollars: number, kind: Kind, limit: number): Generator<Name> {
   // `@"""a"` è verbatim e comincia con una virgoletta raddoppiata: solo senza `@` tre virgolette aprono una raw.
   if (verbatim && quote.length >= 3) {
     cursor.at -= quote.length - 1;
@@ -106,9 +125,9 @@ function* literal(text: string, cursor: Cursor, quote: string, verbatim: boolean
   }
   const raw = quote.length >= 3;
   if (raw && !dollars) {
-    cursor.at = close(text, cursor.at, quote);
+    cursor.at = close(text, cursor.at, quote, limit);
   } else {
-    while (cursor.at < text.length) {
+    while (cursor.at < limit) {
       const c = text[cursor.at];
       if (!raw && !verbatim && c === "\n") return;
       if (!raw && !verbatim && c === "\\") cursor.at += 2;
@@ -118,7 +137,7 @@ function* literal(text: string, cursor: Cursor, quote: string, verbatim: boolean
         const from = cursor.at;
         do cursor.at++; while (text[cursor.at] === "{");
         const count = cursor.at - from;
-        if (count >= dollars && (dollars > 1 || count % 2 === 1)) yield* scan(text, cursor, { kind: "hole", end: text.length, hole: dollars }, razor);
+        if (count >= dollars && (dollars > 1 || count % 2 === 1)) yield* scan(text, cursor, { kind: "hole", end: limit, hole: dollars }, kind);
       } else cursor.at++;
     }
   }
@@ -126,16 +145,20 @@ function* literal(text: string, cursor: Cursor, quote: string, verbatim: boolean
 }
 
 /** Codice C# tra `from` e `to`, con un cursore suo. */
-function code(text: string, from: number, to: number, razor = true): Generator<Name, boolean> {
-  return scan(text, { at: from }, { kind: "code", end: to, hole: 0 }, razor);
+function code(text: string, from: number, to: number, kind: Kind): Generator<Name, boolean> {
+  return scan(text, { at: from }, { kind: "code", end: to, hole: 0 }, kind);
 }
 
 // Regole della lettura Razor del motore (`crates/fantino-core/src/nav/razor_scan.rs`), REQ-541 - REQ-545.
 const CONTROL = new Set(["if", "for", "foreach", "while", "switch", "do", "try", "using", "lock", "code", "functions", "section", "else"]);
 const LINE = new Set(["using", "inject", "inherits", "page", "implements", "namespace", "layout", "typeparam", "attribute", "model", "rendermode", "preservewhitespace", "addTagHelper", "removeTagHelper", "tagHelperPrefix"]);
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
-/** Suffissi di `@bind` il cui valore è testo. */
+/** Suffissi di `@bind` il cui valore è testo, salvo un'espressione con `@`. */
 const TEXT_SUFFIX = [":event", ":format", ":culture"];
+/** Attributi dei tag helper delle pagine `.cshtml` con un'espressione sul modello. */
+const HELPERS = new Set(["asp-for", "asp-items", "for", "model"]);
+/** Codice C# fino alla fine della sua parte, come in `Mode`. */
+const part = (text: string, kind: "expr" | "header" | "block"): Mode => ({ kind, end: text.length, hole: 0 });
 
 function word(text: string, at: number): string {
   let end = at;
@@ -144,65 +167,73 @@ function word(text: string, at: number): string {
 }
 
 /** Markup fino alla fine (`inner` falso) o fino alla chiusura dell'elemento aperto per primo. */
-function* markup(text: string, cursor: Cursor, inner: boolean): Generator<Name> {
+/** Testo del markup senza `<`, `@` e `}`: si salta in un passo. */
+const plain = /[^<@}]+/y;
+
+function* markup(text: string, cursor: Cursor, inner: boolean, kind: Kind): Generator<Name> {
   let nest = 0;
   while (cursor.at < text.length) {
+    plain.lastIndex = cursor.at;
+    if (plain.test(text)) cursor.at = plain.lastIndex;
+    if (cursor.at >= text.length) return;
     const at = cursor.at, c = text[at];
     if (c === "<" && text.startsWith("<!--", at)) cursor.at = close(text, at + 4, "-->");
-    else if (c === "<" && (/[A-Za-z]/.test(text[at + 1] ?? "") || text[at + 1] === "/")) {
+    else if (c === "<" && (letter(text.charCodeAt(at + 1)) || text[at + 1] === "/")) {
       const closing = text[at + 1] === "/";
-      const [selfClosing, name] = yield* tag(text, cursor, closing);
+      const [selfClosing, name] = yield* tag(text, cursor, closing, kind);
       if (closing) nest--;
       else if (!selfClosing && !VOID.has(name.toLowerCase())) nest++;
       if (inner && nest <= 0) return;
     } else if (c === "@" && text[at + 1] === "*") cursor.at = close(text, at + 2, "*@");
+    // `@@` è una `@` scritta, anche dopo una lettera: `test@@nome` non è codice.
+    else if (c === "@" && text[at + 1] === "@") cursor.at += 2;
     else if (c === "@") {
       cursor.at++;
-      // Un indirizzo email non è codice.
-      if (!alnum(text[at - 1])) yield* transition(text, cursor, true);
+      // Un indirizzo email non è codice; `ID@(numero)` sì.
+      if (!alnum(text[at - 1]) || text[at + 1] === "(") yield* transition(text, cursor, true, kind);
     } else if (c === "}" && inner && nest === 0) return;
     else cursor.at++;
   }
 }
 
-/** Dopo una `@`: direttive e blocchi sono ammessi solo nel markup (`inMarkup`). */
-function* transition(text: string, cursor: Cursor, inMarkup: boolean): Generator<Name> {
+/** Dopo una `@`: direttive e blocchi sono ammessi solo nel markup (`inMarkup`); un commento finisce entro `limit`. */
+function* transition(text: string, cursor: Cursor, inMarkup: boolean, kind: Kind, limit = text.length): Generator<Name> {
   const c = text[cursor.at];
   if (c === "@") cursor.at++;
-  else if (c === "*") cursor.at = close(text, cursor.at + 1, "*@");
+  else if (c === "*") cursor.at = close(text, cursor.at + 1, "*@", limit);
   else if (c === ":" && inMarkup) cursor.at = lineEnd(text, cursor.at);
-  else if (c === "{") yield* scan(text, cursor, { kind: "block", end: text.length, hole: 0 }, true);
-  else if (c === "(") yield* scan(text, cursor, { kind: "expr", end: text.length, hole: 0 }, true);
+  else if (c === "{") yield* scan(text, cursor, part(text, "block"), kind);
+  else if (c === "(") yield* scan(text, cursor, part(text, "expr"), kind);
   else {
     const w = word(text, cursor.at);
     if (inMarkup && LINE.has(w) && !(w === "using" && ahead(text, cursor.at + w.length) === "(")) {
       // Direttiva su una riga: `@inherits Tipo`, `@inject Tipo Nome`...
       const end = lineEnd(text, cursor.at);
-      yield* code(text, cursor.at + w.length, end);
+      yield* code(text, cursor.at + w.length, end, kind);
       cursor.at = end;
-    } else if (inMarkup && CONTROL.has(w)) yield* control(text, cursor, w);
-    else yield* implicit(text, cursor);
+    } else if (inMarkup && CONTROL.has(w)) yield* control(text, cursor, w, kind);
+    else yield* implicit(text, cursor, kind);
   }
 }
 
 /** `@if (...) { ... } else { ... }`, `@foreach`, `@code { ... }` e gli altri blocchi. */
-function* control(text: string, cursor: Cursor, w: string): Generator<Name> {
+function* control(text: string, cursor: Cursor, w: string, kind: Kind): Generator<Name> {
   if (w === "code" || w === "functions") {
     cursor.at += w.length;
     while (space(text[cursor.at])) cursor.at++;
-    if (text[cursor.at] === "{") yield* scan(text, cursor, { kind: "block", end: text.length, hole: 0 }, true);
+    if (text[cursor.at] === "{") yield* scan(text, cursor, part(text, "block"), kind);
     return;
   }
   if (w === "section") {
     const brace = text.indexOf("{", cursor.at);
     cursor.at = brace < 0 ? text.length : brace + 1;
-    yield* markup(text, cursor, true);
+    yield* markup(text, cursor, true, kind);
     if (text[cursor.at] === "}") cursor.at++;
     return;
   }
   // Intestazione fino alla graffa, blocco, poi gli eventuali rami `else`, `catch`, `finally`, `while`.
-  while (yield* scan(text, cursor, { kind: "header", end: text.length, hole: 0 }, true)) {
-    yield* scan(text, cursor, { kind: "block", end: text.length, hole: 0 }, true);
+  while (yield* scan(text, cursor, part(text, "header"), kind)) {
+    yield* scan(text, cursor, part(text, "block"), kind);
     let next = cursor.at;
     while (space(text[next])) next++;
     if (text[next] === "@") next++;
@@ -212,7 +243,7 @@ function* control(text: string, cursor: Cursor, w: string): Generator<Name> {
 }
 
 /** `@nome.membro(argomenti)[indice]`, senza spazi fuori dalle parentesi. */
-function* implicit(text: string, cursor: Cursor): Generator<Name> {
+function* implicit(text: string, cursor: Cursor, kind: Kind): Generator<Name> {
   let at = cursor.at;
   if (word(text, at) === "await") {
     at += 5;
@@ -230,7 +261,7 @@ function* implicit(text: string, cursor: Cursor): Generator<Name> {
       first = false;
     } else if (text[at] === "(" || text[at] === "[" || text[at] === "?" && text[at + 1] === "[") {
       const c = { at: at + (text[at] === "?" ? 1 : 0) };
-      yield* scan(text, c, { kind: "expr", end: text.length, hole: 0 }, true);
+      yield* scan(text, c, part(text, "expr"), kind);
       at = c.at;
     } else break;
   }
@@ -238,19 +269,20 @@ function* implicit(text: string, cursor: Cursor): Generator<Name> {
 }
 
 /** Tag su `<`: nome e attributi. Restituisce se si chiude da solo e il nome. */
-function* tag(text: string, cursor: Cursor, closing: boolean): Generator<Name, [boolean, string]> {
+function* tag(text: string, cursor: Cursor, closing: boolean, kind: Kind): Generator<Name, [boolean, string]> {
   cursor.at += closing ? 2 : 1;
   const from = cursor.at;
   while (alnum(text[cursor.at]) || "_.-:".includes(text[cursor.at] ?? " ")) cursor.at++;
   const name = text.slice(from, cursor.at);
   // Componente o elemento figlio che può essere un parametro `RenderFragment` (REQ-543, REQ-545).
-  const component = /\p{Lu}/u.test(name[0] ?? "") || name.includes(".");
+  const first = name.charCodeAt(0);
+  const component = (first < 128 ? first >= 65 && first <= 90 : /\p{Lu}/u.test(name[0])) || name.includes(".");
   if (component) yield { from, to: cursor.at };
   if (closing) {
     cursor.at = close(text, cursor.at, ">");
     return [false, name];
   }
-  return [yield* attributes(text, cursor, component), name];
+  return [yield* attributes(text, cursor, component, kind), name];
 }
 
 /** Fine del nome di un attributo. */
@@ -266,7 +298,7 @@ function has(text: string, c: string, from: number, to: number): boolean {
 }
 
 /** Attributi fino a `>` o `/>`; per un componente i nomi sono parametri (REQ-544). Restituisce se il tag si chiude. */
-function* attributes(text: string, cursor: Cursor, component: boolean): Generator<Name, boolean> {
+function* attributes(text: string, cursor: Cursor, component: boolean, kind: Kind): Generator<Name, boolean> {
   for (;;) {
     while (space(text[cursor.at] ?? "x")) cursor.at++;
     const at = cursor.at;
@@ -277,7 +309,7 @@ function* attributes(text: string, cursor: Cursor, component: boolean): Generato
     const directive = text[at] === "@";
     if (directive && (text[at + 1] === "(" || text[at + 1] === "@")) {
       cursor.at++;
-      yield* transition(text, cursor, false);
+      yield* transition(text, cursor, false, kind);
       continue;
     }
     const start = at + (directive ? 1 : 0);
@@ -288,37 +320,47 @@ function* attributes(text: string, cursor: Cursor, component: boolean): Generato
     // `@bind-Valore:after` e `Valore:after` sono usi di `Valore`.
     const param = !component ? "" : directive ? (full.startsWith("bind-") ? full.slice(5) : "") : full;
     const paramFrom = directive ? start + 5 : start;
-    const length = param.split(":")[0].length;
+    const colon = param.indexOf(":");
+    const length = colon < 0 ? param.length : colon;
     if (length) yield { from: paramFrom, to: paramFrom + length };
     cursor.at = end;
     while (text[cursor.at] === " " || text[cursor.at] === "\t") cursor.at++;
     if (text[cursor.at] !== "=") continue;
     cursor.at++;
     while (space(text[cursor.at] ?? "x")) cursor.at++;
-    const [from, to] = value(text, cursor);
-    const at0 = text[from] === "@" ? 1 : 0;
+    const [from, to] = value(text, cursor, kind);
+    // `@@` è una `@` scritta e `@*` un commento: il valore non comincia con un'espressione.
+    const expr = from < to && text[from] === "@" && text[from + 1] !== "@" && text[from + 1] !== "*";
     if (directive) {
-      if (!TEXT_SUFFIX.some((s) => full.endsWith(s)) && full !== "formname") yield* code(text, from + at0, to);
+      // `@bind:format="yyyy"` è testo; `@bind:culture="@cultura"` è un'espressione.
+      if (expr) yield* code(text, from + 1, to, kind);
+      else if (text[from] !== "@" && !TEXT_SUFFIX.some((s) => full.endsWith(s)) && full !== "formname") yield* code(text, from, to, kind);
+      else yield* textValue(text, from, to, kind);
     } else if (component) {
       // Senza `@` il valore è codice se il parametro non è `string`: lo decide il motore.
-      if (at0) yield* code(text, from + 1, to);
-      else if (!has(text, "@", from, to) && !full.includes(":")) yield* code(text, from, to);
-      else yield* textValue(text, from, to);
-    } else if (full === "asp-for" || full === "asp-items" || full === "for" || full === "model") {
-      yield* code(text, from + at0, to);
-    } else yield* textValue(text, from, to);
+      if (expr) yield* code(text, from + 1, to, kind);
+      else if (!has(text, "@", from, to) && !full.includes(":")) yield* code(text, from, to, kind);
+      else yield* textValue(text, from, to, kind);
+    } else if (kind === "cshtml" && HELPERS.has(full) && (expr || text[from] !== "@")) {
+      // Solo le pagine `.cshtml` hanno i tag helper.
+      yield* code(text, from + (expr ? 1 : 0), to, kind);
+    } else yield* textValue(text, from, to, kind);
   }
 }
 
 /** Valore dell'attributo nel cursore, tra virgolette o fino a uno spazio: restituisce il testo interno. */
-function value(text: string, cursor: Cursor): [number, number] {
+function value(text: string, cursor: Cursor, kind: Kind): [number, number] {
   const q = text[cursor.at];
   if (q === '"' || q === "'") {
     const start = cursor.at + 1;
-    // `"@(f("x"))"`: le virgolette dentro l'espressione non chiudono il valore.
-    const inside = { at: start + 1 };
-    if (text.startsWith("@(", start)) for (const _ of scan(text, inside, { kind: "expr", end: text.length, hole: 0 }, true));
-    const end = text.indexOf(q, text.startsWith("@(", start) ? inside.at : start);
+    // `"@(f("x"))"` e `"@Formato("x", n)"`: le virgolette dentro l'espressione non chiudono il valore.
+    let from = start;
+    if (text[start] === "@" && (text[start + 1] === "(" || identStart(text[start + 1]))) {
+      const inside = { at: start + 1 };
+      for (const _ of transition(text, inside, false, kind));
+      from = inside.at;
+    }
+    const end = text.indexOf(q, from);
     const stop = end < 0 ? text.length : end;
     cursor.at = Math.min(stop + 1, text.length);
     return [start, stop];
@@ -331,25 +373,29 @@ function value(text: string, cursor: Cursor): [number, number] {
   return [start, end];
 }
 
-/** Testo con eventuali `@espressione`. */
-function* textValue(text: string, from: number, to: number): Generator<Name> {
+/** Testo con eventuali `@espressione`; `@@` è una `@` scritta e un commento `@*` finisce con il testo. */
+function* textValue(text: string, from: number, to: number, kind: Kind): Generator<Name> {
   for (let at = from; at < to; at++) {
-    if (text[at] !== "@" || alnum(text[at - 1])) continue;
+    if (text[at] !== "@") continue;
+    if (text[at + 1] === "@") { at++; continue; }
+    if (text[at + 1] === "*") { at = close(text, at + 2, "*@", to) - 1; continue; }
+    if (alnum(text[at - 1]) && text[at + 1] !== "(") continue;
     const c = { at: at + 1 };
-    yield* transition(text, c, false);
+    yield* transition(text, c, false, kind, to);
     at = Math.max(c.at, at + 1) - 1;
   }
 }
 
-const caches = [new WeakMap<Text, { names: Name[]; scan: Generator<Name> }>(), new WeakMap<Text, { names: Name[]; scan: Generator<Name> }>()];
+const caches = { cs: new WeakMap<Text, Cache>(), razor: new WeakMap<Text, Cache>(), cshtml: new WeakMap<Text, Cache>() };
+type Cache = { names: Name[]; scan: Generator<Name> };
 
-/** Nome da sottolineare in `pos`, senza consultare l'indice (REQ-512). `razor` vale per i file `.razor` e `.cshtml`. */
-export function nameAt(doc: Text, pos: number, edge = false, razor = false): Name | undefined {
-  const cache = caches[razor ? 1 : 0];
+/** Nome da sottolineare in `pos`, senza consultare l'indice (REQ-512), con le regole del tipo di file. */
+export function nameAt(doc: Text, pos: number, edge = false, kind: Kind = "cs"): Name | undefined {
+  const cache = caches[kind];
   let data = cache.get(doc);
   if (!data) {
     const text = doc.toString();
-    data = { names: [], scan: razor ? markup(text, { at: 0 }, false) : code(text, 0, text.length, false) };
+    data = { names: [], scan: kind === "cs" ? code(text, 0, text.length, kind) : markup(text, { at: 0 }, false, kind) };
     cache.set(doc, data);
   }
   const { names } = data;
