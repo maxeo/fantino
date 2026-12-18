@@ -94,8 +94,8 @@ function paint(): void {
   blockPull(blocked);
 }
 
-/** Finestra con il testo di Git, selezionabile e copiabile. */
-function showDetails(title: string, text: string): void {
+/** Finestra con il testo di Git o di `dotnet`, selezionabile e copiabile. */
+export function showDetails(title: string, text: string): void {
   const dialog = document.createElement("dialog");
   dialog.className = "details";
   const body = document.createElement("textarea");

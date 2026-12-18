@@ -4,6 +4,7 @@ import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { el } from "../api";
 import { blameItem } from "../blame/blame";
 import { buildViewItem, runItems } from "../build/runner";
+import { nugetViewItem } from "../nuget/panel";
 import type { Files } from "../files/session";
 import type { Tabs } from "../projects/tabs";
 import { status } from "../statusbar";
@@ -61,6 +62,7 @@ export function setupAppMenu(on: AppMenuEvents): () => void {
       { label: "Modifiche", keys: "Alt+0", disabled: !on.usable(), run: on.changes },
       { label: "Git", keys: "Alt+9", disabled: !on.usable(), run: on.history },
       buildViewItem(on.usable()),
+      nugetViewItem(on.usable()),
       { separator: true, ...(blameItem() ?? { label: "Mostra blame", disabled: true, run: () => {} }) },
     ]],
     ["Vai", on.navigate],

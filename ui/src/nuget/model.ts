@@ -1,0 +1,133 @@
+// Righe dell'elenco dei pacchetti di un ambito (REQ-448 - REQ-457): i riferimenti letti dai file e, quando arrivano,
+// versioni risolte, transitivi, versioni nuove, vulnerabilità e deprecazioni.
+import type { Deprecation, Listed, Listing, ProjectPackages, Reference, Vulnerability } from "./api";
+
+/** Un pacchetto in un progetto .NET: il riferimento, se c'è, e le versioni risolte per framework. */
+export interface Use { project: string; file: string; ref?: Reference; shown: string; resolved: { framework: string; version: string }[] }
+
+export interface Row {
+  key: string;
+  kind: "direct" | "transitive" | "config";
+  id: string;
+  /** Versione mostrata, o «più versioni» (REQ-448). */
+  version: string;
+  /** Versione risolta, se è una sola e diversa da quella mostrata. */
+  resolved?: string;
+  /** Suggerimento della versione: versioni per progetto .NET o proprietà (REQ-448, REQ-455). */
+  versionTitle?: string;
+  /** La versione richiesta non si riconosce (REQ-455). */
+  unknown: boolean;
+  latest?: string;
+  /** «high» per gravità alta o critica, «low» per moderata o bassa (REQ-451). */
+  severity?: "high" | "low";
+  vulnerabilities: Vulnerability[];
+  deprecation?: Deprecation;
+  uses: Use[];
+}
+
+export interface Rows { direct: Row[]; transitive: Row[]; config: Row[] }
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const byId = (a: Row, b: Row) => a.id.localeCompare(b.id, "it", { sensitivity: "base" });
+
+/** Parti di una versione: numeri e suffisso pre-release. */
+function parts(v: string): [number[], string] {
+  const [main, pre = ""] = v.split(/-(.*)/s);
+  return [main.split(".").map((n) => Number.parseInt(n, 10) || 0), pre];
+}
+
+/** Positivo se `a` è più recente di `b`. */
+export function compare(a: string, b: string): number {
+  const [x, xp] = parts(a), [y, yp] = parts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  if (!xp || !yp) return xp ? -1 : yp ? 1 : 0;
+  return xp.localeCompare(yp, "en", { numeric: true });
+}
+
+/** Gravità italiana di una vulnerabilità. */
+export function severity(s: string): string {
+  return ({ low: "bassa", moderate: "moderata", high: "alta", critical: "critica" } as Record<string, string>)[s.toLowerCase()] ?? s;
+}
+
+const serious = (v: Vulnerability) => ["high", "critical"].includes(v.severity.toLowerCase());
+
+/** Aggiunge alla riga ciò che dicono i comandi del .NET SDK per un pacchetto di un framework. */
+function mark(row: Row, l: Listed): void {
+  if (l.latest && (!row.latest || compare(l.latest, row.latest) > 0)) row.latest = l.latest;
+  for (const v of l.vulnerabilities) if (!row.vulnerabilities.some((x) => x.url === v.url)) row.vulnerabilities.push(v);
+  if (l.deprecation && !row.deprecation) row.deprecation = l.deprecation;
+  if (row.vulnerabilities.length) row.severity = row.vulnerabilities.some(serious) ? "high" : "low";
+}
+
+function blank(kind: Row["kind"], id: string): Row {
+  return { key: `${kind}:${id.toLowerCase()}`, kind, id, version: "", unknown: false, vulnerabilities: [], uses: [] };
+}
+
+/** Versione mostrata e suggerimento: «più versioni» se i progetti .NET non sono d'accordo. */
+function settle(row: Row): void {
+  const shown = [...new Set(row.uses.map((u) => u.shown))];
+  const resolved = [...new Set(row.uses.flatMap((u) => u.resolved.map((r) => r.version)))];
+  if (shown.length > 1) {
+    row.version = "più versioni";
+    // Più riferimenti nello stesso progetto, per esempio con condizioni diverse, contano una volta sola.
+    row.versionTitle = [...new Set(row.uses.map((u) => `${u.project}: ${u.shown}`))].join("\n");
+    return;
+  }
+  row.version = shown[0] ?? "";
+  if (resolved.length === 1 && resolved[0] !== row.version && !row.unknown) row.resolved = resolved[0];
+}
+
+/** Righe dei progetti .NET di `scope` (il file del progetto, o vuoto per tutti). */
+export function rows(installed: ProjectPackages[], listing: Listing | undefined, scope: string): Rows {
+  const projects = installed.filter((p) => !scope || p.file === scope);
+  const direct = new Map<string, Row>();
+  const transitive = new Map<string, Row>();
+  const config = new Map<string, Row>();
+  for (const p of projects) {
+    const listed = listing?.projects.find((l) => same(l.file, p.file));
+    const top = (id: string) => (listed?.frameworks ?? []).flatMap((f) => f.top.filter((t) => same(t.id, id)).map((t) => ({ framework: f.name, t })));
+    for (const ref of p.references) {
+      const key = ref.id.toLowerCase();
+      const row = direct.get(key) ?? blank("direct", ref.id);
+      direct.set(key, row);
+      const found = top(ref.id);
+      const resolved = found.filter((f) => f.t.resolved).map((f) => ({ framework: f.framework, version: f.t.resolved! }));
+      for (const f of found) mark(row, f.t);
+      // REQ-455: una proprietà che non si trova mostra la versione risolta.
+      let shown = ref.version ?? "";
+      if (!ref.version) {
+        row.unknown = true;
+        shown = resolved[0]?.version ?? ref.written ?? "";
+      } else if (ref.property && ref.propertyPlace) {
+        row.versionTitle = `Versione nella proprietà ${ref.property} (${ref.propertyPlace.file})`;
+      }
+      row.uses.push({ project: p.name, file: p.file, ref, shown, resolved });
+    }
+    for (const c of p.packagesConfig ?? []) {
+      const key = c.id.toLowerCase();
+      const row = config.get(key) ?? blank("config", c.id);
+      config.set(key, row);
+      row.uses.push({ project: p.name, file: p.file, shown: c.version, resolved: [] });
+    }
+  }
+  for (const p of projects) {
+    const listed = listing?.projects.find((l) => same(l.file, p.file));
+    for (const f of listed?.frameworks ?? []) {
+      for (const t of f.transitive) {
+        const key = t.id.toLowerCase();
+        if (direct.has(key)) continue;
+        const row = transitive.get(key) ?? blank("transitive", t.id);
+        transitive.set(key, row);
+        mark(row, t);
+        const version = t.resolved ?? "";
+        const use = row.uses.find((u) => u.file === p.file);
+        if (use) use.resolved.push({ framework: f.name, version });
+        else row.uses.push({ project: p.name, file: p.file, shown: version, resolved: [{ framework: f.name, version }] });
+      }
+    }
+  }
+  for (const row of transitive.values()) for (const u of row.uses) u.shown = [...new Set(u.resolved.map((r) => r.version))].join(", ");
+  const all = (m: Map<string, Row>) => [...m.values()].sort(byId);
+  for (const m of [direct, transitive, config]) for (const row of m.values()) settle(row);
+  return { direct: all(direct), transitive: all(transitive), config: all(config) };
+}

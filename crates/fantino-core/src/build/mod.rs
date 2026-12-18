@@ -119,8 +119,9 @@ fn install_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Comando senza finestre, ingresso e colori, con le variabili che tengono l'output nella forma di sempre.
-fn command(exe: &Path, dir: &Path) -> Command {
+/// Comando senza finestre, ingresso e colori, con le variabili che tengono l'output nella forma di sempre. Lo usano
+/// anche le operazioni NuGet.
+pub(crate) fn command(exe: &Path, dir: &Path) -> Command {
     let mut c = Command::new(exe);
     c.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Il logger a terminale di MSBuild riscrive le righe; il benvenuto del primo avvio non serve.
@@ -150,7 +151,7 @@ fn sdk_key(exe: &Path, dir: &Path) -> Option<SdkKey> {
 
 /// Versione del .NET SDK scelta in `dir`, rispettando il `global.json` (REQ-311, REQ-313). Si chiede a `dotnet` solo
 /// se da allora è cambiato qualcosa da cui dipende: risparmia circa 200 ms a ogni compilazione (REQ-416).
-fn sdk_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
+pub(crate) fn sdk_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
     let Some(key) = sdk_key(exe, dir) else { return ask_version(exe, dir) };
     if let Some(v) = SDKS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
         return Ok(v.clone());

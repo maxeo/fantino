@@ -18,6 +18,7 @@ import { GitView } from "./git/view";
 import { HistoryPanel } from "./history/panel";
 import { setupSelection } from "./history/selection";
 import { buildChanged, forgetBuild, setupBuild } from "./build/runner";
+import { forgetNuget, nugetItems, setupNuget } from "./nuget/panel";
 import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
 import { setupNavigation } from "./nav/goto";
@@ -94,7 +95,7 @@ const tree = new Tree(el("tree"), {
     if (filter.open) openedInFilter = true;
     openFile(path);
   },
-  items: (e) => [...entries.items(e), ...(e.fixed ? [] : [{ ...history.item(e.path, e.dir), separator: true }])],
+  items: (e) => [...entries.items(e), ...nugetItems(e), ...(e.fixed ? [] : [{ ...history.item(e.path, e.dir), separator: true }])],
   several: (paths) => [history.several(paths)], status,
 });
 const entries = new Entries({
@@ -139,7 +140,7 @@ const tabs = new Tabs(el("tabs"), {
     for (const { path } of projects) left.delete(path);
     return true;
   },
-  status, dropped: (path) => { forgetBuild(path); others.retab(); },
+  status, dropped: (path) => { forgetBuild(path); forgetNuget(path); others.retab(); },
   branch: (at) => gitView.branchMenu(at),
 });
 const gitView = new GitView({
@@ -163,6 +164,7 @@ const history = new HistoryPanel({
 });
 setupSelection(files, history, () => (repo && !missing ? repo.project.root : undefined));
 setupBuild({ repo: () => (repo && !missing ? repo : undefined), files, tabs, status });
+setupNuget({ repo: () => (repo && !missing ? repo : undefined), files, tabs, status });
 /** REQ-16: con un file qualsiasi si apre la sua cartella e poi il file. */
 const opening = new OpenDialog(async (path, file) => {
   await openProject(path);

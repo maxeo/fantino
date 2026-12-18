@@ -2,7 +2,7 @@
 //! l'output tenuto per progetto (REQ-330, REQ-338) e mandato alla finestra a pacchetti, per non intasarla (REQ-413).
 //! Un progetto si riconosce dal percorso con cui è aperto, la soluzione o la cartella: due soluzioni nella stessa
 //! cartella sono due progetti. La cartella serve solo a trovare i file.
-use crate::App;
+use crate::{App, nugetops::Nugets};
 use fantino_core::{
     build::{self, BuildError, Outcome, diagnostic::Diagnostic, links::{self, Span}, output::{Lines, Output}},
     process::Cancel,
@@ -56,6 +56,11 @@ pub struct Builds {
 }
 
 impl Builds {
+    /// Nel progetto aperto con `path` è in corso una compilazione (REQ-434).
+    pub fn busy(&self, path: &Path) -> bool {
+        self.projects.lock().unwrap().get(path).is_some_and(|p| p.lock().unwrap().running.is_some())
+    }
+
     fn project(&self, path: &Path) -> Arc<Mutex<Project>> {
         self.projects.lock().unwrap().entry(path.to_path_buf()).or_default().clone()
     }
@@ -120,8 +125,12 @@ fn flush(handle: &AppHandle, path: &Path, p: &mut Project) {
 /// fine. `id`: numero della richiesta, per «Ferma»; `time`: ora di inizio, scritta nella prima riga (REQ-335).
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, project: PathBuf, root: PathBuf, target: PathBuf, time: String, id: u64) -> Result<Finished, BuildError> {
+pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, nugets: State<Nugets>, project: PathBuf, root: PathBuf, target: PathBuf, time: String, id: u64) -> Result<Finished, BuildError> {
     let root = app.known(&root).map_err(|message| BuildError::Failed { message })?;
+    // REQ-434: un'operazione NuGet e una compilazione scrivono entrambe nella cartella `obj`.
+    if nugets.busy(&project) {
+        return Err(BuildError::Failed { message: "È in corso un'operazione NuGet".into() });
+    }
     let state = builds.project(&project);
     let cancel = Arc::new(Cancel::default());
     {

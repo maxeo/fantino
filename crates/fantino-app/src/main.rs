@@ -16,6 +16,7 @@ mod icon;
 mod instance;
 mod memory;
 mod navops;
+mod nugetops;
 mod watch;
 
 use fantino_core::{
@@ -343,6 +344,7 @@ fn main() {
         .manage(gitops::Ops::default())
         .manage(historyops::Histories::default())
         .manage(buildops::Builds::default())
+        .manage(nugetops::Nugets::default())
         .setup(move |app| {
             use tauri::Manager;
             app.manage(navops::Navigation::new(app.handle().clone(), data, index_roots));
@@ -375,7 +377,7 @@ fn main() {
             entryops::entry_create, entryops::entry_relocate, entryops::entry_count, entryops::entry_remove,
             infoops::file_info, infoops::file_picture, infoops::file_stamp, infoops::open_with_default,
             buildops::build_run, buildops::build_stop, buildops::build_clear, buildops::build_state, buildops::build_forget,
-            buildops::build_links
+            buildops::build_links, nugetops::nuget_read, nugetops::nuget_run, nugetops::nuget_cancel, nugetops::nuget_feeds
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

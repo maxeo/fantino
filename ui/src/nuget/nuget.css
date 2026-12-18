@@ -1,0 +1,76 @@
+/* Pannello «NuGet», icona nella striscia e operazioni nella barra di stato (REQ-433, REQ-444 - REQ-461). */
+#strip-nuget { margin: auto 0 0; }
+#strip-nuget + #strip-build { margin-top: 0; }
+#strip-nuget.off { color: var(--faint); opacity: .55; cursor: default; }
+#strip-nuget.off:hover { background: none; }
+
+#nugetop { flex: none; display: flex; align-items: center; gap: 7px; margin-left: auto; color: var(--text); }
+#nugetop button { padding: 0 8px; }
+#nugetop + #nav-index + #st-changes, #buildop + #nugetop { margin-left: 0; }
+
+#nuget { position: relative; flex: 0 1 var(--altezza); min-height: 120px; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+#nuget .edge-top { position: absolute; top: -3px; left: 0; right: 0; height: 5px; z-index: 1; cursor: row-resize; }
+#nuget .edge-side { flex: none; width: 5px; margin: 0 -2px; z-index: 1; cursor: col-resize; }
+#nuget .edge-top:hover, #nuget .edge-side:hover, #nuget .drag { background: var(--faint); }
+#nuget .head { flex: none; display: flex; gap: 6px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+#nuget .scope { max-width: 220px; padding: 3px 6px; color: var(--text); background: var(--field); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+#nuget .find { flex: 0 1 240px; min-width: 80px; padding: 3px 8px; }
+#nuget .pre { display: flex; gap: 4px; align-items: center; color: var(--muted); white-space: nowrap; }
+#nuget .tools { display: flex; gap: 2px; margin-left: auto; }
+#nuget .tools > span { display: flex; }
+#nuget .tools button { display: grid; place-items: center; padding: 4px 6px; color: var(--muted); }
+#nuget .tools button:enabled:hover { color: var(--text); }
+#nuget .tools button:disabled { opacity: .55; }
+#nuget .old { padding: 16px; color: var(--muted); }
+#nuget .main { flex: 1; min-height: 0; display: flex; }
+#nuget .packages { flex: 0 1 var(--elenco-nuget, 460px); min-width: 200px; overflow: auto; outline: none; border-right: 1px solid var(--border); }
+#nuget .detail { flex: 1 1 0; min-width: 250px; overflow: auto; padding: 8px 12px; outline: none; user-select: text; -webkit-user-select: text; }
+#nuget .packages > span { display: block; padding: 4px 8px; }
+#nuget .busy, #nuget .empty, #nuget .detail .none { color: var(--muted); }
+#nuget .feed-problem { color: var(--yellow); overflow-wrap: anywhere; }
+#nuget .feed-problem.denied { color: var(--red); }
+#nuget .restore-failed { display: flex; gap: 6px; align-items: center; padding: 4px 8px; background: #3a2a2a; }
+#nuget .restore-failed .text { flex: 1; color: var(--red); overflow-wrap: anywhere; }
+#nuget .restore-failed button { padding: 1px 8px; background: var(--border); }
+#nuget .section { padding: 6px 8px 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
+#nuget .section.toggle { cursor: default; }
+#nuget .section.toggle::before { display: inline-block; width: 12px; content: "▸"; }
+#nuget .section.open::before { content: "▾"; }
+#nuget .updatable { color: var(--blue); font-size: 12px; }
+.pkg { display: flex; gap: 6px; align-items: center; height: 24px; padding: 0 8px; white-space: nowrap; cursor: default; }
+.pkg:hover, #nuget .section.toggle:hover { background: #2b2b2d; }
+.pkg.sel, #nuget .section.sel { background: var(--sel); box-shadow: inset 2px 0 var(--line); }
+#nuget .packages:focus .sel { outline: 1px solid var(--line); outline-offset: -1px; }
+.pkg .icon { flex: none; display: grid; color: var(--muted); }
+.pkg .name { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+.pkg .ver { flex: none; color: var(--text); font-family: var(--mono); font-size: 12px; }
+.pkg .res, .pkg .note { flex: none; color: var(--faint); font-size: 12px; }
+.pkg .fill { flex: 1; }
+.pkg .vuln { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.vuln.high { background: var(--red); }
+.vuln.low { background: var(--yellow); }
+.pkg .up { flex: none; color: var(--blue); font-size: 12px; }
+#nuget .deprecated { text-decoration: line-through; }
+#nuget .detail > div { padding: 2px 0; }
+#nuget .detail .head .name { font-size: 15px; font-weight: 600; }
+#nuget .detail .title { margin-top: 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+#nuget .detail .note { color: var(--muted); font-size: 12px; }
+#nuget .detail .up { color: var(--blue); }
+#nuget .detail .vuln-line.high { color: var(--red); }
+#nuget .detail .vuln-line.low { color: var(--yellow); }
+#nuget .detail .deprecation { color: var(--orange); }
+#nuget .detail .use { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+#nuget .detail .use > div { flex-basis: 100%; padding-left: 12px; }
+#nuget .detail .use .ver, #nuget .detail .framework { font-family: var(--mono); font-size: 12px; }
+#nuget .detail .use .res { color: var(--faint); font-size: 12px; }
+#nuget a { color: var(--blue); }
+#nuget .feeds { flex: 1; min-height: 0; overflow: auto; padding: 6px 8px; }
+#nuget .feeds .back { margin-bottom: 4px; }
+#nuget .feeds > span { display: block; padding: 4px; }
+#nuget .mapping { color: var(--yellow); }
+#nuget .feed { display: flex; gap: 10px; align-items: baseline; padding: 4px; }
+#nuget .feed .name { flex: none; font-weight: 600; }
+#nuget .feed .source { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono); font-size: 12px; user-select: text; -webkit-user-select: text; }
+#nuget .feed.off .name, #nuget .feed .state { color: var(--faint); }
+#nuget .feed .config { margin-left: auto; flex: none; font-size: 12px; }
+.nuget-prompt .question a { color: var(--blue); }

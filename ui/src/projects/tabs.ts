@@ -36,6 +36,8 @@ export class Tabs {
   /** Progetti con un'operazione Git in corso (REQ-192) e con una compilazione in corso (REQ-318). */
   private busy = new Set<string>();
   private building = new Set<string>();
+  /** Progetti con un'operazione NuGet in corso, per percorso (REQ-433). */
+  private nuget = new Set<string>();
   private listeners: (() => void)[] = [];
   private tabOf = new WeakMap<Element, Recent>();
 
@@ -86,6 +88,11 @@ export class Tabs {
   /** Progetti con una compilazione in corso, per percorso. */
   setBuilding(paths: Set<string>): void {
     this.building = paths;
+    this.draw();
+  }
+
+  setNuget(paths: Set<string>): void {
+    this.nuget = paths;
     this.draw();
   }
 
@@ -163,6 +170,11 @@ export class Tabs {
       if (this.building.has(t.path)) {
         const spin = span("spin step", "");
         spin.title = "Compilazione in corso";
+        tab.append(spin);
+      }
+      if (this.nuget.has(t.path)) {
+        const spin = span("spin step", "");
+        spin.title = "Operazione NuGet in corso";
         tab.append(spin);
       }
       if (this.list.length > 1) {

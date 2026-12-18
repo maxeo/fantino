@@ -13,6 +13,8 @@ import { type Batch, type BuildError, type Diagnostic, type Finished, buildForge
 import "./build.css";
 import type { Link } from "./output";
 import { BuildPanel } from "./panel";
+import { NUGET_BUSY, nugetBusy, nugetGuard } from "../nuget/ops";
+import { nugetChanged } from "../nuget/panel";
 
 export interface BuildEvents {
   /** Progetto attivo, assente senza progetto o se non esiste più su disco. */
@@ -52,12 +54,15 @@ function target(r: Repo): { path?: string; why?: string } {
   return { path: fullPath(r.project.root, projects[0]) };
 }
 
-/** Perché ora non si può compilare (REQ-310, REQ-315, REQ-333). */
+/** Perché ora non si può compilare (REQ-310, REQ-315, REQ-333, REQ-434). */
 function compileBlock(): string | undefined {
   const r = on.repo();
   if (!r) return "Nessun progetto aperto";
-  return target(r).why ?? (running.has(r.project.path) ? BUSY : undefined);
+  return target(r).why ?? (running.has(r.project.path) ? BUSY : nugetBusy(r.project.path) ? NUGET_BUSY : undefined);
 }
+
+/** Nel progetto aperto con `project` è in corso una compilazione (REQ-434). */
+export const buildBusy = (project: string): boolean => running.has(project);
 
 /** «Ferma» è attivo solo con una compilazione in corso nel progetto attivo (REQ-321), anche se nel frattempo il
  * progetto non è più .NET. */
@@ -126,6 +131,7 @@ function paint(): void {
   stopButton.disabled = !!s;
   (stopButton.parentElement as HTMLElement).title = "Ferma (Ctrl+F2)";
   on.tabs.setBuilding(new Set(running.keys()));
+  nugetChanged();
   const run = r && running.get(r.project.path);
   el("buildop").hidden = !run;
   clearInterval(timer);
@@ -274,16 +280,20 @@ export function buildKey(e: KeyboardEvent, blocked: boolean): boolean {
   return true;
 }
 
-/** REQ-319: prima di chiudere i progetti aperti con i percorsi `projects`, o la finestra, si fermano le loro
- * compilazioni con una conferma. */
+/** REQ-319, REQ-443: prima di chiudere i progetti aperti con i percorsi `projects`, o la finestra, si fermano le loro
+ * compilazioni e operazioni NuGet con un'unica conferma. */
 export async function runGuard(projects?: string[]): Promise<boolean> {
   const list = [...running].filter(([project]) => !projects || projects.includes(project));
-  if (!list.length) return true;
+  const nuget = nugetGuard(projects);
+  if (!list.length && !nuget.length) return true;
   const one = (name: string) => `Nel progetto ${name} è in corso una compilazione`;
-  const ok = projects?.length === 1
-    ? await confirm({ title: one(list[0][1].name), ok: "Ferma e chiudi" })
-    : await confirm({ title: "Compilazioni in corso", groups: [{ items: list.map(([, r]) => one(r.name)) }], ok: "Ferma e chiudi" });
+  const lines = [...list.map(([, r]) => one(r.name)), ...nuget.map((n) => n.title)];
+  const button = nuget.length ? "Interrompi e chiudi" : "Ferma e chiudi";
+  const ok = projects?.length === 1 && lines.length === 1
+    ? await confirm({ title: lines[0], ok: button })
+    : await confirm({ title: nuget.length ? "Operazioni in corso" : "Compilazioni in corso", groups: [{ items: lines }], ok: button });
   if (!ok) return false;
+  for (const n of nuget) await n.stop();
   for (const [project, r] of list) {
     r.stopped = true;
     void buildStop(project, r.id);

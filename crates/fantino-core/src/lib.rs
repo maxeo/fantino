@@ -13,6 +13,7 @@ pub mod git;
 pub mod history;
 pub mod info;
 pub mod nav;
+pub mod nuget;
 pub mod preview;
 pub mod process;
 pub mod pull;
