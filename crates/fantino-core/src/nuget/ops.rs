@@ -25,7 +25,10 @@ pub struct Context {
 struct Out {
     ok: bool,
     stdout: String,
+    /// Tutto il testo, senza credenziali negli indirizzi: per i motivi e i «Dettagli» (REQ-432, REQ-441).
     text: String,
+    /// Tutto il testo com'è: solo per riconoscere i feed nominati (REQ-460), mai per la finestra.
+    raw: String,
 }
 
 /// Comandi di un'operazione, interrotti tutti da «Annulla».
@@ -56,7 +59,7 @@ impl Runner<'_> {
         let mut failed: Vec<String> = vec![];
         for target in &self.ctx.targets {
             let out = self.dotnet(args(&["restore"], target, &["--interactive", "--ignore-failed-sources"]))?;
-            for p in messages::problems(&out.text, feeds) {
+            for p in messages::problems(&out.raw, feeds) {
                 if !failed.contains(&p.feed) {
                     failed.push(p.feed.clone());
                     self.problem(p);
@@ -98,7 +101,7 @@ fn dotnet(ctx: &Context, args: Vec<OsString>, cancel: &Cancel, mut line: impl Fn
         return Err(NugetError::Cancelled);
     }
     match status {
-        Ok(status) => Ok(Out { ok: status.success(), stdout, text: redact(text.trim_end()) }),
+        Ok(status) => Ok(Out { ok: status.success(), stdout, text: redact(text.trim_end()), raw: text }),
         Err(e) if e.kind() == std::io::ErrorKind::Other => Err(NugetError::Failed { reason: e.to_string(), details: String::new() }),
         Err(e) => Err(NugetError::Failed { reason: format!("Il comando dotnet non è partito: {}", crate::document::message(&e)), details: String::new() }),
     }
@@ -204,7 +207,7 @@ pub fn check(ctx: &Context, prerelease: bool, cancel: &Cancel, step: &mut dyn Fn
                     }
                     Err(e) => e,
                 };
-                let found: Vec<Problem> = messages::problems(&out.text, &feeds).into_iter().filter(|p| left.iter().any(|f| f.name == p.feed)).collect();
+                let found: Vec<Problem> = messages::problems(&out.raw, &feeds).into_iter().filter(|p| left.iter().any(|f| f.name == p.feed)).collect();
                 if found.is_empty() {
                     return Err(error);
                 }

@@ -11,6 +11,18 @@ pub struct Vulnerability {
     pub severity: String,
     #[serde(rename(deserialize = "advisoryurl"))]
     pub url: String,
+    /// Identità dell'avviso, dall'indirizzo originale: due avvisi i cui indirizzi differiscono solo per un parametro
+    /// segreto, tolto da `url`, restano distinti.
+    #[serde(skip_deserializing, default)]
+    pub id: String,
+}
+
+/// Identità di un indirizzo che non ne mostra il contenuto.
+fn identity(url: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    url.hash(&mut h);
+    format!("{:016x}", h.finish())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -142,7 +154,7 @@ fn listed(p: RawPackage) -> Option<Listed> {
     let deprecation = (!p.deprecation_reasons.is_empty() || p.alternative_package.is_some())
         .then(|| Deprecation { reasons: p.deprecation_reasons, alternative: p.alternative_package.map(|a| a.id) });
     // L'indirizzo dell'avviso si apre nel browser: restano solo i parametri che non sembrano segreti (REQ-432).
-    let vulnerabilities = p.vulnerabilities.into_iter().map(|v| Vulnerability { url: redact_link(&v.url), ..v }).collect();
+    let vulnerabilities = p.vulnerabilities.into_iter().map(|v| Vulnerability { id: identity(&v.url), url: redact_link(&v.url), ..v }).collect();
     Some(Listed { id: p.id, requested: p.requested_version, resolved, latest, prerelease_only: None, vulnerabilities, deprecation })
 }
 

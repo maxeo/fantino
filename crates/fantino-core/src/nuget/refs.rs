@@ -90,15 +90,16 @@ fn line(doc: &Document, node: Node) -> u32 {
     doc.text_pos_at(node.range().start).row
 }
 
-/// Valore di un attributo o di un elemento figlio con quel nome, senza distinguere maiuscole e minuscole, il nodo che
-/// lo contiene e se dipende da una condizione. Tra più elementi figli vale l'ultimo, come in MSBuild; se ha una
-/// condizione il valore non si sa senza valutarla.
+/// Valore di un elemento figlio o di un attributo con quel nome, senza distinguere maiuscole e minuscole, il nodo che
+/// lo contiene e se dipende da una condizione. MSBuild applica prima l'attributo e poi gli elementi figli in ordine:
+/// vale l'ultimo elemento figlio, l'attributo solo se non ce ne sono; un elemento con una condizione dà un valore che
+/// non si sa senza valutarla.
 fn value<'a>(node: Node<'a, 'a>, name: &str) -> Option<(String, Node<'a, 'a>, bool)> {
-    if let Some(a) = node.attributes().find(|a| a.name().eq_ignore_ascii_case(name)) {
-        return Some((a.value().trim().to_string(), node, false));
+    if let Some(child) = node.children().filter(|c| c.is_element() && c.tag_name().name().eq_ignore_ascii_case(name)).last() {
+        return Some((child.text().unwrap_or_default().trim().to_string(), child, condition(child).is_some()));
     }
-    let child = node.children().filter(|c| c.is_element() && c.tag_name().name().eq_ignore_ascii_case(name)).last()?;
-    Some((child.text().unwrap_or_default().trim().to_string(), child, condition(child).is_some()))
+    let a = node.attributes().find(|a| a.name().eq_ignore_ascii_case(name))?;
+    Some((a.value().trim().to_string(), node, false))
 }
 
 fn condition(node: Node) -> Option<String> {

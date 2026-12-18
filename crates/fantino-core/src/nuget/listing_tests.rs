@@ -55,7 +55,7 @@ fn merges_outdated_vulnerable_and_deprecated() {
     assert_eq!(f.top[0].latest.as_deref(), Some("1.1.0"));
     // Un testo al posto della versione non è una versione nuova.
     assert_eq!(f.top[1].latest, None);
-    assert_eq!(f.transitive[0].vulnerabilities, [Vulnerability { severity: "Moderate".into(), url: "https://example.org/a".into() }]);
+    assert_eq!(f.transitive[0].vulnerabilities, [Vulnerability { severity: "Moderate".into(), url: "https://example.org/a".into(), id: identity("https://example.org/a") }]);
     assert_eq!(f.top[0].deprecation, Some(Deprecation { reasons: vec!["Legacy".into()], alternative: Some("Gamma".into()) }));
     assert_eq!(f.top[1].deprecation, None);
 }
@@ -109,6 +109,7 @@ fn compares_versions() {
     assert_eq!(compare("1.0", "1.0.0.0"), Equal);
     assert_eq!(compare("1.0.0-beta.2", "1.0.0-beta.10"), Less);
     assert_eq!(compare("1.0.0-alpha", "1.0.0-alpha.1"), Less);
+    assert_eq!(compare("1.0.0-rc2", "1.0.0-rc10"), Greater);
     assert_eq!(compare("1.0.0-1", "1.0.0-alpha"), Less);
     assert_eq!(compare("1.0.0+build-1", "1.0.0"), Equal);
     assert_eq!(compare("2.0.0-rc", "1.9.9"), Greater);
@@ -141,4 +142,16 @@ fn keeps_all_project_errors() {
         { "id": "Alfa", "resolvedVersion": "1.0.0", "vulnerabilities": [ { "severity": "High", "advisoryurl": "https://u:p@example.org/avviso/1?sig=riservato&id=1" } ] } ] } ] } ] }"#;
     let l = parse(vulnerable, root()).unwrap();
     assert_eq!(l.projects[0].frameworks[0].top[0].vulnerabilities[0].url, "https://example.org/avviso/1?id=1");
+}
+
+/// REQ-451: due avvisi i cui indirizzi differiscono solo per un parametro segreto restano distinti.
+#[test]
+fn advisories_keep_their_identity() {
+    let text = r#"{ "version": 1, "projects": [ { "path": "C:/Prove/app/App.csproj", "frameworks": [ { "framework": "net10.0", "topLevelPackages": [
+        { "id": "Alfa", "resolvedVersion": "1.0.0", "vulnerabilities": [ { "severity": "Low", "advisoryurl": "https://example.org/a?key=A" }, { "severity": "Critical", "advisoryurl": "https://example.org/a?key=B" } ] } ] } ] } ] }"#;
+    let v = &parse(text, root()).unwrap().projects[0].frameworks[0].top[0].vulnerabilities;
+    assert_eq!((v[0].url.as_str(), v[1].url.as_str()), ("https://example.org/a", "https://example.org/a"));
+    assert_ne!(v[0].id, v[1].id);
+    let json = serde_json::to_string(v).unwrap();
+    assert!(!json.contains("key=") && json.contains("\"id\""), "{json}");
 }

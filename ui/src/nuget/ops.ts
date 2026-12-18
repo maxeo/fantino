@@ -59,10 +59,16 @@ function holdNuget(projects?: string[]): () => void {
  * NuGet in quei progetti (REQ-443). */
 export async function closingNuget<T>(projects: string[] | undefined, close: () => Promise<T>): Promise<T> {
   const release = holdNuget(projects);
+  let closed = false;
   try {
-    return await close();
+    const result = await close();
+    closed = result === true;
+    return result;
   } finally {
     release();
+    // Chiusura annullata: i comandi tornano attivi e i controlli sospesi ripartono. Dopo una chiusura riuscita no,
+    // perché il progetto chiuso potrebbe non essere ancora dimenticato.
+    if (!closed) on.changed();
   }
 }
 

@@ -146,3 +146,16 @@ fn conditional_central_version_metadata() {
     assert_eq!(read(&dir, "A.csproj").references[0].version, None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// REQ-455: un elemento `Version` figlio vale più dell'attributo; con una condizione la versione non si sa. Lo stesso per
+/// `VersionOverride` e `PackageVersion`.
+#[test]
+fn child_metadata_override_attributes() {
+    let dir = folder("attributi");
+    write(&dir, "Directory.Packages.props", r#"<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+<ItemGroup><PackageVersion Include="Alfa" Version="1.0"><Version Condition="'$(Os)' == 'x'">2.0</Version></PackageVersion><PackageVersion Include="Beta" Version="1.0"><Version>3.0</Version></PackageVersion><PackageVersion Include="Gamma" Version="1.0" /></ItemGroup></Project>"#);
+    write(&dir, "A.csproj", r#"<Project><ItemGroup><PackageReference Include="Alfa" /><PackageReference Include="Beta" /><PackageReference Include="Gamma" VersionOverride="1.5"><VersionOverride Condition="'$(Os)' == 'x'">2.5</VersionOverride></PackageReference></ItemGroup></Project>"#);
+    let versions: Vec<_> = read(&dir, "A.csproj").references.iter().map(|r| r.version.clone()).collect();
+    assert_eq!(versions, [None, Some("3.0".into()), None]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

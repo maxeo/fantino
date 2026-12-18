@@ -133,9 +133,11 @@ pub fn folder(value: &str, base: Option<&Path>) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Testo confrontabile: barre normali, senza la barra finale, in minuscolo su Windows e negli indirizzi.
+/// Testo confrontabile: senza la barra finale, in minuscolo su Windows e negli indirizzi; su Windows le barre inverse
+/// diventano barre normali, su Linux restano parte dei nomi, come per NuGet.
 fn comparable(v: &str) -> String {
-    let v = v.replace('\\', "/").trim_end_matches('/').to_string();
+    let v = if cfg!(windows) { v.replace('\\', "/") } else { v.to_string() };
+    let v = v.trim_end_matches('/').to_string();
     if cfg!(windows) || v.contains("://") { v.to_lowercase() } else { v }
 }
 
@@ -177,13 +179,18 @@ pub fn describe(root: &Path, configs: &[PathBuf], listed: Vec<(bool, String)>) -
     Feeds { feeds, mapping: read.iter().any(|c| c.mapping) }
 }
 
-/// Il feed nominato nel testo di un messaggio di NuGet, che scrive l'indirizzo o la cartella.
-/// Vale la corrispondenza più lunga, con l'origine com'è scritta o con la cartella risolta.
+/// Il feed nominato nel testo originale di un messaggio di NuGet, che scrive l'indirizzo o la cartella. Vale la
+/// corrispondenza più lunga, con l'origine intera, con l'origine senza credenziali e parametri o con la cartella
+/// risolta: così tra due feed che differiscono solo nei parametri vince quello scritto nel messaggio.
 pub fn named_in<'a>(feeds: &'a [Feed], text: &str) -> Option<&'a Feed> {
-    let text = comparable(&redact(text));
+    let (full, bare) = (comparable(text), comparable(&redact(text)));
     let longest = |f: &Feed| {
-        let keys = [Some(comparable(&redact(&f.source))), f.folder.as_ref().map(|p| comparable(&p.to_string_lossy()))];
-        keys.into_iter().flatten().filter(|k| !k.is_empty() && text.contains(k.as_str())).map(|k| k.len()).max()
+        let keys = [
+            (Some(comparable(&f.source)), &full),
+            (Some(comparable(&redact(&f.source))), &bare),
+            (f.folder.as_ref().map(|p| comparable(&p.to_string_lossy())), &full),
+        ];
+        keys.into_iter().filter_map(|(k, t)| Some((k?, t))).filter(|(k, t)| !k.is_empty() && t.contains(k.as_str())).map(|(k, _)| k.len()).max()
     };
     feeds.iter().filter(|f| f.enabled).filter_map(|f| Some((longest(f)?, f))).max_by_key(|(n, _)| *n).map(|(_, f)| f)
 }

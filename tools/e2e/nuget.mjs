@@ -20,8 +20,8 @@ const major = sdk.split(".")[0];
 const tfm = `net${major}.0`;
 const windows = process.platform === "win32";
 // Secondo framework dell'app: su Linux il targeting pack di `-windows` va scaricato da nuget.org, che la prova non usa,
-// mentre quello di netstandard2.1 è già nella cartella `packs` del .NET SDK.
-const tfm2 = windows ? `${tfm}-windows` : "netstandard2.1";
+// mentre `-browser` compila senza nessun feed (netstandard2.1 non ha il targeting pack nella distribuzione di Ubuntu).
+const tfm2 = windows ? `${tfm}-windows` : `${tfm}-browser`;
 const write = (path, text) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
@@ -37,9 +37,11 @@ const check = (name, ok, detail = "") => {
 // diretto nella libreria.
 const packages = [["Alfa", "1.0.0"], ["Alfa", "1.1.0"], ["Alfa", "2.0.0-beta.1"], ["Beta", "1.0.0", "Zeta"], ["Gamma", "1.0.0"], ["Gamma", "1.2.0"], ["Delta", "1.0.0", "Kappa"], ["Delta", "1.5.0"], ["Zeta", "1.0.0"], ["Kappa", "1.0.0"], ["Kappa", "1.1.0"]];
 const feed = dir("feed");
+// I pacchetti senza dipendenze si fanno in parallelo: su Linux NuGet vuole la cartella del feed già esistente.
+mkdirSync(feed, { recursive: true });
 const pack = ([id, version, dep]) => new Promise((ok, ko) => {
   const src = dir(`sorgenti/${id}-${version}`);
-  write(join(src, `${id}.csproj`), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>${windows ? tfm : `${tfm};${tfm2}`}</TargetFrameworks><PackageId>${id}</PackageId><Version>${version}</Version><Authors>prova</Authors><NoWarn>NU5128</NoWarn></PropertyGroup>${dep ? `<ItemGroup><PackageReference Include="${dep}" Version="1.0.0" /></ItemGroup>` : ""}</Project>\n`);
+  write(join(src, `${id}.csproj`), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>${tfm}</TargetFramework><PackageId>${id}</PackageId><Version>${version}</Version><Authors>prova</Authors><NoWarn>NU5128</NoWarn></PropertyGroup>${dep ? `<ItemGroup><PackageReference Include="${dep}" Version="1.0.0" /></ItemGroup>` : ""}</Project>\n`);
   // Le dipendenze si risolvono dalla cartella dei pacchetti già fatti.
   write(join(src, "nuget.config"), `<configuration><packageSources><clear /><add key="feed" value="${feed}" /></packageSources></configuration>\n`);
   execFile("dotnet", ["pack", "-o", feed, "-v", "q", "-nologo"], { cwd: src, env: vars }, (e) => (e ? ko(e) : ok()));

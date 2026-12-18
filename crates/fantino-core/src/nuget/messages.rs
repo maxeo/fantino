@@ -75,9 +75,9 @@ fn denied(text: &str) -> bool {
 }
 
 /// Feed che non rispondono o rifiutano l'accesso, dai messaggi di NuGet: una riga con il codice o con `error:` che
-/// nomina il feed, seguita dalle righe che la continuano.
+/// nomina il feed, seguita dalle righe che la continuano. Il feed si riconosce sul testo originale, con credenziali e
+/// parametri, così due feed che differiscono solo in quelli non si confondono; il motivo è filtrato (REQ-432).
 pub fn problems(text: &str, feeds: &[Feed]) -> Vec<Problem> {
-    let text = redact(text);
     let mut out: Vec<(Problem, String)> = vec![];
     // Problema in corso e codice delle sue righe.
     let mut current: Option<(usize, String)> = None;
@@ -90,20 +90,21 @@ pub fn problems(text: &str, feeds: &[Feed]) -> Vec<Problem> {
             current = None;
             continue;
         }
+        let shown = redact(message);
         if let Some(feed) = super::feeds::named_in(feeds, message) {
             let at = match out.iter().position(|(p, _)| p.feed == feed.name) {
                 Some(at) => at,
                 None => {
-                    out.push((Problem { feed: feed.name.clone(), denied: false, reason: message.to_string() }, redact(&feed.source)));
+                    out.push((Problem { feed: feed.name.clone(), denied: false, reason: shown }, redact(&feed.source)));
                     out.len() - 1
                 }
             };
             current = Some((at, code.to_string()));
         } else if let Some((at, c)) = &current && c == code {
             let reason = &mut out[*at].0.reason;
-            if !reason.contains(message) {
+            if !reason.contains(&shown) {
                 reason.push(' ');
-                reason.push_str(message);
+                reason.push_str(&shown);
             }
         }
     }
@@ -205,14 +206,22 @@ pub fn redact(text: &str) -> String {
 pub fn redact_link(text: &str) -> String {
     clean(text, |tail| {
         let (query, fragment) = tail.split_once('#').map_or((tail, None), |(q, f)| (q, Some(f)));
-        let kept = |part: &str| part.split('&').filter(|p| !p.is_empty() && !secret(p.split('=').next().unwrap_or_default())).collect::<Vec<_>>().join("&");
         let mut out = String::new();
-        let query = kept(query.strip_prefix('?').unwrap_or(query));
+        let query = params(query.strip_prefix('?').unwrap_or(query));
         if !query.is_empty() {
             out.push('?');
             out.push_str(&query);
         }
-        if let Some(f) = fragment.map(kept).filter(|f| !f.is_empty()) {
+        // Un frammento può essere un percorso con parametri, come `#/signin?otc=AB12`, o solo parametri.
+        let fragment = fragment.map(|f| match f.split_once('?') {
+            Some((path, rest)) => {
+                let rest = params(rest);
+                if rest.is_empty() { path.to_string() } else { format!("{path}?{rest}") }
+            }
+            None if f.contains('=') => params(f),
+            None => f.to_string(),
+        });
+        if let Some(f) = fragment.filter(|f| !f.is_empty()) {
             out.push('#');
             out.push_str(&f);
         }
@@ -220,10 +229,21 @@ pub fn redact_link(text: &str) -> String {
     })
 }
 
-/// Nome di un parametro che di solito porta un segreto.
+/// Parametri `nome=valore` separati da `&`, senza quelli segreti.
+fn params(part: &str) -> String {
+    part.split('&').filter(|p| !p.is_empty() && !secret(p.split('=').next().unwrap_or_default())).collect::<Vec<_>>().join("&")
+}
+
+/// Nomi dei parametri che di solito portano un segreto, confrontati interi.
+const SECRETS: [&str; 26] = [
+    "token", "access_token", "id_token", "refresh_token", "auth_token", "secret", "client_secret", "password", "passwd",
+    "pwd", "pass", "key", "apikey", "api_key", "api-key", "sig", "signature", "auth", "authorization", "credential",
+    "credentials", "session", "sessionid", "ticket", "x-amz-signature", "x-amz-security-token",
+];
+
+/// Il parametro `name` porta di solito un segreto.
 fn secret(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    ["token", "secret", "password", "passwd", "pwd", "key", "sig", "auth", "credential", "session", "ticket"].iter().any(|s| name.contains(s))
+    SECRETS.iter().any(|s| name.eq_ignore_ascii_case(s))
 }
 
 /// Toglie nome utente e password dagli indirizzi del testo e passa a `tail` la parte dall'eventuale `?` o `#`.
@@ -233,13 +253,14 @@ fn clean(text: &str, tail: impl Fn(&str) -> String) -> String {
     while let Some(at) = rest.find("://") {
         out.push_str(&rest[..at + 3]);
         rest = &rest[at + 3..];
+        // L'autorità, con l'eventuale `utente:password@`, finisce solo alla prima `/`, `?`, `#` o spazio, come in un
+        // indirizzo: una password può contenere apostrofi o virgolette.
+        let authority = rest.find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#')).unwrap_or(rest.len());
+        if let Some(i) = rest[..authority].rfind('@') {
+            rest = &rest[i + 1..];
+        }
         let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`')).unwrap_or(rest.len());
         let url = &rest[..end];
-        let host_end = url.find(['/', '?', '#']).unwrap_or(url.len());
-        let url = match url[..host_end].rfind('@') {
-            Some(i) => &url[i + 1..],
-            None => url,
-        };
         match url.find(['?', '#']) {
             Some(q) => {
                 out.push_str(&url[..q]);

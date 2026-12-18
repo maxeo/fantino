@@ -100,3 +100,33 @@ fn links_stay_usable() {
     let mut p = Prompts::default();
     assert_eq!(p.line("[CredentialProvider]Vai su https://u:p@example.org/accesso?code=AB12&token=x", Instant::now()), Some(PromptLine::Text("Vai su https://example.org/accesso?code=AB12".into())));
 }
+
+/// REQ-432: utente e password si tolgono anche se la password contiene un apostrofo o una virgoletta.
+#[test]
+fn hides_credentials_with_quotes() {
+    assert_eq!(redact("origine https://alice:pa'ss@host.example.org/index.json?token=T."), "origine https://host.example.org/index.json");
+    assert_eq!(redact("'https://alice:pa\"ss@host.example.org/v3' non risponde"), "'https://host.example.org/v3' non risponde");
+    assert_eq!(redact("vedi 'https://example.org/v3' e scrivi a a@b.org"), "vedi 'https://example.org/v3' e scrivi a a@b.org");
+}
+
+/// REQ-461: i parametri si filtrano per nome intero, anche in un frammento con un percorso.
+#[test]
+fn fragments_keep_their_paths() {
+    assert_eq!(redact_link("https://example.org/#/signin?otc=AB12"), "https://example.org/#/signin?otc=AB12");
+    assert_eq!(redact_link("https://example.org/#/signin?otc=AB12&sig=x"), "https://example.org/#/signin?otc=AB12");
+    assert_eq!(redact_link("https://example.org/cb#access_token=x&state=1"), "https://example.org/cb#state=1");
+    assert_eq!(redact_link("https://example.org/a?signin=1&keyword=b&Key=c"), "https://example.org/a?signin=1&keyword=b");
+}
+
+/// REQ-460: il feed si riconosce sul testo originale: due feed che differiscono solo nei parametri non si confondono, e
+/// il motivo arriva filtrato.
+#[test]
+fn feeds_differing_in_parameters() {
+    let feeds = [feed("uno", "https://example.org/v3/index.json?x=1"), feed("due", "https://example.org/v3/index.json?x=2")];
+    for (n, name) in [("1", "uno"), ("2", "due")] {
+        let text = format!("error: Non è possibile caricare l'indice del servizio per l'origine https://example.org/v3/index.json?x={n}.\nerror:   Response status code does not indicate success: 401 (Unauthorized).");
+        let p = problems(&text, &feeds);
+        assert_eq!(p.iter().map(|p| p.feed.as_str()).collect::<Vec<_>>(), [name]);
+        assert!(!p[0].reason.contains("x=") && p[0].denied, "{}", p[0].reason);
+    }
+}

@@ -153,8 +153,11 @@ function close(): void {
 async function enter(): Promise<void> {
   const r = on.repo();
   if (!r) return;
-  const s = state(r.project.path);
+  const project = r.project.path;
+  const s = state(project);
   if (!s.installed) await readFiles(r);
+  // Il progetto si è chiuso durante la lettura: non si ricrea il suo stato.
+  if (states.get(project) !== s) return;
   paint();
   if (s.checked && !s.oldSdk) return;
   if (blocked(r)) s.pending = r;
@@ -181,7 +184,12 @@ async function readFiles(r: Repo): Promise<void> {
 function reload(): void {
   const r = on.repo();
   if (!r) return;
-  void readFiles(r).then(() => { paint(); void operate("check", r); });
+  const s = state(r.project.path);
+  void readFiles(r).then(() => {
+    if (states.get(r.project.path) !== s) return;
+    paint();
+    void operate("check", r);
+  });
 }
 
 /** Perché ora non si può fare un'operazione NuGet (REQ-433, REQ-434). */
@@ -217,6 +225,8 @@ async function operate(kind: Kind, r = on.repo()): Promise<void> {
     else return;
     if (on.repo()?.project.path === project) paint();
   });
+  // Il progetto si è chiuso durante l'operazione: nulla da mostrare e nessun controllo dopo.
+  if (states.get(project) !== s) return;
   if ("millis" in result) {
     if (result.cancelled) return say(`${name} annullato`);
     if (kind === "restore") {

@@ -32,18 +32,30 @@ export interface Rows { direct: Row[]; transitive: Row[]; config: Row[] }
 
 const byId = (a: Row, b: Row) => a.id.localeCompare(b.id, "it", { sensitivity: "base" });
 
-/** Parti di una versione: numeri e suffisso pre-release. */
-function parts(v: string): [number[], string] {
-  const [main, pre = ""] = v.split(/-(.*)/s);
-  return [main.split(".").map((n) => Number.parseInt(n, 10) || 0), pre];
+/** Parti di una versione NuGet: numeri ed etichette della pre-release; i metadati dopo `+` non contano. */
+function parts(v: string): [number[], string[]] {
+  const [main, pre] = v.split("+")[0].split(/-(.*)/s);
+  return [main.split(".").map((n) => Number.parseInt(n, 10) || 0), pre ? pre.split(".") : []];
 }
 
-/** Positivo se `a` è più recente di `b`. */
+/** Positivo se `a` è più recente di `b`, come NuGet e come il confronto del programma (SemVer 2.0): una stabile viene
+ * dopo le sue pre-release; le etichette numeriche si confrontano come numeri e vengono prima delle altre, le altre
+ * senza distinguere maiuscole e minuscole. */
 export function compare(a: string, b: string): number {
   const [x, xp] = parts(a), [y, yp] = parts(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
-  if (!xp || !yp) return xp ? -1 : yp ? 1 : 0;
-  return xp.localeCompare(yp, "en", { numeric: true });
+  if (!xp.length || !yp.length) return xp.length ? -1 : yp.length ? 1 : 0;
+  for (let i = 0; i < Math.min(xp.length, yp.length); i++) {
+    const [p, q] = [xp[i], yp[i]];
+    const [pn, qn] = [/^\d+$/.test(p), /^\d+$/.test(q)];
+    if (pn && qn) { if (Number(p) !== Number(q)) return Number(p) - Number(q); }
+    else if (pn !== qn) return pn ? -1 : 1;
+    else {
+      const [pl, ql] = [p.toLowerCase(), q.toLowerCase()];
+      if (pl !== ql) return pl < ql ? -1 : 1;
+    }
+  }
+  return xp.length - yp.length;
 }
 
 /** Gravità italiana di una vulnerabilità. */
@@ -57,9 +69,11 @@ const serious = (v: Vulnerability) => ["high", "critical"].includes(v.severity.t
 function mark(row: Row, l: Listed): void {
   if (l.latest && (!row.latest || compare(l.latest, row.latest) > 0)) row.latest = l.latest;
   if (l.prereleaseOnly && (!row.prereleaseOnly || compare(l.prereleaseOnly, row.prereleaseOnly) > 0)) row.prereleaseOnly = l.prereleaseOnly;
-  for (const v of l.vulnerabilities) if (!row.vulnerabilities.some((x) => x.url === v.url)) row.vulnerabilities.push(v);
+  // Gli avvisi si riconoscono dall'identità, non dall'indirizzo mostrato; la gravità è la massima di tutti.
+  for (const v of l.vulnerabilities) if (!row.vulnerabilities.some((x) => x.id === v.id)) row.vulnerabilities.push(v);
   if (l.deprecation && !row.deprecation) row.deprecation = l.deprecation;
-  if (row.vulnerabilities.length) row.severity = row.vulnerabilities.some(serious) ? "high" : "low";
+  if (l.vulnerabilities.some(serious)) row.severity = "high";
+  else if (l.vulnerabilities.length && !row.severity) row.severity = "low";
 }
 
 function blank(kind: Row["kind"], id: string): Row {

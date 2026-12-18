@@ -9,7 +9,8 @@ export interface Reference {
 }
 export interface ProjectPackages { name: string; file: string; references: Reference[]; packagesConfig: { id: string; version: string }[] | null }
 
-export interface Vulnerability { severity: string; url: string }
+/** `id`: identità dell'avviso, distinta anche se gli indirizzi mostrati coincidono. */
+export interface Vulnerability { severity: string; url: string; id: string }
 export interface Deprecation { reasons: string[]; alternative: string | null }
 /** `prereleaseOnly`: con «Pre-release» spenta il .NET SDK ha proposto solo questa pre-release (REQ-447). */
 export interface Listed { id: string; requested: string | null; resolved: string | null; latest: string | null; prereleaseOnly: string | null; vulnerabilities: Vulnerability[]; deprecation: Deprecation | null }
