@@ -44,7 +44,17 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
   | 3. Razor | Ctrl+clic, Ctrl+B, sottolineatura e menu nei file `.razor` e `.cshtml` (tag, attributi, `@bind-`, `RenderFragment`, code-behind); prova `tools/e2e/goto-razor.mjs` verde su Windows, Ubuntu da provare |
   | 4. Utilizzi | Motore disponibile, interfaccia da collegare |
   | 5. Classe madre e derivate | Motore disponibile, interfaccia da collegare |
-- Fasi 4 e 6: solo requisiti.
+- Fase 4 «NuGet»:
+
+  | Blocco | Stato |
+  |---|---|
+  | 1. Vedere i pacchetti | fatto sul branch `t3/nuget-vedere-pacchetti`, provato su Windows (`tools/e2e/nuget.mjs`); da provare su Ubuntu e unire |
+  | 2. Cercare, installare e rimuovere | da fare |
+  | 3. Aggiornare | da fare |
+  | 4. Più repository | da fare |
+
+  Il blocco 1 ha il modulo `crates/fantino-core/src/nuget/` (lettura dei riferimenti, elenco di `dotnet list package`, feed e messaggi di NuGet, restore e controllo dei feed), i comandi in `crates/fantino-app/src/nugetops.rs`, l'interfaccia in `ui/src/nuget/` e la prova `tools/e2e/nuget.mjs`, con un feed V3 locale, un feed che chiede l'accesso e un gestore delle credenziali finto (`tools/e2e/nuget-feed.mjs`). Le letture scelte sono nel registro di `docs/spec/srs-fase4.md`.
+- Fase 6: solo requisiti.
 
 **Pipeline** `.github/workflows/build.yml`:
 - pubblica una alpha numerata 1, 2, 3 con `gh workflow run build.yml -f alpha=true`, oppure una release con un tag `vX.Y.Z`;

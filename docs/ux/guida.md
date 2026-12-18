@@ -505,6 +505,59 @@ viceversa. L'altezza è la stessa per tutti e due. Esc torna al file senza chiud
   alla compilazione successiva.
 - Chiudendo un progetto o la finestra con una compilazione in corso, Fantino chiede se fermarla.
 
+## Pacchetti NuGet
+
+Nei progetti con .NET il pannello «NuGet» mostra i pacchetti usati, quelli da aggiornare, vulnerabili o deprecati.
+Si apre con l'icona «NuGet» nella striscia di sinistra, sopra «Compilazione», con «Visualizza > NuGet» o con «Gestisci
+pacchetti NuGet...» nel menu del clic destro della soluzione, di un progetto .NET o di un file `.csproj`. Negli altri
+progetti l'icona e la voce sono disattivate. Esc torna al file senza chiudere il pannello.
+
+Per ora il pannello serve a vedere: installare, aggiornare e rimuovere pacchetti, la ricerca e «Più repository...»
+arriveranno dopo. Fantino usa il .NET SDK installato, dalla versione 8.0.200, e la configurazione NuGet del progetto così
+com'è: feed, credenziali e gestori delle credenziali. Non legge password e non modifica mai un `nuget.config`.
+
+### L'elenco dei pacchetti
+
+- In alto scegli l'ambito: «Tutta la soluzione» (o «Tutta la cartella») oppure un solo progetto .NET. Aperto dal clic
+  destro su un progetto, l'ambito è quel progetto.
+- I pacchetti diretti compaiono subito, letti dai file, con la versione scritta. Se la versione è in una proprietà,
+  come `$(SerilogVersion)`, la riga mostra il valore e il suggerimento dice dove è definita. Se nei progetti il
+  pacchetto ha versioni diverse, la riga dice «più versioni» e il suggerimento le elenca.
+- Poi Fantino controlla i feed: la riga in cima dice «Controllo dei feed in corso...» e la barra di stato mostra i
+  secondi e «Annulla». Se i pacchetti non sono ancora stati scaricati, prima fa il restore. Al termine compaiono:
+  - la versione risolta, in grigio, quando è diversa da quella scritta, per esempio «1.* → 1.0.0»;
+  - «↑ <versione>» in blu se il feed ha una versione più recente, e in cima «Aggiornabili: <N>»;
+  - un segno rosso o giallo per le vulnerabilità, secondo la gravità;
+  - il nome barrato per i pacchetti deprecati.
+- «Transitivi», chiusa all'inizio, elenca i pacchetti che arrivano tramite altri pacchetti; il titolo dice quanti sono
+  vulnerabili.
+- I progetti con `packages.config` hanno un gruppo a parte, in sola lettura.
+- Con le frecce scegli il pacchetto; a destra il dettaglio mostra, per ogni progetto, la versione, i framework, le
+  condizioni («solo se ...»), le vulnerabilità con il collegamento all'avviso e il motivo della deprecazione con
+  l'alternativa.
+- «Pre-release» fa considerare anche le versioni pre-release negli aggiornamenti; la scelta resta per ogni progetto.
+- Il controllo dei feed si fa all'apertura del pannello e con «Ricarica», mai da solo a intervalli. «Restore» fa il
+  restore della soluzione o dei progetti della cartella.
+
+### Feed e accesso
+
+- «Feed» mostra i feed nell'ordine di NuGet, con l'indirizzo o la cartella, «disattivato» se lo è e il `nuget.config`
+  che lo definisce: un clic lo apre. «‹ Pacchetti» torna all'elenco.
+- Se un feed non risponde o rifiuta l'accesso, gli altri si usano lo stesso e in cima all'elenco compare il motivo.
+- Se un gestore delle credenziali chiede di accedere, per esempio con un codice da scrivere nel browser, in basso a
+  destra compare «NuGet chiede di accedere» con il messaggio, gli indirizzi cliccabili e «Copia codice». Il resto di
+  Fantino resta utilizzabile; «Annulla» interrompe l'operazione.
+
+### Operazioni in corso
+
+- In un progetto c'è un'operazione NuGet alla volta, e mai insieme a una compilazione: durante una delle due i comandi
+  dell'altra sono disattivati. Cambiando progetto l'operazione continua e la scheda del progetto mostra il segno di
+  attività.
+- «Annulla» nella barra di stato interrompe l'operazione e i processi partiti per essa.
+- Chiudendo un progetto o la finestra durante un'operazione NuGet, Fantino chiede se interromperla.
+- Se il restore non riesce, i pacchetti restano visibili e in cima compare «Restore non riuscito» con «Dettagli», che
+  mostra il testo di `dotnet`, e «Riprova».
+
 ## Aiuto e versione
 
 - Nel menu «Aiuto» trovi la guida, le novità di ogni versione e la pagina per segnalare un problema, che si aprono nel
@@ -570,7 +623,7 @@ Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 - Scartare solo alcune righe di un file, o più file insieme.
 - Sostituire testo in più file insieme.
 - Avviare le app e fare debug.
-- Gestire i pacchetti NuGet.
+- Cercare, installare, aggiornare e rimuovere pacchetti NuGet, anche su più repository.
 - Trovare gli utilizzi, la classe madre e le derivate, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
 - Trascinare o affiancare le schede.
 - Cambiare scorciatoie o tema.
