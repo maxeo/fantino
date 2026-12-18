@@ -41,19 +41,38 @@ assert.deepEqual(filtered.top.map(key), sorted.filter((t) => t.path.includes("Fi
 
 // REQ-565: la riga scelta resta la stessa quando arrivano righe che vengono prima, anche oltre le prime 500, e
 // dopo la risposta finale, che porta oggetti nuovi con lo stesso file, riga e colonna.
+// Le righe mostrate restano al più 500 (REQ-566): la scelta prende il posto dell'ultima, e ordine e gruppo dei
+// possibili restano quelli.
+const ordered = (list) => list.every((t, i) => i === 0 || usageOrder(list[i - 1], t) <= 0);
 const chosen = new RowSet(usageOrder);
-chosen.add(sorted.slice(2000, 2010));
+chosen.add(sorted.slice(2800, 2810));
 chosen.chosen = chosen.top[3];
 const picked = key(chosen.chosen);
+assert(!chosen.chosen.certain, "la riga scelta della prova è un risultato possibile");
 chosen.add(sorted.slice(0, 1000));
 let shown = chosen.shown();
-assert.equal(shown.length, LIMIT + 1);
+assert.equal(shown.length, LIMIT);
 assert.equal(key(shown[chosen.index(shown)]), picked);
-assert.equal(chosen.index(shown), LIMIT);
+assert.equal(chosen.index(shown), LIMIT - 1);
+assert.deepEqual(shown.slice(0, LIMIT - 1).map(key), sorted.slice(0, LIMIT - 1).map(key));
+assert(ordered(shown), "righe mostrate fuori ordine");
+assert.equal(chosen.hidden(), 1010 - LIMIT);
 chosen.replace(sorted.map((t) => ({ ...t })));
 shown = chosen.shown();
+assert.equal(shown.length, LIMIT);
 assert.equal(key(shown[chosen.index(shown)]), picked);
-assert.equal(chosen.hidden(), 3000 - shown.length);
+assert(ordered(shown), "righe mostrate fuori ordine dopo la risposta");
+assert.equal(chosen.hidden(), 3000 - LIMIT);
+// Una riga certa scelta oltre le prime resta tra i certi, prima dei possibili.
+const certain = new RowSet(usageOrder);
+const certainRows = sorted.filter((t) => t.certain);
+certain.add(certainRows.slice(600, 601));
+certain.chosen = certain.top[0];
+certain.add(sorted);
+shown = certain.shown();
+assert.equal(shown.length, LIMIT);
+assert.equal(key(shown[LIMIT - 1]), key(certainRows[600]));
+assert(shown.every((t) => t.certain) && ordered(shown), "riga certa fuori dal suo gruppo");
 
 // Dichiarazioni: righe già in ordine, mostrate così come arrivano.
 const declarations = RowSet.of(sorted.slice(0, 3).reverse());

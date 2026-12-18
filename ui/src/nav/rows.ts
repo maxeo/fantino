@@ -100,11 +100,14 @@ export class RowSet {
     this.top = matched.slice(0, LIMIT);
   }
 
-  /** Righe da mostrare: le prime, più quella scelta in fondo se è uscita dalle prime ma passa ancora il filtro. */
+  /**
+   * Righe da mostrare, al più `LIMIT` (REQ-566): le prime; se la riga scelta è uscita dalle prime ma passa ancora il
+   * filtro prende il posto dell'ultima. Viene dopo tutte le prime, quindi l'ordine e i gruppi restano quelli.
+   */
   shown(): Target[] {
     const chosen = this.chosen;
     if (!chosen || !this.passes(chosen) || this.top.some((t) => same(t, chosen))) return this.top;
-    return [...this.top, chosen];
+    return [...this.top.slice(0, LIMIT - 1), chosen];
   }
 
   /** Righe che passano il filtro e non si vedono. */
