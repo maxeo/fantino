@@ -57,7 +57,7 @@ export class GitView {
     const r = this.on.repo();
     this.box.enter(r?.path ?? "");
     this.branch = undefined;
-    paintAlert(r?.root);
+    paintAlert(r?.root, r?.path);
     paintOp();
     this.paint();
   }

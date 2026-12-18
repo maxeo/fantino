@@ -105,7 +105,8 @@ addMenu((target, e) => {
   const md = target.closest("#mdpreview");
   if (md) return preview(md.querySelector(".md-body") ?? md);
   const content = target.closest(".cm-content");
-  if (content) {
+  // L'output dei pannelli in basso ha il suo menu (REQ-329).
+  if (content && !content.closest(".output")) {
     const view = EditorView.findFromDOM(content.closest<HTMLElement>(".cm-editor")!);
     if (!view) return undefined;
     const first = leading(view, e);

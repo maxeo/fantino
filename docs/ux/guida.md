@@ -459,6 +459,52 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 - La voce è disattivata per un file non in Git («(file non in Git)») e per un progetto senza Git («(progetto non sotto
   Git)»).
 
+## Compilare
+
+Nei progetti con .NET, cioè le soluzioni e le cartelle con un file `.csproj`, `.fsproj` o `.vbproj`, in alto a destra
+c'è la barra di esecuzione con «Compila» (il martello) e «Ferma» (il quadrato rosso). Gli stessi comandi sono nel menu
+«Esegui». Negli altri progetti la barra non c'è e le voci sono disattivate.
+
+- **Ctrl+F9** compila la soluzione nella configurazione Debug. In una cartella senza soluzione compila l'unico progetto
+  .NET che contiene; se i progetti sono più di uno, «Compila» è disattivato.
+- Prima di compilare Fantino salva il testo non salvato delle schede del progetto. Se un file non si può salvare, la
+  compilazione non parte e un riquadro in basso a destra elenca i file con il motivo.
+- Durante la compilazione la barra di stato dice «Compilazione in corso...» con i secondi, e la scheda del progetto ha
+  il segno di attività. Puoi continuare a scrivere, cercare e cambiare progetto: la compilazione va avanti.
+- Alla fine la barra di stato dice com'è andata, con il numero di errori e avvisi. Se non riesce si apre il pannello
+  «Compilazione», senza toglierti dal punto in cui stai scrivendo.
+- **Ctrl+F2** o «Ferma» interrompe la compilazione e i programmi partiti per essa. Se lo premi mentre Fantino salva i
+  file, i file si salvano ma la compilazione non parte.
+- Due soluzioni nella stessa cartella sono due progetti: ciascuna ha la sua compilazione, il suo segno sulla scheda e il
+  suo pannello.
+- Fantino usa il .NET SDK installato, cercato a ogni compilazione: se lo installi con Fantino aperto, funziona subito.
+  Se manca, il riquadro lo dice e «Scarica .NET SDK» apre la pagina per scaricarlo. Se il `global.json` chiede una
+  versione che non c'è, il riquadro dice quale; «Dettagli» mostra il testo di `dotnet`.
+- Su Windows le soluzioni con progetti nel vecchio formato, quello precedente allo stile SDK, si compilano con MSBuild
+  di Visual Studio o di Build Tools for Visual Studio, se è installato.
+
+### Il pannello Compilazione
+
+Si apre con l'icona «Compilazione» in fondo alla striscia di sinistra, sopra quella di Git, o con «Visualizza >
+Compilazione». In basso si vede un pannello alla volta: aprendo il pannello Git la Compilazione lascia il posto, e
+viceversa. L'altezza è la stessa per tutti e due. Esc torna al file senza chiudere il pannello.
+
+- A sinistra c'è l'elenco «Errori e avvisi», nell'ordine in cui la compilazione li scrive e ciascuno una volta sola. Ogni
+  riga ha il messaggio, il codice, il file con riga e colonna e il progetto; il suggerimento mostra il percorso completo.
+  «Errori» e «Avvisi» mostrano o nascondono quel tipo di righe.
+- Un clic su una riga apre il file nel punto dell'errore e lascia il cursore nell'elenco: con le frecce passi alle altre
+  righe. Invio apre il file e ti porta nel testo.
+- A destra c'è l'output completo. La prima riga dice cosa si compila, con quale versione del .NET SDK e a che ora. I
+  percorsi con la riga, come `Program.cs(12,5)`, e gli indirizzi web sono collegamenti: sottolineati al passaggio del
+  mouse, si aprono con un clic.
+- Nell'output puoi selezionare e copiare il testo; Ctrl+F cerca. Il clic destro offre «Copia», «Seleziona tutto» e
+  «Pulisci», che svuota l'output mostrato e lascia l'elenco.
+- Se scorri più in alto, l'output resta fermo e compare «Vai in fondo». Fantino tiene le ultime 50.000 righe; la prima
+  riga dice quante se ne sono tolte. Una riga di oltre 10.000 caratteri si divide in più righe, che finiscono con «…».
+- Ogni progetto ha la sua compilazione: cambiando progetto il pannello mostra quella del progetto attivo, che resta fino
+  alla compilazione successiva.
+- Chiudendo un progetto o la finestra con una compilazione in corso, Fantino chiede se fermarla.
+
 ## Aiuto e versione
 
 - Nel menu «Aiuto» trovi la guida, le novità di ogni versione e la pagina per segnalare un problema, che si aprono nel
@@ -468,7 +514,7 @@ Fantino non sovrascrive mai da solo un file scritto da un altro programma o da u
 
 ## Scorciatoie
 
-Il pulsante a tre linee in alto a sinistra («Menu») apre i menu «File», «Modifica», «Cerca», «Visualizza», «Vai» e «Git», con
+Il pulsante a tre linee in alto a sinistra («Menu») apre i menu «File», «Modifica», «Cerca», «Visualizza», «Vai», «Git» ed «Esegui», con
 i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiare menu.
 
 | Tasti | Cosa fanno |
@@ -503,6 +549,8 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+Alt+Z | Nella vista Modifiche, scarta le modifiche del file |
 | Ctrl+T | Pull |
 | Ctrl+Shift+K | Push |
+| Ctrl+F9 | Compila |
+| Ctrl+F2 | Ferma la compilazione |
 | Alt+trascinamento | Selezione a rettangolo |
 | Alt+Maiusc+frecce | Selezione a rettangolo da tastiera |
 | Alt+Maiusc+clic | Aggiungi un cursore |
@@ -521,7 +569,7 @@ Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 - Risolvere i conflitti di un merge.
 - Scartare solo alcune righe di un file, o più file insieme.
 - Sostituire testo in più file insieme.
-- Compilare, avviare e fare debug.
+- Avviare le app e fare debug.
 - Gestire i pacchetti NuGet.
 - Trovare gli utilizzi, la classe madre e le derivate, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
 - Trascinare o affiancare le schede.
@@ -530,6 +578,12 @@ Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 - Funzionare su Mac.
 
 ## Problemi frequenti
+
+### «Compilazione non riuscita: alcuni file di output sono usati da un altro programma»
+
+Il programma che stai compilando è aperto, per esempio avviato da un terminale o da un altro IDE: Windows non lascia
+sostituire i suoi file. Il riquadro dice quale programma, con il suo PID. Fantino non lo chiude: chiudilo tu e compila di
+nuovo.
 
 ### Su Linux con XFCE Ctrl+F4 cambia area di lavoro
 

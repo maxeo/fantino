@@ -1,5 +1,7 @@
 // Riquadro di avviso in basso a destra (REQ-193): dice che un'operazione non è riuscita e perché. Ogni progetto ha il
-// suo: resta finché non lo si chiude o non parte un'altra operazione, anche cambiando progetto.
+// suo: resta finché non lo si chiude o non parte un'altra operazione, anche cambiando progetto. Gli avvisi di Git e dei
+// file valgono per la cartella; quelli della compilazione per il percorso con cui è aperto il progetto (`buildAlert`),
+// perché due soluzioni nella stessa cartella sono due progetti. Si vede il più recente del progetto attivo.
 import { el, span } from "../api";
 
 export interface Alert {
@@ -13,9 +15,13 @@ export interface Alert {
   action?: { label: string; run: () => void };
 }
 
-const alerts = new Map<string, Alert>();
-let shown: string | undefined;
+const alerts = new Map<string, { alert: Alert; at: number }>();
+let stamp = 0;
+let shown: string[] = [];
 let blocked: string | undefined;
+
+/** Chiave degli avvisi della compilazione del progetto aperto con il percorso `project`. */
+export const buildAlert = (project: string): string => `compilazione ${project}`;
 
 export function blockPull(reason?: string): void {
   blocked = reason;
@@ -26,26 +32,27 @@ export function blockPull(reason?: string): void {
   }
 }
 
-export function showAlert(root: string, a: Alert): void {
-  alerts.set(root, a);
-  if (root === shown) paint();
+/** `key`: la cartella del progetto, o `buildAlert`. */
+export function showAlert(key: string, a: Alert): void {
+  alerts.set(key, { alert: a, at: ++stamp });
+  if (shown.includes(key)) paint();
 }
 
-export function clearAlert(root: string): void {
-  alerts.delete(root);
-  if (root === shown) paint();
+export function clearAlert(key: string): void {
+  alerts.delete(key);
+  if (shown.includes(key)) paint();
 }
 
-/** Mostra il riquadro del progetto attivo. */
-export function paintAlert(root: string | undefined): void {
-  shown = root;
+/** Mostra il riquadro del progetto attivo, nella cartella `root` e aperto con il percorso `project`. */
+export function paintAlert(root: string | undefined, project: string | undefined): void {
+  shown = [root, project && buildAlert(project)].filter((k) => !!k) as string[];
   paint();
 }
 
 function paint(): void {
   const box = el("alert");
-  const root = shown;
-  const a = root ? alerts.get(root) : undefined;
+  const root = shown.filter((k) => alerts.has(k)).sort((x, y) => alerts.get(y)!.at - alerts.get(x)!.at)[0];
+  const a = root ? alerts.get(root)!.alert : undefined;
   box.hidden = !a;
   if (!a || !root) return box.replaceChildren();
   const close = document.createElement("button");

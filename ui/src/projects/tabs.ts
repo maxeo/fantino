@@ -11,7 +11,7 @@ export interface TabsEvents {
   close: (projects: Recent[], next?: string) => Promise<boolean>;
   status: (text: string) => void;
   /** Una scheda è stata tolta: il suo progetto passa da «Altri progetti» ai recenti (REQ-169). */
-  dropped: () => void;
+  dropped: (path: string) => void;
   /** Clic sul nome del branch della scheda attiva (REQ-234). */
   branch: (at: HTMLElement) => void;
 }
@@ -33,8 +33,10 @@ export class Tabs {
   /** Il progetto attivo non esiste più su disco: un clic sulla sua scheda prova a riaprirlo (REQ-30). */
   private gone = false;
   private sync: Sync = { branch: "", upstream: null, ahead: 0, behind: 0 };
-  /** Progetti con un'operazione Git in corso (REQ-192). */
+  /** Progetti con un'operazione Git in corso (REQ-192) e con una compilazione in corso (REQ-318). */
   private busy = new Set<string>();
+  private building = new Set<string>();
+  private listeners: (() => void)[] = [];
   private tabOf = new WeakMap<Element, Recent>();
 
   constructor(private host: HTMLElement, private on: TabsEvents) {
@@ -57,6 +59,12 @@ export class Tabs {
     this.gone = gone;
     this.sync = { branch: "", upstream: null, ahead: 0, behind: 0 };
     this.draw();
+    for (const l of this.listeners) l();
+  }
+
+  /** `listener` riceve ogni cambio del progetto attivo. */
+  activated(listener: () => void): void {
+    this.listeners.push(listener);
   }
 
   /** Scheda del progetto con questo percorso, del file della soluzione o della cartella. */
@@ -75,11 +83,17 @@ export class Tabs {
     this.draw();
   }
 
-  /** Toglie un progetto che non si può più aprire. */
+  /** Progetti con una compilazione in corso, per percorso. */
+  setBuilding(paths: Set<string>): void {
+    this.building = paths;
+    this.draw();
+  }
+
+  /** Toglie la scheda di un progetto chiuso o che non si può più aprire, con l'output delle sue compilazioni. */
   drop(path: string): void {
     this.list = this.list.filter((t) => t.path !== path);
     this.draw();
-    this.on.dropped();
+    this.on.dropped(path);
   }
 
   /** «Chiudi progetto» del pulsante menu. */
@@ -144,6 +158,11 @@ export class Tabs {
       if (this.busy.has(t.root)) {
         const spin = span("spin", "");
         spin.title = "È in corso un'operazione Git";
+        tab.append(spin);
+      }
+      if (this.building.has(t.path)) {
+        const spin = span("spin step", "");
+        spin.title = "Compilazione in corso";
         tab.append(spin);
       }
       if (this.list.length > 1) {

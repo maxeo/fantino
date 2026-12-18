@@ -17,6 +17,7 @@ import { closeGuard } from "./git/ops";
 import { GitView } from "./git/view";
 import { HistoryPanel } from "./history/panel";
 import { setupSelection } from "./history/selection";
+import { buildChanged, forgetBuild, setupBuild } from "./build/runner";
 import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
 import { setupNavigation } from "./nav/goto";
@@ -128,8 +129,7 @@ const tabs = new Tabs(el("tabs"), {
   closing: (action) => closing(async () => { await switching; await action(); }),
   close: async (projects, next) => {
     // REQ-201: prima l'operazione Git in corso, poi il testo non salvato.
-    const roots = projects.map((p) => p.root);
-    if (!(await closeGuard(roots))) return false;
+    if (!(await closeGuard(projects))) return false;
     if (!(await files.canCloseProject(projects))) return false;
     const started = performance.now();
     const ready = next ? await readProject(next) : undefined;
@@ -139,7 +139,7 @@ const tabs = new Tabs(el("tabs"), {
     for (const { path } of projects) left.delete(path);
     return true;
   },
-  status, dropped: () => others.retab(),
+  status, dropped: (path) => { forgetBuild(path); others.retab(); },
   branch: (at) => gitView.branchMenu(at),
 });
 const gitView = new GitView({
@@ -162,6 +162,7 @@ const history = new HistoryPanel({
   openFile, status, back: () => files.focus(),
 });
 setupSelection(files, history, () => (repo && !missing ? repo.project.root : undefined));
+setupBuild({ repo: () => (repo && !missing ? repo : undefined), files, tabs, status });
 /** REQ-16: con un file qualsiasi si apre la sua cartella e poi il file. */
 const opening = new OpenDialog(async (path, file) => {
   await openProject(path);
@@ -319,6 +320,7 @@ async function onChanged(structure: boolean): Promise<void> {
     if (id !== structureId || now.project.path !== repo.project.path) return;
     const same = JSON.stringify(now) === JSON.stringify(repo);
     repo = now;
+    if (!same) buildChanged();
     if (!same || all) {
       if (!same && names.isOpen) names.refresh();
       tree.load(repo, false);
@@ -431,11 +433,9 @@ function expand(open: boolean): void {
   if (others.reading) expandOthers = { open, known: new Set(others.list.map((o) => o.project.path)) };
   list.expandAll(open);
 }
-el("btn-expand").onclick = () => expand(true);
-el("btn-collapse").onclick = () => expand(false);
+el("btn-expand").onclick = () => expand(true); el("btn-collapse").onclick = () => expand(false);
 el("btn-search").onclick = openSearch;
-el("strip-project").onclick = () => stripClick(true);
-el("strip-changes").onclick = () => stripClick(false);
+el("strip-project").onclick = () => stripClick(true); el("strip-changes").onclick = () => stripClick(false);
 el("strip-history").onclick = () => history.toggle();
 el("st-changes").onclick = () => void openColumn("changes");
 // REQ-77: tastiera nell'albero e nella vista Modifiche; Esc torna al file senza chiudere la colonna.
