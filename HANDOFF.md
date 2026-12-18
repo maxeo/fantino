@@ -1,18 +1,18 @@
 # Passaggio di consegne - Fantino
 
-Aggiornato il 17/12/2026. Serve a chi riprende il lavoro con un contesto nuovo. Chi lavora sul PC di sviluppo trova anche `HANDOFF.local.md`, non pubblicato, con percorsi, worktree, script e agenti.
+Aggiornato il 18/12/2026. Serve a chi riprende il lavoro con un contesto nuovo. Chi lavora sul PC di sviluppo trova anche `HANDOFF.local.md`, non pubblicato, con percorsi, worktree, script e agenti.
 
 ## Obiettivo
 
 Fantino è un IDE leggero per leggere, cercare e modificare codice in molti linguaggi, con Git e un supporto in più per .NET. È scritto in Rust, Tauri 2 e CodeMirror 6, per Windows e Linux.
 
 - Metodo spec-driven: prima i requisiti, poi il codice. Piano in `docs/piano.md`, requisiti in `docs/spec/srs.md` (fase 1) e `docs/spec/srs-fase2.md` ... `srs-fase6.md`, guida in `docs/ux/guida.md`.
-- Numeri dei requisiti: fase 1 1-189 (tutti usati); fase 2 190-309 (tutti usati); fase 3 310-429 (425-427 usati dalla fase 2, 428-429 liberi); fase 4 da 430, fase 5 da 510, fase 6 da 610.
+- Numeri dei requisiti: fase 1 1-189 (tutti usati); fase 2 190-309 (tutti usati); fase 3 310-429 (425-427 usati dalla fase 2, 428-429 liberi); fase 4 da 430, fase 5 da 510, fase 6 da 610 a 689. I requisiti nuovi prendono numeri da 690 in su (REQ-690 è il menu «Aiuto», nella fase 2).
 - Ogni requisito non ancora realizzato porta la nota «(da fare)» e una riga nel registro delle modifiche del suo documento.
 
 ## Stato attuale
 
-**Fase 1:** conclusa.
+**Fase 1:** conclusa, compresi i requisiti che il 17/12 erano «(da fare)»: le schede informative dei file binari (REQ-103, REQ-189, REQ-165), fatte il 18/12. Nessun requisito della fase 1 è più «(da fare)».
 
 **Fase 2 «File e Git»**, a blocchi:
 
@@ -34,11 +34,16 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 **Pipeline** `.github/workflows/build.yml`:
 - pubblica una alpha numerata 1, 2, 3 con `gh workflow run build.yml -f alpha=true`, oppure una release con un tag `vX.Y.Z`;
-- l'ultima pubblicata è `v0.0.1-alpha.5`, con la finestra «Apri», la cronologia di righe ed elementi scelti insieme, «Apri con» e le icone dei form.
+- l'ultima installata sul PC dell'utente è `v0.0.1-alpha.7` (correzioni del 18/12); la `alpha.8`, avviata il 18/12 da `b57fd94`, aggiunge schede informative e menu «Aiuto»;
+- la CI passa all'eseguibile `FANTINO_VERSION`, `FANTINO_COMMIT` e `FANTINO_PUBLISHED`, e `crates/fantino-app/build.rs` scrive commit e modifiche non committate: li mostra «Aiuto > Informazioni su Fantino».
 
-**Requisiti segnati «(da fare)» il 17/12**, su richiesta dell'utente:
-- File non leggibili aperti in una scheda con informazioni per tipo, anche nel confronto (REQ-103, REQ-189, REQ-165).
-- Impostazioni e aggiornamenti nella fase 3.
+**Fatto il 18/12** (tutto con revisione di Astra e correzioni):
+- confronto modificabile sul lato «Su disco» (REQ-90, REQ-230), selezione visibile nel confronto, chiusura da icona (REQ-31, `crates/fantino-app/src/closing.rs`);
+- colori già presenti mentre si scorre (plugin `parseAhead` in `ui/src/editor/setup.ts`), parole uguali evidenziate solo dopo il primo clic o tasto (REQ-309), ridisegno della pagina dopo lo sblocco dello schermo (`unlock.rs`), lente al posto di «Cerca nei file», ricerca chiusa con × o clic fuori (REQ-137);
+- schede informative: modulo `crates/fantino-core/src/info/` (PE, immagini, certificati, ZIP/NuGet, caratteri), `ui/src/files/info.ts`, prova `tools/e2e/info.mjs`. Un file bloccato o illeggibile ora apre la scheda con il motivo: REQ-107 è stato riscritto di conseguenza. «Apri con il programma predefinito» non avvia programmi e script;
+- menu «Aiuto» con «Informazioni su Fantino» (REQ-690).
+
+**Ancora da fare (dai requisiti):** impostazioni e aggiornamenti nella fase 3.
 
 **Regola nuova sulla lingua** (`docs/piano.md`): il codice e la sua struttura vanno in inglese, cioè cartelle, file, identificatori, test, script e pipeline. Interfaccia, commenti, commit e documenti restano in italiano. Cartelle, file, script, test Rust e strumento di navigazione la rispettano dal 17/12. Restano in italiano i contenuti d'esempio scritti dentro le prove (`tools/e2e/*.mjs` e `nav/tests_*.rs`), i nomi dei job e delle variabili nella pipeline e il segno `// vai` dei casi di navigazione, descritto in REQ-581.
 
@@ -50,9 +55,10 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
 - Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (78 casi). I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
-- Test: `cargo test -p fantino-core` (205 test). Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
+- Test: `cargo test -p fantino-core` (213 test). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
 - Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
+- Prove su Ubuntu: si usa la build della CI (`fantino-linux`, versione portatile) e un driver diverso da `tools/driver.mjs`, basato su WebKitWebDriver; la sua copia stabile è `~/fantino-tools/driver-linux.mjs` in WSL. Non sovrascriverlo con quello del repository, che usa CDP e vale solo per Windows. Le prove `file`, `discard` e `search` usano `powershell` o `cmd` e non girano su Linux.
 - Flusso per blocco, con autorizzazione permanente a commit e push:
   1. un agente Opus consegna;
   2. commit e push;
@@ -77,16 +83,16 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 ## Prossimi passi
 
-Si riprende solo quando lo dice l'utente.
+L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senza domande di conferma, delegando ad agenti dove conviene.
 
-1. **Blocco 6 «Cronologia»:** misura di REQ-299 con commit, pull e push nella stessa sessione; se il genitore scelto dal dettaglio è escluso dai filtri, l'elenco tiene selezionato il commit di prima (REQ-265 non dice cosa fare). La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
-2. Requisiti «(da fare)» della fase 1.
-3. Motore della fase 3: riprendere dal worktree locale.
-4. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
+1. Installare la alpha.8 sul PC dell'utente: installer Inno con `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER`; se Fantino è aperto chiuderlo con una richiesta ordinata (`CloseMainWindow`), mai forzarlo.
+2. Su Ubuntu la prova `blame` fallisce sempre su «REQ-133 le altre restano attaccate alle loro righe»: testo e altre annotazioni sono giusti, forse è la tolleranza di 2 pixel della prova con i caratteri di WebKitGTK. Da capire.
+3. **Blocco 6 «Cronologia»:** misura di REQ-299 con commit, pull e push nella stessa sessione; se il genitore scelto dal dettaglio è escluso dai filtri, l'elenco tiene selezionato il commit di prima (REQ-265 non dice cosa fare). La misura su un repository grande si lancia con `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
+4. Motore della fase 3: riprendere dal worktree locale, che sta sull'altro PC; da qui si può solo ripartire dai requisiti.
+5. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
 
 **Domande aperte per l'utente:**
 - Aggiungere «Nuovo progetto...» sulla soluzione, nella fase 4?
-- Tenere REQ-309 (parole uguali evidenziate), che è una proposta?
 - Licenze delle DLL Roslyn incluse con netcoredbg, prima di una release della fase 3.
 
 **Limiti noti:**
