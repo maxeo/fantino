@@ -9,10 +9,10 @@ import { common, goTo, multiCursor, theme } from "./setup";
 import { completion } from "./complete";
 import { find, openFind } from "./find";
 import { type Sides, Split, lf, patch } from "./split";
-import { writing } from "./writing";
+import { awake, writing } from "./writing";
 
 /** Stato del testo di una scheda non montata. */
-export interface Stash { doc: Text; selection: EditorSelection; history?: unknown }
+export interface Stash { doc: Text; selection: EditorSelection; history?: unknown; awake?: boolean }
 
 /** Estensioni che altre funzioni (anteprima Markdown, blame) aggiungono a ogni file mostrato in una scheda. */
 const fileExtensions: ((path: string) => Extension)[] = [];
@@ -72,7 +72,7 @@ export class Editor {
       doc: stash.doc,
       selection: stash.selection,
       extensions: [
-        history(), stash.history ? historyField.init(() => stash.history as never) : [], completion(path), writing(path),
+        history(), stash.history ? historyField.init(() => stash.history as never) : [], completion(path), writing(path, stash.awake),
         this.lock.of(EditorState.readOnly.of(readonly)),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) this.typed();
@@ -119,7 +119,7 @@ export class Editor {
   /** Stato da conservare quando la scheda non è più quella mostrata. */
   stash(): Stash {
     const s = this.text.state;
-    return { doc: s.doc, selection: s.selection, history: s.field(historyField, false) };
+    return { doc: s.doc, selection: s.selection, history: s.field(historyField, false), awake: awake(s) };
   }
 
   /** Punto mostrato, da ridare a `showFile` o `showDiff`. Vale la riga in alto e non i pixel: rimontando il testo le altezze sono ancora stimate. */

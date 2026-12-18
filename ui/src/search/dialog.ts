@@ -65,7 +65,9 @@ export class SearchDialog {
     let pressed = false;
     this.dialog.addEventListener("mousedown", (e) => { pressed = outside(e); });
     this.dialog.addEventListener("click", (e) => {
-      if (pressed && outside(e)) this.dialog.close();
+      // Un clic da tastiera (Spazio su una casella) non ha coordinate.
+      if (pressed && e.detail > 0 && outside(e)) this.dialog.close();
+      pressed = false;
     });
     this.dialog.addEventListener("keydown", (e) => {
       // Con un testo su più righe le frecce muovono il cursore; Alt+frecce scorre sempre i risultati.

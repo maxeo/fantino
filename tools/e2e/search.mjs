@@ -196,6 +196,8 @@ await launchApp({ repo: sln, out: process.env.FANTINO_SHOTS ?? base, data: join(
   check("REQ-137 un clic dentro la ricerca non la chiude", await js(`qs("#search").open`));
   await click(r.left / 2, r.y);
   check("REQ-137 un clic fuori chiude la ricerca", !(await js(`qs("#search").open`)));
+  await js(`qs("#btn-search").click(); qs("#case").click(); qs("#case").click()`);
+  check("REQ-137 un clic da tastiera su una casella non la chiude", await js(`qs("#search").open`));
   await js(`qs("#btn-search").click()`);
   await js(`qs("#search-close").click()`);
   check("REQ-137 la × chiude la ricerca", !(await js(`qs("#search").open`)));

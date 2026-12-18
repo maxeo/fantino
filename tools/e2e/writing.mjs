@@ -236,11 +236,21 @@ await launchApp({ repo, out, data: join(base, "dati") }, async ({ js, until, cdp
   await press("ArrowRight");
   await sleep(250);
   check("REQ-309 si evidenziano dopo il primo tasto", (await same()).length === 1, JSON.stringify(await same()));
-  // Scorrendo le righe nuove sono già colorate.
-  await js(`cm().scrollDOM.scrollTop = cm().scrollDOM.scrollHeight`);
-  await sleep(60);
-  const tinted = await js(`[...document.querySelectorAll("#editor .cm-line")].filter((l) => l.textContent.startsWith("//")).every((l) => !!l.querySelector("span"))`);
-  check("REQ-187 scorrendo il testo è già colorato", tinted);
+  await open("a.py");
+  await open("parole.cs");
+  check("REQ-309 tornando alla scheda restano evidenziate", (await same()).length === 1, JSON.stringify(await same()));
+  // Scorrendo le righe nuove sono già colorate: si salta a più punti e si guarda dopo due fotogrammi.
+  const tinted = await js(`(async () => {
+    const out = [], v = cm(), frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+    for (const f of [0.2, 0.4, 0.6, 0.8, 1]) {
+      v.scrollDOM.scrollTop = v.scrollDOM.scrollHeight * f;
+      await frame(); await frame(); await new Promise((r) => setTimeout(r, 30));
+      const l = [...document.querySelectorAll("#editor .cm-line")].filter((l) => l.textContent.startsWith("//"));
+      out.push([l.length, l.filter((l) => !!l.querySelector("span")).length]);
+    }
+    return out;
+  })()`);
+  check("REQ-187 scorrendo il testo è già colorato", tinted.every(([n, c]) => n > 10 && c === n), JSON.stringify(tinted));
   await open("a.cs");
   await js(`cm().focus()`);
   await press("ArrowRight");

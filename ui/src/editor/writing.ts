@@ -234,17 +234,21 @@ const duplicate: StateCommand = ({ state, dispatch }) => {
 
 /** Le parole uguali a quella sotto il cursore si evidenziano solo dopo il primo clic o tasto: aprendo un file il
  * cursore sta all'inizio senza che lo si sia messo lì. */
-function matches(): Extension {
-  const slot = new Compartment();
-  const on = highlightSelectionMatches({ highlightWordAroundCursor: true, wholeWords: true, maxMatches: 10_000 });
+const matchSlot = new Compartment();
+const matchesOn = highlightSelectionMatches({ highlightWordAroundCursor: true, wholeWords: true, maxMatches: 10_000 });
+
+/** Se le parole uguali si evidenziano già: tornando alla scheda devono restare come erano. */
+export const awake = (state: EditorState): boolean => matchSlot.get(state) === matchesOn;
+
+function matches(on: boolean): Extension {
   const wake = (_: Event, view: EditorView) => {
-    if (slot.get(view.state) !== on) view.dispatch({ effects: slot.reconfigure(on) });
+    if (!awake(view.state)) view.dispatch({ effects: matchSlot.reconfigure(matchesOn) });
   };
   // Osservatori e non gestori: i tasti gestiti dalla tastiera dell'editor non arrivano ai gestori successivi.
-  return [slot.of([]), EditorView.domEventObservers({ mousedown: wake, keydown: wake })];
+  return [matchSlot.of(on ? matchesOn : []), EditorView.domEventObservers({ mousedown: wake, keydown: wake })];
 }
 
-export function writing(path: string): Extension {
+export function writing(path: string, awake = false): Extension {
   const keys: KeyBinding[] = [
     { key: "Tab", run: shift(path, false), shift: shift(path, true), preventDefault: true },
     { key: "Enter", run: enter(path), shift: enter(path) },
@@ -258,7 +262,7 @@ export function writing(path: string): Extension {
   ];
   return [
     EditorState.tabSize.of(TAB), Prec.highest(data(path)), closeBrackets(), align(path), bracketMatching(),
-    matches(),
+    matches(awake),
     // Sulla tastiera italiana «/» si scrive con Maiusc: per il commento a blocco c'è il tasto del tastierino.
     Prec.high(EditorView.domEventHandlers({
       keydown: (e, view) => e.code === "NumpadDivide" && e.ctrlKey && e.shiftKey && !e.altKey && toggleBlockComment(view),
