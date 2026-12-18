@@ -34,7 +34,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 **Pipeline** `.github/workflows/build.yml`:
 - pubblica una alpha numerata 1, 2, 3 con `gh workflow run build.yml -f alpha=true`, oppure una release con un tag `vX.Y.Z`;
-- l'ultima installata sul PC dell'utente è `v0.0.1-alpha.7` (correzioni del 18/12); la `alpha.8`, avviata il 18/12 da `b57fd94`, aggiunge schede informative e menu «Aiuto»;
+- l'ultima installata sul PC dell'utente è `v0.0.1-alpha.10` (18/12, da `54b6c1f`): sezioni «Altri progetti» e «Progetti recenti», chiusura ricorsiva delle cartelle, blame e colori corretti su Linux. L'installer va lanciato con WMI (`Win32_Process.Create`): i processi avviati dai comandi di un agente in T3 Code muoiono a fine sessione;
 - la CI passa all'eseguibile `FANTINO_VERSION`, `FANTINO_COMMIT` e `FANTINO_PUBLISHED`, e `crates/fantino-app/build.rs` scrive commit e modifiche non committate: li mostra «Aiuto > Informazioni su Fantino».
 
 **Fatto il 18/12** (tutto con revisione di Astra e correzioni):
@@ -85,7 +85,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
 L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senza domande di conferma, delegando ad agenti dove conviene.
 
-1. Installata la alpha.9 il 18/12. Blame su Ubuntu corretto (`6ed63c5`). REQ-265 ora dice cosa fare con il commit precedente escluso dai filtri (comportamento già presente). La misura di REQ-299 si fa con quella finale della fase 3 (blocco 6, REQ-417); su un repository grande: `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
+1. Installata la alpha.10 il 18/12. Blame su Ubuntu corretto (`6ed63c5`, `9aa6a42`). REQ-265 ora dice cosa fare con il commit precedente escluso dai filtri (comportamento già presente). La misura di REQ-299 si fa con quella finale della fase 3 (blocco 6, REQ-417); su un repository grande: `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
 2. Su Ubuntu la prova `markdown` passa tutte le verifiche ma si interrompe alla fine nel driver Linux; `languages` legge `dist/index.html` e lì non gira.
 3. Lavoro in regia dal 18/12: gli agenti delegati scrivono il codice in worktree, l'altro modello rivede, il regista unisce, prova e pubblica.
 4. Motore della fase 3: riprendere dal worktree locale, che sta sull'altro PC; da qui si può solo ripartire dai requisiti.
