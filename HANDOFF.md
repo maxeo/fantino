@@ -110,6 +110,7 @@ L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senz
 - Licenze delle DLL Roslyn incluse con netcoredbg, prima di una release della fase 3.
 
 **Limiti noti:**
+- compilazione: REQ-415 (fotogrammi) e REQ-416 (tempo rispetto al terminale) misurati solo a schermo bloccato (fotogramma da 453 ms; tempo +10-30%), che falsa le misure; a schermo sbloccato l'agente aveva misurato +7,4%. Da rimisurare con `tools/e2e/build.mjs` a PC libero e schermo sbloccato. Su Linux, nel secondo in cui Fantino aspetta l'ultimo output dopo la fine del comando, «Ferma» non raggiunge più i server .NET rimasti (il guardiano è già uscito);
 - Ubuntu, prova `goto-razor` (alpha.13): passano 6 blocchi su 7, compreso il menu «Vai»; nel blocco `.cshtml` il salto a `Total` in `Order.cs` non arriva. Da indagare insieme al punto aperto di `goto`;
 - prova `build.mjs` (compilazione) solo per Windows: usa `ping -n`, `dotnet.exe` e MSBuild classico. Su Ubuntu l'arresto della compilazione si prova con `guard-test.mjs` (target che lancia `sleep 600` ignorando SIGTERM; «Ferma» e `kill -9` di Fantino): nelle prove usare `pgrep -f '^sleep 600'`, perché senza `^` si trova anche la shell della prova;
 - Ubuntu, prova `goto`: passano Ctrl+clic, Ctrl+B, tabella e simbolo assente; «Vai > Dichiarazione o utilizzi» non salta (da capire se è Fantino o la prova). Il driver Linux ora tiene premuti i modificatori durante le azioni del mouse (copia stabile in `~/fantino-tools/driver-linux.mjs`);
