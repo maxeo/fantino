@@ -156,6 +156,16 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await open("Target.cs");
   await mouse(await point("Once", 5), 2);
   await until(`active() === "Use.cs" && line() === "5" && q(".cm-nav-target")?.textContent === "Once"`);
+  // REQ-531: solo Esc, un clic nel testo o un altro comando annullano l'attesa. Con alcuni ambienti la finestra perde il
+  // fuoco durante il clic stesso: Ctrl+clic e perdita del fuoco nello stesso istante, e il salto avviene lo stesso.
+  await open("Target.cs");
+  await js(`(() => {
+    const p = point("Once", 5);
+    const init = { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: p.x, clientY: p.y };
+    document.elementFromPoint(p.x, p.y).dispatchEvent(new PointerEvent("pointerdown", init));
+    window.dispatchEvent(new Event("blur"));
+  })()`);
+  await until(`active() === "Use.cs" && line() === "5" && q(".cm-nav-target")?.textContent === "Once"`);
   assert.equal(await js(`rows()`), -1);
   await open("Other.cs");
   await js(`q("#editor .cm-content").focus()`);
@@ -163,7 +173,7 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await type("namespace Sample;\nclass Other\n{\n    int Lonely;\n}\n");
   await mouse(await point("Lonely", 4), 2);
   await status("Nessun utilizzo di Lonely nel progetto");
-  console.log("OK un solo utilizzo con salto immediato e nessun utilizzo");
+  console.log("OK un solo utilizzo con salto immediato, anche se la finestra perde il fuoco, e nessun utilizzo");
 
   // REQ-570: gli utilizzi si cercano anche nel testo non salvato. Le altre schede si salvano da sole al cambio di
   // scheda (REQ-94): il testo non salvato è quello della scheda attiva, nei 2 secondi prima del salvataggio.

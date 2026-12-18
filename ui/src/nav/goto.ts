@@ -294,7 +294,10 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
 
   document.addEventListener("pointermove", (e) => { mouse = e; hover(e); });
   document.addEventListener("pointerleave", () => { mouse = undefined; hover(undefined); });
-  window.addEventListener("blur", () => { mouse = undefined; hover(undefined); cancel(); });
+  // Uscire dalla finestra toglie la sottolineatura ma non annulla l'attesa, che annullano solo Esc, un clic nel testo o un
+  // altro comando (REQ-531): con alcuni ambienti la finestra perde il fuoco durante il clic stesso, e un Ctrl+clic con un
+  // solo risultato non saltava più, senza messaggi.
+  window.addEventListener("blur", () => { mouse = undefined; hover(undefined); });
   window.addEventListener("keyup", (e) => { if (e.key === "Control") hover(undefined); });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Control") hover(mouse, true);
@@ -330,8 +333,9 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
   }, true);
 
   window.addEventListener("pointerdown", (e) => {
-    // Scorrere o filtrare la tabella non ferma la ricerca degli utilizzi.
-    if (!(e.target instanceof Element && e.target.closest("#nav-results"))) cancel();
+    // Un clic nel testo annulla l'attesa (REQ-531). Scorrere o filtrare la tabella non ferma la ricerca degli utilizzi;
+    // un clic fuori dalla tabella la chiude, e con lei la ricerca.
+    if (viewAt(e.target)) cancel();
     if (!root || document.body.inert) return;
     if ((e.button === 3 || e.button === 4) && !document.querySelector("dialog[open]")) {
       move(e.button === 3 ? -1 : 1);
