@@ -104,6 +104,16 @@ await launchApp({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(
   await shot("albero-icone");
   await toggle("Vecchio");
   await until(`!row("Scheda.cs")`);
+  await toggle("Servizi");
+  await until(`!!row("Banco")`);
+  await toggle("Banco");
+  await until(`!!row("Banco.cs")`);
+  await toggle("App");
+  await until(`!row("Servizi")`);
+  await toggle("App");
+  await until(`!!row("Servizi")`);
+  await sleep(200);
+  check("REQ-44 chiudendo una cartella si chiude anche ciò che contiene", !(await js(`!!row("Cassa.cs") || !!row("Banco")`)));
   await context("note.txt");
   check("REQ-273 menu di un file", (await js(`menu().join("|")`)) === "Rinomina... Maiusc+F6|Sposta... F6|Elimina Canc|Mostra cronologia|Copia percorso|Mostra nella cartella", await js(`menu().join("|")`));
   await shot("albero-menu");
@@ -111,6 +121,9 @@ await launchApp({ repo: join(repo, "Officina.sln"), out, recent: [], data: join(
   await js(`(() => { row("Officina").querySelector(".label").click(); })()`);
   await until(`!row("App")`);
   await js(`(() => { row("Officina").querySelector(".label").click(); qs("#tree").focus(); })()`);
+  await until(`!!row("App")`);
+  check("REQ-44 riaprendo la radice i progetti che conteneva sono chiusi", !(await js(`!!row("note.txt")`)));
+  await toggle("App");
   await until(`!!row("note.txt")`);
   for (const [k, m] of [["F6", {}], ["F6", { shift: true }], ["Delete", {}]]) await key(k, m);
   await sleep(150);

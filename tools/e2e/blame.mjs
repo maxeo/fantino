@@ -161,7 +161,9 @@ await launchApp({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base,
   await key("z", { ctrl: true });
   await until(`t.ann(1).startsWith("10/01/2023 ")`);
   check("REQ-133 annullando torna l'autore della riga", true);
-  await type("// nuova riga\n");
+  // In due passi, come a mano: prima il testo all'inizio della riga, poi l'a capo.
+  await type("// nuova riga");
+  await key("Enter");
   await sleep(50);
   check("REQ-133 la riga scritta ha l'annotazione vuota", (await js(`t.ann(1)`)) === "", await js(`t.ann(1)`));
   check("REQ-133 le altre restano attaccate alle loro righe", (await js(`t.ann(2)`)) === "10/01/2023 Anna Rossi" && (await js(`t.ann(5)`)) === "01/06/2024 Bruno Verdi", `${await js(`t.ann(2)`)} / ${await js(`t.ann(5)`)}`);
