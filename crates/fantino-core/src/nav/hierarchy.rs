@@ -150,20 +150,73 @@ fn overrides(r: &Resolver, k: D, s: D) -> Option<bool> {
     None
 }
 
-/// Tra più membri di un tipo con lo stesso nome e numero di parametri vale quello con gli stessi tipi scritti;
-/// se non si distinguono restano tutti, come possibili.
+/// Tra i membri di un tipo con lo stesso nome e numero di parametri si scartano quelli con un parametro di tipo
+/// certamente diverso, anche se è uno solo; tra i restanti vale quello con gli stessi tipi scritti, e se non si
+/// distinguono restano tutti, come possibili.
 fn pick(r: &Resolver, hits: Vec<D>, s: D, sure: bool) -> Vec<(D, bool)> {
-    if hits.len() <= 1 {
-        return hits.into_iter().map(|h| (h, sure)).collect();
+    let fit: Vec<(D, bool)> = hits.into_iter().filter_map(|h| same_params(r, h, s).map(|exact| (h, exact))).collect();
+    if fit.len() <= 1 {
+        return fit.into_iter().map(|(h, _)| (h, sure)).collect();
     }
-    let exact: Vec<D> = hits.iter().copied().filter(|&h| param_types(r, h) == param_types(r, s)).collect();
-    if exact.len() == 1 { vec![(exact[0], sure)] } else { hits.into_iter().map(|h| (h, false)).collect() }
+    let exact: Vec<D> = fit.iter().filter(|f| f.1).map(|f| f.0).collect();
+    if exact.len() == 1 { vec![(exact[0], sure)] } else { fit.into_iter().map(|(h, _)| (h, false)).collect() }
 }
 
+/// Tipi scritti dei parametri di due membri: `Some(true)` se uguali, `Some(false)` se non si sa (un parametro di tipo
+/// generico, un nome scritto con o senza namespace), `None` se almeno uno è certamente diverso.
+fn same_params(r: &Resolver, a: D, b: D) -> Option<bool> {
+    let (pa, pb) = (param_types(r, a), param_types(r, b));
+    let mut exact = true;
+    for (ta, tb) in pa.iter().zip(&pb) {
+        if ta == tb {
+            continue;
+        }
+        exact = false;
+        if !generic(r, a, ta) && !generic(r, b, tb) && simple_name(ta) != simple_name(tb) {
+            return None;
+        }
+    }
+    Some(exact)
+}
+
+/// Vero se il tipo scritto contiene un parametro di tipo visibile nel membro, per esempio `T` di `Base<T>`, che nel
+/// tipo derivato si scrive con il tipo vero.
+fn generic(r: &Resolver, member: D, ty: &str) -> bool {
+    let scope = r.scope_of(member);
+    ty.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| !w.is_empty() && r.type_param(w, &scope).is_some())
+}
+
+/// Tipi scritti dei parametri, senza spazi, `global::`, `?` finale e `System.` davanti, con le parole chiave al posto dei
+/// nomi di .NET (`String` come `string`).
 fn param_types(r: &Resolver, d: D) -> Vec<String> {
     let x = r.decl(d);
     let f = &r.idx.files[d.0 as usize];
-    f.params[x.params as usize..x.params as usize + x.nparams as usize].iter().map(|p| r.s(p.ty).replace(' ', "")).collect()
+    f.params[x.params as usize..x.params as usize + x.nparams as usize].iter().map(|p| normal_type(r.s(p.ty))).collect()
+}
+
+fn normal_type(text: &str) -> String {
+    let t: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let t = t.replace("global::", "");
+    let t = t.trim_end_matches('?');
+    let t = t.strip_prefix("System.").filter(|r| !r.contains('.')).unwrap_or(t);
+    const ALIASES: [(&str, &str); 15] = [
+        ("String", "string"), ("Int32", "int"), ("Int64", "long"), ("Int16", "short"), ("Byte", "byte"), ("Boolean", "bool"),
+        ("Double", "double"), ("Single", "float"), ("Decimal", "decimal"), ("Char", "char"), ("Object", "object"),
+        ("UInt32", "uint"), ("UInt64", "ulong"), ("UInt16", "ushort"), ("SByte", "sbyte"),
+    ];
+    ALIASES.iter().find(|a| a.0 == t).map_or(t, |a| a.1).to_string()
+}
+
+/// Vero se `owner`, in una delle sue parti, implementa esplicitamente il membro di `iface` con lo stesso nome e numero
+/// di parametri di `s`: quel membro non lo implementa un membro pubblico con lo stesso nome (REQ-571). Se il tipo scrive
+/// l'interfaccia più volte con argomenti diversi (`IConv<bool>, IConv<bool?>`) non si sa quale sia implementata
+/// esplicitamente, e il membro pubblico resta.
+fn explicitly_implemented(r: &Resolver, owner: D, iface: D, s: D) -> bool {
+    let target = r.parts(iface);
+    let written = r.base_types(owner).iter().filter(|(v, _)| v.iter().any(|b| target.contains(b))).count();
+    written <= 1 && r.parts(owner).into_iter().flat_map(|p| r.children(p).collect::<Vec<_>>()).any(|k| {
+        k != s && r.decl(k).mods & m::EXPLICIT != 0 && same_member(r, k, s) && r.base_types(k).iter().any(|(v, _)| v.iter().any(|b| target.contains(b)))
+    })
 }
 
 /// Stesso nome, stesso genere e, per metodi e indicizzatori, stesso numero di parametri (REQ-571).
@@ -228,14 +281,16 @@ fn base_members(r: &Resolver, s: D, certain: bool) -> Vec<(D, usize, bool)> {
         let mut iface_hit = false;
         for &(b, sure) in &next {
             let iface = r.decl(b).kind == Kind::Interface;
-            if if iface { iface_done || over && depth > 1 } else { class_done } {
+            if if iface { iface_done || over && depth > 1 || explicitly_implemented(r, owner, b, s) } else { class_done } {
                 continue;
             }
             let hits: Vec<D> = r.parts(b).into_iter().flat_map(|p| r.children(p).collect::<Vec<_>>()).filter(|&k| same_member(r, k, s) && r.decl(k).mods & m::EXPLICIT == 0).collect();
-            if !hits.is_empty() {
+            // Un livello con soli membri dai parametri certamente diversi non ferma la salita.
+            let picked = pick(r, hits, s, sure);
+            if !picked.is_empty() {
                 if iface { iface_hit = true } else { class_done = true }
             }
-            out.extend(pick(r, hits, s, sure).into_iter().map(|(k, c)| (k, depth, c)));
+            out.extend(picked.into_iter().map(|(k, c)| (k, depth, c)));
         }
         iface_done |= iface_hit;
         level = next;

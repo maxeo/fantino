@@ -92,13 +92,17 @@ impl Parser<'_> {
         if is(self, j, "event") {
             let Some(te) = parse_type(&self.s.toks, j + 1) else { return self.skip_statement(j, end) };
             let ty = text(&self.s.toks, j + 1, te);
-            let mut k = te;
+            // `event Action IA.Cambiato { add { } remove { } }`: implementazione esplicita, come per gli altri membri.
+            let mut k = self.qualified_name(te);
+            let mods = if k != te { mods | m::EXPLICIT } else { mods };
+            let qualifier: Vec<String> = if k != te { vec![text(&self.s.toks, te, k - 1)] } else { vec![] };
             loop {
                 if !ident(self, k) {
                     return self.skip_statement(k, end);
                 }
                 let mut d = self.decl(k, Kind::Event, parent, ns, mods, start);
                 d.ty = ty.clone();
+                d.bases = qualifier.clone();
                 let id = self.push_decl(d);
                 k += 1;
                 if is(self, k, "{") {
@@ -136,20 +140,7 @@ impl Parser<'_> {
         if is(self, te, "operator") || (is(self, te, "checked") && is(self, te + 1, "operator")) {
             return self.member_end(te, end);
         }
-        // Nome, anche con l'interfaccia davanti: `IServizio.Salva`, `IElenco<T>.this`.
-        let mut k = te;
-        loop {
-            if ident(self, k) && is(self, k + 1, ".") && (ident(self, k + 2) || is(self, k + 2, "this")) {
-                k += 2;
-            } else if ident(self, k) && is(self, k + 1, "<") {
-                match type_args(&self.s.toks, k + 1) {
-                    Some(e) if is(self, e, ".") => k = e + 1,
-                    _ => break,
-                }
-            } else {
-                break;
-            }
-        }
+        let k = self.qualified_name(te);
         let mods = if k != te { mods | m::EXPLICIT } else { mods };
         // L'interfaccia scritta davanti al nome resta tra le basi del membro, per Ctrl+U e Ctrl+Alt+B (REQ-571).
         let qualifier: Vec<String> = if k != te { vec![text(&self.s.toks, te, k - 1)] } else { vec![] };
@@ -217,6 +208,25 @@ impl Parser<'_> {
                 k = stop + 1;
             } else {
                 return (stop + 1).min(end);
+            }
+        }
+    }
+
+    /// Fine del nome di un membro da `k`, anche con l'interfaccia davanti: `IServizio.Salva`, `IElenco<T>.this`. Se il
+    /// risultato è diverso da `k`, il membro è un'implementazione esplicita e l'interfaccia va da `k` al punto.
+    fn qualified_name(&self, mut k: usize) -> usize {
+        let is = |p: &Self, i: usize, s: &str| p.s.toks.get(i).is_some_and(|x| x.is(s));
+        let ident = |p: &Self, i: usize| p.s.toks.get(i).is_some_and(|x| x.ident());
+        loop {
+            if ident(self, k) && is(self, k + 1, ".") && (ident(self, k + 2) || is(self, k + 2, "this")) {
+                k += 2;
+            } else if ident(self, k) && is(self, k + 1, "<") {
+                match type_args(&self.s.toks, k + 1) {
+                    Some(e) if is(self, e, ".") => k = e + 1,
+                    _ => return k,
+                }
+            } else {
+                return k;
             }
         }
     }

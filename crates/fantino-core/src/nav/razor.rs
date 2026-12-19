@@ -69,6 +69,8 @@ pub(crate) fn parse_until<'a>(src: &'a str, stem: &str, component: bool, stop: O
             continue;
         }
         let t = &p.s.toks;
+        // Il `;` che può chiudere la direttiva (`@using Madre = N.Base;`) non fa parte del nome.
+        let to = if to > from + 1 && t[to - 1].is(";") { to - 1 } else { to };
         match w {
             "using" => {
                 info.ns_toks.push((from as u32, to as u32));

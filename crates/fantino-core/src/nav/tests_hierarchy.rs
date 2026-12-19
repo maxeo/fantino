@@ -113,3 +113,83 @@ fn hierarchy_stops_when_cancelled() {
         assert_eq!(brief(&p.idx.derived("A.cs", l, c, &text, &|| true)), "nessuno: Richiesta annullata");
     }
 }
+
+/// Seconda revisione, punto 2: la scelta per tipi dei parametri vale per ogni tipo derivato.
+#[test]
+fn implementation_keeps_the_parameter_types() {
+    let p = sample_project("impl-tipi", &[("A.cs", "namespace N;\npublic interface I { void F(int x); }\npublic class C : I { public void F(int x) { } public void F(string x) { } }\n")]);
+    assert_eq!(places(&down(&p, "A.cs", "interface I { void |F")), "certo A.cs:3:34");
+    assert_eq!(brief(&up(&p, "A.cs", "public void F(int x) { } public void |F(string x)")), "nessuno: F non sovrascrive né implementa membri del progetto");
+}
+
+/// Punto 3: un candidato unico con parametri certamente diversi non vale e la ricerca sale; il parametro di tipo `T`
+/// scritto `int` nel tipo derivato resta compatibile.
+#[test]
+fn override_skips_members_with_other_parameters() {
+    let p = sample_project(
+        "override-tipi",
+        &[(
+            "A.cs",
+            "namespace N;\n\
+             public class A { public virtual void G(int x) { } public virtual void G(string x) { } }\n\
+             public class B : A { public override void G(string x) { } }\n\
+             public class D : B { public override void G(int x) { } }\n\
+             public class Box<T> { public virtual void K(T v) { } }\n\
+             public class IntBox : Box<int> { public override void K(int v) { } }\n",
+        )],
+    );
+    assert_eq!(places(&up(&p, "A.cs", "class D : B { public override void |G")), "certo A.cs:2:38");
+    assert_eq!(brief(&down(&p, "A.cs", "public virtual void |G(int x)")), "certo A.cs:4 Method");
+    assert_eq!(brief(&up(&p, "A.cs", "public override void |K")), "certo A.cs:5 Method");
+}
+
+/// Punto 4: un membro dell'interfaccia implementato esplicitamente non lo implementa il membro pubblico.
+#[test]
+fn explicit_member_wins_over_the_public_one() {
+    let p = sample_project(
+        "esplicito-pubblico",
+        &[("A.cs", "namespace N;\npublic interface IA { void H(); }\npublic interface IB { void H(); }\npublic class E : IA, IB { void IA.H() { } public void H() { } }\n")],
+    );
+    assert_eq!(places(&down(&p, "A.cs", "interface IA { void |H")), "certo A.cs:4:35");
+    assert_eq!(brief(&up(&p, "A.cs", "public void |H() { } }")), "certo A.cs:3 Method");
+    // Due versioni della stessa interfaccia generica: il membro pubblico implementa l'altra.
+    let p = sample_project(
+        "generica-due-volte",
+        &[("C.cs", "namespace N;\npublic interface IConv<T> { T Back(string s); }\npublic class C : IConv<bool>, IConv<bool?> { public bool Back(string s) => true; bool? IConv<bool?>.Back(string s) => null; }\n")],
+    );
+    assert_eq!(brief(&up(&p, "C.cs", "public bool |Back")), "certo C.cs:2 Method");
+}
+
+/// Punto 6: un namespace globale `Outer` non prende il posto di `N.Outer<T>` in `Outer<int>.Inner`.
+#[test]
+fn generic_qualifier_is_not_a_namespace() {
+    let p = sample_project(
+        "qualificatore",
+        &[
+            ("Global.cs", "namespace Outer { public class Inner { } }\n"),
+            ("N.cs", "namespace N;\npublic class Outer<T> { public class Inner { } }\npublic class D : Outer<int>.Inner { }\n"),
+        ],
+    );
+    assert_eq!(brief(&up(&p, "N.cs", "public class |D")), "certo N.cs:2 Class");
+}
+
+/// Punto 7: un evento esplicito conserva l'interfaccia.
+#[test]
+fn explicit_event() {
+    let p = sample_project(
+        "evento",
+        &[("Ev.cs", "using System;\nnamespace E;\npublic interface IA { event Action Changed; }\npublic class C : IA { event Action IA.Changed { add { } remove { } } }\n")],
+    );
+    assert_eq!(brief(&up(&p, "Ev.cs", "event Action IA.|Changed")), "certo Ev.cs:3 Event");
+    assert_eq!(brief(&down(&p, "Ev.cs", "interface IA { event Action |Changed")), "certo Ev.cs:4 Event");
+}
+
+/// Punto 8: `@using` con il `;` finale vale come alias.
+#[test]
+fn razor_alias_with_semicolon() {
+    let p = sample_project(
+        "alias-razor",
+        &[("Base.cs", "namespace R;\npublic class Base { }\n"), ("Pagina.razor", "@using Madre = R.Base;\n@inherits Madre\n<p>ciao</p>\n")],
+    );
+    assert_eq!(brief(&down(&p, "Base.cs", "public class |Base")), "certo Pagina.razor:1 Component");
+}

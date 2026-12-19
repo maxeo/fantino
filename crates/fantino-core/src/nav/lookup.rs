@@ -305,7 +305,9 @@ impl<'i> Resolver<'i> {
             let target = self.s(u.target);
             prefixes.push(if rest.is_empty() { target.to_string() } else { format!("{target}.{rest}") });
         }
-        for p in &prefixes {
+        // Una parte con parametri di tipo (`Esterno<int>.Base`) è un tipo: il qualificatore non è un namespace.
+        let generic = qual.iter().any(|q| q.1 > 0);
+        for p in prefixes.iter().filter(|_| !generic) {
             let c: Vec<D> = all.iter().copied().filter(|&d| self.decl(d).parent == NONE && self.s(self.decl(d).ns) == p).collect();
             if !c.is_empty() {
                 return self.group(c, scope.file);
