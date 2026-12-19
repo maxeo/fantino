@@ -185,8 +185,24 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await key("f", { ctrl: true, shift: true });
   await until(`q("#search").open`);
   await js(`q("#q").value = "Target.Count"; q("#q").dispatchEvent(new Event("input", { bubbles: true }))`);
-  await until(`!!q("#hits .hit")`);
-  await click("#hits .hit", "Target.Count");
+  // I risultati arrivano da più thread, in ordine variabile: anche Lex.cs contiene Target.Count e può essere il primo.
+  // Si sceglie la riga di Use.cs, con gli eventi separati come con WebKitGTK: pressione, campo che perde il fuoco,
+  // rilascio e clic in compiti diversi. L'anteprima non è un salto e la pressione non deve annullarla.
+  await until(`[...document.querySelectorAll("#hits .hit")].some((e) => e.textContent.includes("int Sure()"))`);
+  await js(`(async () => {
+    const row = [...document.querySelectorAll("#hits .hit")].find((e) => e.textContent.includes("int Sure()"));
+    const r = row.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, composed: true, clientX: r.x + 5, clientY: r.y + 5, button: 0, detail: 1, view: window };
+    const next = () => new Promise((ok) => setTimeout(ok, 30));
+    row.dispatchEvent(new PointerEvent("pointerdown", { ...o, buttons: 1, pointerType: "mouse", isPrimary: true }));
+    await next();
+    row.dispatchEvent(new MouseEvent("mousedown", { ...o, buttons: 1 }));
+    q("#q").blur();
+    await next();
+    row.dispatchEvent(new MouseEvent("mouseup", o));
+    await next();
+    row.dispatchEvent(new MouseEvent("click", o));
+  })()`);
   await until(`q("#preview .cm-content")?.textContent.includes("int Sure()")`);
   // Il risultato cliccato era già scelto e l'anteprima può ridisegnarsi ancora, con un testo nuovo che sostituisce le
   // righe: si aspetta che resti la stessa per qualche fotogramma, poi la sottolineatura, prima del Ctrl+clic.
