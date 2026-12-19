@@ -66,11 +66,77 @@ pub(crate) struct Texts<'a> {
     pub idx: &'a Index,
     pub unsaved: &'a HashMap<String, String>,
     cache: RefCell<HashMap<String, Option<std::rc::Rc<String>>>>,
+    /// Inizio di ogni riga, calcolato al primo risultato nel file: con migliaia di risultati nello stesso file il numero
+    /// di riga non si ricava contando ogni volta gli a capo dall'inizio.
+    starts: RefCell<HashMap<String, std::rc::Rc<Vec<usize>>>>,
+    /// Ultimo punto collocato in ogni file: con molti risultati sulla stessa riga, in ordine, colonna e parte mostrata
+    /// si contano dal punto precedente e non dall'inizio della riga (REQ-591).
+    cursors: RefCell<HashMap<String, Cursor>>,
+}
+
+#[derive(Clone, Copy)]
+struct Cursor {
+    line: usize,
+    pos: usize,
+    /// Unità UTF-16 e caratteri dall'inizio della riga a `pos`.
+    units: u32,
+    chars: usize,
+    /// Byte e caratteri degli spazi all'inizio della riga.
+    lead: usize,
+    lead_chars: usize,
+}
+
+/// Un byte collocato nella sua riga.
+struct Place<'t> {
+    line: u32,
+    column: u32,
+    /// Testo della riga senza a capo, byte e carattere del punto nella riga.
+    text: &'t str,
+    at: usize,
+    chars: usize,
+    lead: usize,
+    lead_chars: usize,
 }
 
 impl<'a> Texts<'a> {
     pub fn new(idx: &'a Index, unsaved: &'a HashMap<String, String>) -> Self {
-        Texts { idx, unsaved, cache: RefCell::default() }
+        Texts { idx, unsaved, cache: RefCell::default(), starts: RefCell::default(), cursors: RefCell::default() }
+    }
+
+    /// Come `line_col`, contando dal punto precedente se è sulla stessa riga e prima di `pos`. `None` se il byte non
+    /// è all'inizio di un carattere.
+    fn place<'t>(&self, path: &str, text: &'t str, pos: usize) -> Option<Place<'t>> {
+        let pos = pos.min(text.len());
+        if !text.is_char_boundary(pos) {
+            return None;
+        }
+        let starts = self.starts(path, text);
+        let line = starts.partition_point(|&s| s <= pos).max(1);
+        let start = starts[line - 1];
+        let end = starts.get(line).map_or(text.len(), |&s| s - 1);
+        let row = text[start..end].trim_end_matches('\r');
+        let mut cursors = self.cursors.borrow_mut();
+        let c = cursors.get(path).filter(|c| c.line == line && c.pos <= pos).copied().unwrap_or_else(|| {
+            let lead = row.len() - row.trim_start().len();
+            Cursor { line, pos: start, units: 0, chars: 0, lead, lead_chars: row[..lead].chars().count() }
+        });
+        let gap = &text[c.pos..pos];
+        let c = Cursor { pos, units: c.units + gap.encode_utf16().count() as u32, chars: c.chars + gap.chars().count(), ..c };
+        match cursors.get_mut(path) {
+            Some(x) => *x = c,
+            None => {
+                cursors.insert(path.to_string(), c);
+            }
+        }
+        Some(Place { line: line as u32, column: c.units + 1, text: row, at: pos - start, chars: c.chars, lead: c.lead, lead_chars: c.lead_chars })
+    }
+
+    fn starts(&self, path: &str, text: &str) -> std::rc::Rc<Vec<usize>> {
+        self.starts
+            .borrow_mut()
+            .entry(path.to_string())
+            .or_insert_with(|| std::rc::Rc::new(std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect()))
+            .clone()
     }
 
     pub fn get(&self, path: &str) -> Option<std::rc::Rc<String>> {
@@ -89,14 +155,23 @@ impl<'a> Texts<'a> {
 
 /// Riga (da 1), colonna UTF-16 (da 1) e testo della riga di un byte. `None` se il byte non è all'inizio di un carattere,
 /// per esempio con un indice letto da un testo diverso: allora il risultato è assente, non un panic.
+#[cfg(test)]
 pub(crate) fn line_col(text: &str, pos: usize) -> Option<(u32, u32, &str, usize)> {
+    let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    line_col_in(text, pos, &starts)
+}
+
+/// Come `line_col`, con l'inizio delle righe già calcolato.
+#[cfg(test)]
+fn line_col_in<'t>(text: &'t str, pos: usize, starts: &[usize]) -> Option<(u32, u32, &'t str, usize)> {
     let pos = pos.min(text.len());
     if !text.is_char_boundary(pos) {
         return None;
     }
-    let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
+    let line = starts.partition_point(|&s| s <= pos).max(1);
+    let start = starts[line - 1];
     let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
-    let line = text[..start].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+    let line = line as u32;
     let col = text[start..pos].encode_utf16().count() as u32 + 1;
     Some((line, col, text[start..end].trim_end_matches('\r'), pos - start))
 }
@@ -120,19 +195,35 @@ pub(crate) fn offset(text: &str, line: u32, column: u32) -> Option<usize> {
 /// Risultato su un byte di `path`; con il byte fuori posto la riga è 0 e `Lookup::checked` lo scarta.
 pub(crate) fn target(texts: &Texts, path: &str, pos: u32, name_len: usize, kind: Kind, certain: bool, reason: Option<String>, project: &str, container: String) -> Target {
     let text = texts.get(path);
-    let found = text.as_deref().map(|t| line_col(t, pos as usize));
+    let found = text.as_deref().map(|t| texts.place(path, t, pos as usize));
     let (line, column, text, len) = match found {
-        Some(Some((l, c, line, at))) => {
-            let end = (at + name_len).min(line.len());
-            let end = if line.is_char_boundary(end) { end } else { at };
-            let (ex, mark) = crate::search::excerpt(line, Some(at..end));
-            let len = line[at..end].encode_utf16().count() as u32;
-            (l, c, (ex, mark), len)
+        Some(Some(p)) => {
+            let row = p.text;
+            let end = (p.at + name_len).min(row.len());
+            let end = if row.is_char_boundary(end) { end } else { p.at };
+            let len = row[p.at..end].encode_utf16().count() as u32;
+            (p.line, p.column, shown(&p, end), len)
         }
         Some(None) => (0, 1, (String::new(), None), 0),
         None => (1, 1, (String::new(), None), 0),
     };
     Target { path: path.to_string(), line, column, len, text: text.0, mark: text.1, kind, certain, reason, project: project.to_string(), container }
+}
+
+/// Riga mostrata e parte da evidenziare, come `excerpt::excerpt`, leggendo solo intorno al nome: con migliaia di nomi
+/// su una riga lunga non si rilegge la riga intera per ognuno (REQ-591).
+fn shown(p: &Place, end: usize) -> (String, Option<[usize; 2]>) {
+    let row = p.text;
+    let last = row.trim_end().len();
+    if p.at < p.lead || p.at >= end || end > last {
+        return crate::excerpt::excerpt(row, Some(p.at..end));
+    }
+    let a = p.chars - p.lead_chars;
+    let part = Some((a, a + row[p.at..end].chars().count()));
+    let skip = crate::excerpt::skip_for(part);
+    // Il carattere `skip` della riga senza spazi sta `a - skip` caratteri prima del nome.
+    let from = if skip == 0 { p.lead } else { row[p.lead..p.at].char_indices().rev().nth(a - skip - 1).map_or(p.lead, |(i, _)| p.lead + i) };
+    crate::excerpt::shown(row[from..last].chars(), skip, part)
 }
 
 impl Resolver<'_> {

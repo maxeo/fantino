@@ -11,6 +11,8 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// Funzione che dice se il lavoro va interrotto.
 pub type Cancel<'a> = &'a (dyn Fn() -> bool + Sync);
+/// Ogni quanti passi le letture lunghe di un file controllano l'annullamento (REQ-570).
+pub(crate) const STOP_EVERY: u32 = 4096;
 /// Avanzamento: file letti e file da leggere (REQ-528).
 pub type Progress<'a> = &'a (dyn Fn(usize, usize) + Sync);
 

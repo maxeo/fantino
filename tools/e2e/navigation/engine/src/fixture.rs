@@ -1,8 +1,11 @@
-//! Casi del progetto finto (REQ-581, REQ-583): ogni caso è un commento sulla riga del nome,
+//! Casi del progetto finto (REQ-581, REQ-583, REQ-584): ogni caso è un commento sulla riga del nome,
 //! `// vai Nome: atteso` in C# o `@* vai Nome: atteso *@` in Razor; `vai sotto` vale per la riga dopo (direttive
 //! Razor, che non ammettono commenti sulla stessa riga) e `Nome#2` per la seconda volta che il nome compare.
 //! L'atteso è `certo percorso:riga, ...`, `possibile percorso:riga, ...`, `nessuno: messaggio` o `dichiarazione`.
-use fantino_core::nav::{Index, Lookup};
+//! `utilizzi` al posto di `vai` prova gli utilizzi (Alt+F7): l'atteso è `certo percorso:riga, ...; possibile ...`,
+//! `nessuno: messaggio`, oppure `scelta ...` con le dichiarazioni da scegliere prima della ricerca.
+//! I file `*.unsaved` valgono come il testo non salvato di una scheda con il percorso senza `.unsaved` (REQ-515).
+use fantino_core::nav::{Index, Lookup, Usages};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -12,40 +15,54 @@ struct Case {
     column: u32,
     name: String,
     expected: String,
+    usages: bool,
 }
 
 /// Esegue i casi e restituisce quanti sono sbagliati.
 pub fn run(root: &Path) -> usize {
     let listed = fantino_core::files::list(root);
     let idx = Index::build(root, &listed, &|| false, &|_, _| {}).unwrap();
+    let mut unsaved = HashMap::new();
+    for rel in &listed {
+        if let Some(path) = rel.strip_suffix(".unsaved") {
+            unsaved.insert(path.to_string(), std::fs::read_to_string(root.join(rel)).unwrap_or_default().replace("\r\n", "\n"));
+        }
+    }
     let mut cases = vec![];
     for rel in &listed {
-        if !(rel.ends_with(".cs") || rel.ends_with(".razor") || rel.ends_with(".cshtml")) {
+        let path = rel.strip_suffix(".unsaved").unwrap_or(rel);
+        if !(path.ends_with(".cs") || path.ends_with(".razor") || path.ends_with(".cshtml")) {
             continue;
         }
         let text = std::fs::read_to_string(root.join(rel)).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         for (i, row) in lines.iter().enumerate() {
-            if let Some(c) = parse_case(rel, &lines, i, row) {
+            if let Some(c) = parse_case(path, &lines, i, row) {
                 cases.push(c);
             }
         }
     }
-    let empty = HashMap::new();
     let mut wrong = 0;
     for c in &cases {
-        let outcome = brief(&idx.declaration(&c.path, c.line, c.column, &empty));
+        let outcome = if c.usages {
+            usages(&idx.usages(&c.path, c.line, c.column, &unsaved, &|| false, &|_| {}))
+        } else {
+            brief(&idx.declaration(&c.path, c.line, c.column, &unsaved))
+        };
         if outcome != c.expected {
             wrong += 1;
-            println!("{}:{}:{} `{}`\n   atteso:  {}\n   ottenuto: {outcome}", c.path, c.line, c.column, c.name, c.expected);
+            let what = if c.usages { "utilizzi " } else { "" };
+            println!("{}:{}:{} {what}`{}`\n   atteso:  {}\n   ottenuto: {outcome}", c.path, c.line, c.column, c.name, c.expected);
         }
     }
-    println!("Progetto finto: {} casi, {} giusti, {wrong} sbagliati.", cases.len(), cases.len() - wrong);
+    let n = cases.iter().filter(|c| c.usages).count();
+    println!("Progetto finto: {} casi, di cui {n} di utilizzi, {} giusti, {wrong} sbagliati.", cases.len(), cases.len() - wrong);
     wrong
 }
 
 fn parse_case(rel: &str, lines: &[&str], i: usize, row: &str) -> Option<Case> {
-    let at = row.find("// vai ").map(|p| (p, p + 7)).or_else(|| row.find("@* vai ").map(|p| (p, p + 7)))?;
+    let marks = [("// vai ", false), ("@* vai ", false), ("// utilizzi ", true), ("@* utilizzi ", true)];
+    let (at, usages) = marks.iter().find_map(|&(m, u)| row.find(m).map(|p| ((p, p + m.len()), u)))?;
     let rest = row[at.1..].trim_end().trim_end_matches("*@").trim_end();
     let (below, rest) = match rest.strip_prefix("sotto ") {
         Some(r) => (true, r),
@@ -59,7 +76,7 @@ fn parse_case(rel: &str, lines: &[&str], i: usize, row: &str) -> Option<Case> {
     let (n, text) = if below { (i + 1, *lines.get(i + 1)?) } else { (i, &row[..at.0]) };
     let byte = word(text, name, nth)?;
     let column = text[..byte].encode_utf16().count() as u32 + 1;
-    Some(Case { path: rel.to_string(), line: n as u32 + 1, column, name: name.to_string(), expected: expected.to_string() })
+    Some(Case { path: rel.to_string(), line: n as u32 + 1, column, name: name.to_string(), expected: expected.to_string(), usages })
 }
 
 /// Byte della `nth`-esima occorrenza di `name` come parola intera.
@@ -80,5 +97,22 @@ fn brief(l: &Lookup) -> String {
         }
         Lookup::Declaration { .. } => "dichiarazione".into(),
         Lookup::None { message } => format!("nessuno: {message}"),
+    }
+}
+
+fn usages(u: &Result<Usages, Lookup>) -> String {
+    let u = match u {
+        Ok(u) => u,
+        Err(Lookup::None { message }) => return format!("nessuno: {message}"),
+        Err(l) => return format!("scelta {}", brief(l)),
+    };
+    if u.targets.is_empty() {
+        return format!("nessuno: {}", u.title());
+    }
+    let group = |certain: bool| u.targets.iter().filter(|t| t.certain == certain).map(|t| format!("{}:{}", t.path, t.line)).collect::<Vec<_>>().join(", ");
+    match (u.certain, u.possible) {
+        (_, 0) => format!("certo {}", group(true)),
+        (0, _) => format!("possibile {}", group(false)),
+        _ => format!("certo {}; possibile {}", group(true), group(false)),
     }
 }

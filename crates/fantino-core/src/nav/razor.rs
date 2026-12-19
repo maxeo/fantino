@@ -1,5 +1,6 @@
 //! Un file Razor come classe C#: il componente con i membri di `@code`, le proprietà di `@inject`, i parametri di
 //! `@typeparam` e un corpo con le parti C# del markup (REQ-541, REQ-542, REQ-546).
+use super::build::Cancel;
 use super::lex::{K, Tok};
 use super::razor_scan::{Scan, Tag};
 use super::syntax::{Body, Decl, Kind, NONE, Parser, Syntax, Using, UsingKind, m};
@@ -22,8 +23,14 @@ pub(crate) struct RazorInfo {
 }
 
 /// Struttura di un file `.razor` (`component`) o `.cshtml`. `stem` è il nome del file senza estensione.
+#[cfg(test)]
 pub(crate) fn parse<'a>(src: &'a str, stem: &str, component: bool) -> (Syntax<'a>, RazorInfo) {
-    let sc = Scan::new(src, !component).run();
+    parse_until(src, stem, component, None)
+}
+
+/// Come `parse`, fermandosi presto con `stop`: allora il risultato è parziale e va scartato.
+pub(crate) fn parse_until<'a>(src: &'a str, stem: &str, component: bool, stop: Option<Cancel<'a>>) -> (Syntax<'a>, RazorInfo) {
+    let sc = Scan::new(src, !component).until(stop).run();
     let mut toks: Vec<Tok<'a>> = sc.head;
     let synth = |t: &'static str, p: usize| Tok { k: K::Punct, t, s: p as u32, e: p as u32, cond: 0 };
     let open = toks.len();

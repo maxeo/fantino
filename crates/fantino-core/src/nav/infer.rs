@@ -21,7 +21,7 @@ impl Ctx<'_, '_> {
     }
 
     pub(super) fn local_type(&self, tok: u32) -> Ty {
-        let Some(l) = self.locals.iter().find(|l| l.tok == tok) else { return Ty::Unknown };
+        let Some(l) = self.local_of(tok) else { return Ty::Unknown };
         match (&l.ty, l.kind) {
             (None, Kind::Parameter) => self.lambda_hint(tok as usize),
             (None, Kind::Local) if l.init.is_some() && self.depth.get() < 4 => {

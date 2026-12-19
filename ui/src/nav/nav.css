@@ -24,6 +24,7 @@
 }
 
 #nav-results > input { width: 100%; margin: 6px 0; }
+.nav-note:not(:empty) { margin-left: 10px; color: var(--muted); }
 .nav-results-list { max-height: min(310px, 42vh); overflow: auto; }
 .nav-results-list button {
   display: grid;

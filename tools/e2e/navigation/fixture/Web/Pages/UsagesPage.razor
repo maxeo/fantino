@@ -1,0 +1,8 @@
+@page "/usages"
+<Tip Message="uno" /> @* utilizzi Tip: certo Web/Pages/UsagesPage.razor:2, Web/Pages/UsagesPage.razor:3, Web/Pages/UsagesPage.razor:3, Web/Pages/UsagesPage.razor:6 *@
+<Tip Message="@text"></Tip> @* utilizzi text: certo Web/Pages/UsagesPage.razor:3, Web/Pages/UsagesPage.razor:7 *@
+@code {
+    string text = "due"; // utilizzi text: certo Web/Pages/UsagesPage.razor:3, Web/Pages/UsagesPage.razor:7
+    Tip last; // utilizzi Tip: certo Web/Pages/UsagesPage.razor:2, Web/Pages/UsagesPage.razor:3, Web/Pages/UsagesPage.razor:3, Web/Pages/UsagesPage.razor:6
+    void Change() { text = "tre"; last = null; }
+}

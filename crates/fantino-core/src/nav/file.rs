@@ -1,6 +1,7 @@
 //! Lettura di un file per l'indice: dal testo alla forma compatta, senza toccare l'indice (si fa in parallelo).
 use super::intern::hash;
-use super::lex::{K, tokens};
+use super::build::Cancel;
+use super::lex::{K, Lexer};
 use super::project::{self, ProjectFile};
 use super::razor::{self, RazorInfo};
 use super::syntax::{Decl, Parser, Syntax, Using};
@@ -100,17 +101,39 @@ pub(crate) fn text_hash(text: &str) -> u64 {
     h
 }
 
+/// Annullamento che non arriva mai.
+fn never() -> bool {
+    false
+}
+
 /// Struttura di un file C# o Razor dal suo testo.
 pub(crate) fn syntax<'a>(rel: &str, lang: Lang, text: &'a str) -> (Syntax<'a>, Option<RazorInfo>) {
-    match lang {
+    syntax_until(rel, lang, text, &never).expect("senza annullamento la lettura finisce")
+}
+
+/// Come `syntax`, ma la lettura dei token si ferma con `stop` (REQ-570): allora il risultato è `None`.
+pub(crate) fn syntax_until<'a>(rel: &str, lang: Lang, text: &'a str, stop: Cancel<'a>) -> Option<(Syntax<'a>, Option<RazorInfo>)> {
+    let out = match lang {
         Lang::Razor | Lang::Cshtml => {
             let name = rel.rsplit('/').next().unwrap_or(rel);
             let stem = name.split('.').next().unwrap_or(name);
-            let (s, info) = razor::parse(text, stem, lang == Lang::Razor);
+            let (s, info) = razor::parse_until(text, stem, lang == Lang::Razor, Some(stop));
             (s, Some(info))
         }
-        _ => (Parser::new(tokens(text)).file(), None),
-    }
+        _ => {
+            let mut l = Lexer::new(text);
+            l.stop = Some(stop);
+            let mut toks = Vec::with_capacity(text.len() / 5);
+            while let Some(t) = l.next_tok() {
+                toks.push(t);
+            }
+            if stop() {
+                return None;
+            }
+            (Parser::new(toks).file(), None)
+        }
+    };
+    (!stop()).then_some(out)
 }
 
 /// Nomi usati nel file, come hash ordinati: bastano per sapere in quali file cercare gli utilizzi (REQ-568).
@@ -129,13 +152,18 @@ pub(crate) fn uses(s: &Syntax, info: Option<&RazorInfo>) -> Vec<u32> {
 
 /// Legge un file per l'indice.
 pub(crate) fn parse(rel: &str, lang: Lang, text: &str) -> Parsed {
+    parse_until(rel, lang, text, &never).expect("senza annullamento la lettura finisce")
+}
+
+/// Come `parse`; `None` se `stop` diventa vero durante la lettura (REQ-570).
+pub(crate) fn parse_until(rel: &str, lang: Lang, text: &str, stop: Cancel) -> Option<Parsed> {
     match lang {
-        Lang::Project | Lang::Props => Parsed { project: Some(project::parse(rel, text)), ..Default::default() },
+        Lang::Project | Lang::Props => Some(Parsed { project: Some(project::parse(rel, text)), ..Default::default() }),
         _ => {
-            let (s, info) = syntax(rel, lang, text);
+            let (s, info) = syntax_until(rel, lang, text, stop)?;
             let uses = uses(&s, info.as_ref());
             let razor_ns = info.and_then(|i| i.namespace);
-            Parsed { uses, razor_ns, decls: s.decls, usings: s.usings, namespaces: s.namespaces, project: None }
+            Some(Parsed { uses, razor_ns, decls: s.decls, usings: s.usings, namespaces: s.namespaces, project: None })
         }
     }
 }

@@ -217,6 +217,22 @@ Il valore di un attributo scritto senza `@` è codice solo se il parametro del c
 
 Finché l'indice del progetto si costruisce o si aggiorna, il comando resta in attesa. Premi Esc o fai un altro clic nel testo per annullarlo.
 
+### Trovare gli utilizzi
+
+Per vedere dove si usa un nome, fai Ctrl+clic o premi Ctrl+B sulla sua dichiarazione, oppure premi Alt+F7 o Ctrl+Alt+F7 sulla dichiarazione o su un uso. Puoi usare anche «Vai > Trova utilizzi» e «Trova utilizzi» nel menu del clic destro. Fantino cerca in tutti i file C# e Razor del progetto, anche nel testo della scheda che stai scrivendo e non hai ancora salvato.
+
+- Con un solo utilizzo, Fantino apre subito il file su quell'utilizzo.
+- Con più utilizzi si apre la tabella «Utilizzi di <nome>», con il numero degli utilizzi. Quelli di cui Fantino non è sicuro, per esempio su una variabile di tipo sconosciuto, stanno in fondo nel gruppo «Possibili» e il titolo dice quanti sono, per esempio «Utilizzi di Totale: 12 + 3 possibili». Passa il mouse su una riga possibile per leggere il motivo.
+- Se il nome non è usato da nessuna parte, la barra di stato dice «Nessun utilizzo di <nome> nel progetto».
+
+La tabella funziona come quella delle dichiarazioni: scrivi per filtrare, scegli con le frecce, salta con Invio o un clic. Valgono anche gli usi in un tag di componente, come `<Scheda>`, e negli attributi dei parametri, come `Titolo="..."`, nei file Razor. Per un attributo come `[Obsoleto]` valgono anche gli usi scritti `[ObsoletoAttribute]`.
+
+Se la ricerca dura più di un momento, la tabella si apre subito con la scritta «Ricerca...» e le righe compaiono mentre arrivano. Premi Esc per fermare la ricerca: la tabella resta aperta con le righe trovate fino a quel momento e la scritta «Ricerca fermata: risultati parziali». Premi di nuovo Esc per chiuderla. Un clic fuori dalla tabella o un altro comando di navigazione chiude la tabella e ferma la ricerca.
+
+Se premi Alt+F7 su un uso con più dichiarazioni possibili, Fantino mostra prima la tabella delle dichiarazioni: scegli quella giusta e la ricerca degli utilizzi parte da lì.
+
+Su Linux il desktop può riservarsi Ctrl+Alt+F7, per esempio per passare a un altro terminale del sistema, e allora il tasto non arriva a Fantino. In quel caso usa Alt+F7, il menu «Vai» o il clic destro.
+
 ### Tornare alle posizioni visitate
 
 Usa «Vai > Indietro» e «Vai > Avanti», i due tasti laterali del mouse oppure Ctrl+Alt+freccia sinistra e destra. Le posizioni si conservano separatamente per ogni progetto aperto. Su alcuni desktop Linux le combinazioni con Ctrl+Alt+frecce cambiano area di lavoro. In quel caso usa il menu o il mouse.
@@ -573,7 +589,8 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+O | Apri un progetto, una cartella o un file |
 | Ctrl+Shift+O | Progetti recenti |
 | Ctrl+Shift+N | Cerca un file per nome |
-| Ctrl+clic, Ctrl+B | Vai alla dichiarazione del nome, nei file C# e Razor |
+| Ctrl+clic, Ctrl+B | Vai alla dichiarazione del nome, nei file C# e Razor; sulla dichiarazione, trova gli utilizzi |
+| Alt+F7, Ctrl+Alt+F7 | Trova gli utilizzi del nome, nei file C# e Razor |
 | Ctrl+Alt+freccia sinistra e destra | Torna alla posizione visitata precedente o vai alla successiva |
 | Ctrl+F | Cerca nel file |
 | Ctrl+R | Cerca e sostituisci nel file |
@@ -624,7 +641,7 @@ Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 - Sostituire testo in più file insieme.
 - Avviare le app con il debugger.
 - Gestire i pacchetti NuGet.
-- Trovare gli utilizzi, la classe madre e le derivate, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
+- Trovare la classe madre e le derivate, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
 - Trascinare o affiancare le schede.
 - Cambiare scorciatoie o tema.
 - Aprire da riga di comando un file a una riga precisa.
