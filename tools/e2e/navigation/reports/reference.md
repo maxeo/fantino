@@ -64,3 +64,20 @@ Misura ripetuta dopo la revisione del blocco 3. Il 12,7% senza navigazione è fa
 valori di attributi senza `@` di parametri `string` o di componenti esterni al progetto, che non sono codice (REQ-541).
 La misura ha trovato una ricorsione infinita su `@using X = X`, corretta nel blocco 3. Dopo la revisione i valori come
 `@Formato("x", n)` non spezzano più gli attributi che li seguono: «Nessun parametro» è sceso da 134 casi a 4.
+
+## Blocco 4 - utilizzi, 18/12/2026
+
+Windows 11, build Release MSVC, progetto letto in sola lettura (3.304 file elencati). Un nome raro, una classe con 86
+utilizzi, e il nome comune `Id` di una proprietà, che compare 4.563 volte nei file C# e Razor. Tre ripetizioni per
+misura. Nel motore il tempo va dalla richiesta alla fine della ricerca (`navigation-check go ... usages`); nella finestra
+va da Alt+F7 alla tabella completa, con le righe arrivate attraverso gli eventi e disegnate.
+
+| Misura | Motore | Finestra | Riferimento |
+|---|---:|---:|---|
+| Nome raro, 86 utilizzi certi: tabella completa | 10 ms | 33 - 49 ms | REQ-591, entro 1 s |
+| `Id`, 6 utilizzi certi e 1.749 possibili: prime righe | 2 - 5 ms | 149 - 156 ms | REQ-591, entro 0,5 s |
+| `Id`: ricerca completa | 120 - 171 ms | 196 - 230 ms | REQ-591, senza bloccare l'interfaccia |
+
+Nella finestra le prime righe arrivano dopo circa 150 ms perché la tabella si apre solo se la ricerca dura più di 100 ms
+e le righe partono a pacchetti ogni 50 ms. La ricerca gira nel thread della navigazione: durante una ricerca di 3 - 5 secondi
+su un progetto di prova un Ctrl+clic salta in 60 - 121 ms (`tools/e2e/usages.mjs`).

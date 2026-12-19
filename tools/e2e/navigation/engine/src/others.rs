@@ -69,15 +69,13 @@ pub fn run(root: &Path, file: &Path, report: &Path, public_project: bool) {
     let visible = |t: &Target| compiled.is_empty() || compiled.contains(t.path.as_str());
     let mut outside = 0;
     let mut times = vec![];
-    let mut first_rows: f64 = 0.0;
+    let mut first_rows: Vec<f64> = vec![];
     let mut texts: Vec<Option<String>> = vec![None; listed.len()];
     for u in &others.usages {
         let t = Instant::now();
-        let first = std::sync::Mutex::new(None::<f64>);
-        let outcome = idx.usages(&u.path, u.line, u.column, &empty, &|| false, &|_| {
-            first.lock().unwrap().get_or_insert(t.elapsed().as_secs_f64() * 1000.0);
-        });
-        first_rows = first_rows.max(first.into_inner().unwrap().unwrap_or(0.0));
+        let first = crate::FirstRows::new();
+        let outcome = idx.usages(&u.path, u.line, u.column, &empty, &|| false, &|v| first.seen(v));
+        first_rows.extend(first.ms());
         times.push((t.elapsed().as_secs_f64() * 1000.0, occurrences(root, &listed, &u.name, &mut texts)));
         let truth: HashSet<(&str, u32, u32)> = u.expected.iter().map(|p| (p.path.as_str(), p.line, p.column)).collect();
         expected_uses += truth.len();
@@ -145,8 +143,8 @@ pub fn run(root: &Path, file: &Path, report: &Path, public_project: bool) {
     }
     let _ = writeln!(out, "| Utilizzi | Simboli | Usi del compilatore | Trovati tra certi e possibili | Certi giusti |\n|---|---|---|---|---|");
     let _ = writeln!(out, "| Totale | {} | {expected_uses} | {:.1}% | {:.1}% |", others.usages.len(), pc(found, expected_uses), pc(certain_right, certain));
-    let _ = writeln!(out, "\nFuori dal conto: {in_tags} utilizzi nei tag dei componenti, che il compilatore non riporta, e {outside} in file che la soluzione non compila.");
-    let _ = writeln!(out, "\nTempo della ricerca completa: massimo {up_to_thousand:.0} ms per i nomi che compaiono al più 1.000 volte; la ricerca più lunga {slowest:.0} ms, per un nome che compare {times_seen} volte; le prime righe arrivano al più dopo {first_rows:.0} ms.\n");
+    let _ = writeln!(out, "\nFuori dal conto: {in_tags} utilizzi nei tag dei componenti, che il compilatore non riporta, e {outside} in file che la soluzione non compila. I nomi degli elementi di tupla non sono dichiarazioni (REQ-524): lo strumento Roslyn non li sceglie come simboli.");
+    let _ = writeln!(out, "\nTempo della ricerca completa: massimo {up_to_thousand:.0} ms per i nomi che compaiono al più 1.000 volte; la ricerca più lunga {slowest:.0} ms, per un nome che compare {times_seen} volte; {}.\n", crate::first_rows_text(first_rows, "le prime righe arrivano al più dopo"));
     let _ = writeln!(out, "| Gerarchia | Casi | Certi uguali al compilatore | Con un risultato giusto mancante |\n|---|---|---|---|");
     for (i, name) in ["Tipi, Ctrl+U", "Tipi, Ctrl+Alt+B", "Membri, Ctrl+U", "Membri, Ctrl+Alt+B"].iter().enumerate() {
         let c = &counts[i];
@@ -173,7 +171,7 @@ fn brief(l: &Lookup) -> String {
     }
 }
 
-/// Vero se l'utilizzo è il nome di un tag Razor: subito dopo `<` o `</`.
+/// Vero se l'utilizzo è il nome di un tag Razor.
 fn in_tag(root: &Path, lines: &mut HashMap<String, Vec<String>>, t: &Target) -> bool {
     if !(t.path.ends_with(".razor") || t.path.ends_with(".cshtml")) {
         return false;
@@ -181,7 +179,33 @@ fn in_tag(root: &Path, lines: &mut HashMap<String, Vec<String>>, t: &Target) -> 
     let l = lines.entry(t.path.clone()).or_insert_with(|| std::fs::read_to_string(root.join(&t.path)).unwrap_or_default().lines().map(String::from).collect());
     let Some(line) = l.get(t.line as usize - 1) else { return false };
     let before: String = line.encode_utf16().take(t.column as usize - 1).map(|u| char::from_u32(u as u32).unwrap_or(' ')).collect();
-    before.ends_with('<') || before.ends_with("</")
+    tag_before(&before)
+}
+
+/// Vero se il testo prima di un nome apre un tag: `</`, che in C# non compare, o `<` non attaccato a un nome. Nel codice
+/// C# un nome subito dopo `<` è un argomento di tipo, come in `Get<Ordine>()` o `List<Ordine>`: il `<` segue il nome del
+/// generico. Un tag di apertura attaccato a una parola del markup conta come codice: così un risultato sbagliato non
+/// esce mai dal conto.
+fn tag_before(before: &str) -> bool {
+    if before.ends_with("</") {
+        return true;
+    }
+    before.strip_suffix('<').is_some_and(|rest| !rest.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tag_before;
+
+    #[test]
+    fn tags_and_type_arguments() {
+        for tag in ["<", "</", "    <", "@if (x) { <", "@<", "<span>Totale: <", "<div><", "<MudRadio>A</"] {
+            assert!(tag_before(tag), "{tag}");
+        }
+        for code in ["    var x = Get<", "    List<", "    private Task<List<", "    a<", "Name", "    x < "] {
+            assert!(!tag_before(code), "{code}");
+        }
+    }
 }
 
 /// Volte in cui il nome compare come parola intera nei file C# e Razor (REQ-591).

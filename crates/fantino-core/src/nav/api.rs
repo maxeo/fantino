@@ -1,4 +1,5 @@
 //! Comandi di navigazione sull'indice: dichiarazione (REQ-560), con il testo delle schede non salvate (REQ-515).
+use super::build::Cancel;
 use super::ctx::Ctx;
 use super::eval::Hit;
 use super::file::{self, Lang, State};
@@ -14,6 +15,8 @@ use std::collections::HashMap;
 pub type Unsaved = HashMap<String, String>;
 
 pub(crate) const NOT_CODE: &str = "La navigazione vale solo per il codice C# e Razor";
+/// Esito di una richiesta fermata: lo stesso testo dell'app, che l'interfaccia non mostra (REQ-570).
+pub(crate) const CANCELLED: &str = "Richiesta annullata";
 /// Parole chiave contestuali di C#: sono nomi solo dove qualcosa le dichiara (REQ-523).
 const CONTEXTUAL: &[&str] = &[
     "add", "allows", "alias", "and", "args", "ascending", "async", "await", "by", "descending", "dynamic", "equals",
@@ -34,6 +37,11 @@ impl Index {
 
     /// Indice con i file non salvati al posto di quelli su disco; senza differenze è l'indice stesso.
     pub(crate) fn view<'a>(&'a self, unsaved: &Unsaved, current: &str) -> Cow<'a, Index> {
+        self.view_until(unsaved, current, &|| false).expect("senza annullamento la vista si prepara")
+    }
+
+    /// Come `view`; `None` se `cancel` diventa vero mentre si leggono i file non salvati (REQ-570).
+    pub(crate) fn view_until<'a>(&'a self, unsaved: &Unsaved, current: &str, cancel: Cancel) -> Option<Cow<'a, Index>> {
         let navigable = |p: &str| matches!(Lang::of(p), Some(Lang::Cs | Lang::Razor | Lang::Cshtml));
         let mut need: Vec<(String, Result<String, State>)> = vec![];
         for (p, t) in unsaved.iter().filter(|(p, _)| navigable(p)) {
@@ -52,18 +60,21 @@ impl Index {
             }
         }
         if need.is_empty() {
-            return Cow::Borrowed(self);
+            return Some(Cow::Borrowed(self));
         }
         let mut v = self.clone();
         for (p, t) in need {
             let lang = Lang::of(&p).unwrap_or(Lang::Cs);
             match t {
-                Ok(t) => v.insert(&p, (t.len() as u64, 0, file::text_hash(&t)), lang, State::Ok, file::parse(&p, lang, &t)),
+                Ok(t) => v.insert(&p, (t.len() as u64, 0, file::text_hash(&t)), lang, State::Ok, file::parse_until(&p, lang, &t, cancel)?),
                 Err(state) => v.insert(&p, (0, 0, 0), lang, state, file::Parsed::default()),
             }
         }
+        if cancel() {
+            return None;
+        }
         v.link();
-        Cow::Owned(v)
+        Some(Cow::Owned(v))
     }
 
     /// Dichiarazione del nome in riga e colonna (da 1, colonna in unità UTF-16) del file `path` (REQ-511, REQ-560).
@@ -78,6 +89,14 @@ impl Index {
     where
         R: From<Lookup>,
     {
+        self.with_file_until(path, line, column, unsaved, &|| false, f)
+    }
+
+    /// Come `with_file`; se `cancel` diventa vero mentre si legge il file l'esito è `CANCELLED` (REQ-570).
+    pub(crate) fn with_file_until<R>(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, cancel: Cancel, f: impl FnOnce(&Ctx, &Texts, u32) -> R) -> R
+    where
+        R: From<Lookup>,
+    {
         let Some(lang) = Lang::of(path).filter(|l| matches!(l, Lang::Cs | Lang::Razor | Lang::Cshtml)) else { return Lookup::none(NOT_CODE).into() };
         let Some(fi) = self.file(path) else { return Lookup::none(NOT_CODE).into() };
         match self.files[fi as usize].state {
@@ -88,9 +107,9 @@ impl Index {
         let texts = Texts::new(self, unsaved);
         let Some(text) = texts.get(path) else { return Lookup::none("File non leggibile per la navigazione").into() };
         let Some(off) = offset(&text, line, column) else { return Lookup::none(NOT_CODE).into() };
-        let (syntax, info) = file::syntax(path, lang, &text);
+        let Some((syntax, info)) = file::syntax_until(path, lang, &text, cancel) else { return Lookup::none(CANCELLED).into() };
         let r = Resolver::new(self);
-        let cx = Ctx::new(&r, fi, &text, &syntax, info.as_ref());
+        let Some(cx) = Ctx::new(&r, fi, &text, &syntax, info.as_ref(), Some(cancel)).filter(|_| !cancel()) else { return Lookup::none(CANCELLED).into() };
         f(&cx, &texts, off as u32)
     }
 }
@@ -112,7 +131,7 @@ impl Ctx<'_, '_> {
     /// `new(...)` senza tipo: il costruttore del tipo scritto a sinistra; `: this(...)` e `: base(...)`: il
     /// costruttore del tipo o della classe madre (REQ-556).
     fn constructor_keyword(&self, off: u32) -> Option<(At, String, u32)> {
-        let i = self.s.toks.iter().position(|t| (t.is("new") || t.is("this") || t.is("base")) && t.s <= off && off < t.e)?;
+        let i = self.token_near(off, |t| (t.is("new") || t.is("this") || t.is("base")) && t.s <= off && off < t.e)?;
         let t = self.s.toks[i];
         if !self.is(i + 1, "(") || !t.is("new") && (i == 0 || !self.is(i - 1, ":")) {
             return None;
@@ -147,7 +166,7 @@ impl Ctx<'_, '_> {
 
     pub(crate) fn local_target(&self, texts: &Texts, tok: u32, certain: bool) -> Target {
         let r = self.r;
-        let l = self.locals.iter().find(|l| l.tok == tok);
+        let l = self.local_of(tok);
         let kind = l.map_or(Kind::Local, |l| l.kind);
         let t = self.s.toks[tok as usize];
         let path = &r.idx.files[self.file as usize].path;

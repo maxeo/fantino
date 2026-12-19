@@ -108,3 +108,16 @@ fn razor_usages_and_derived() {
     let (l, c) = position(&p.dir, "App/Pagine/BasePagina.cs", "class |BasePagina");
     assert_eq!(super::tests_util::brief(&p.idx.derived("App/Pagine/BasePagina.cs", l, c, &empty, &|| false)), "certo App/Pagine/Home.razor:1 Component");
 }
+
+/// REQ-541: un valore senza virgolette che comincia con `@(` arriva alla parentesi che chiude l'espressione, letta come
+/// C#, anche con spazi, `=>` e una parentesi dentro una stringa; il tag continua dopo.
+#[test]
+fn unquoted_expression_values() {
+    for value in ["@(() => F(count))", "@(()=> F(count))", "@(() => F(\")\", count))"] {
+        let src = format!("<Card OnClick={value} Value=\"x\" />\n@code {{ int count; }}\n");
+        let (s, info) = super::razor::parse(&src, "P", true);
+        let attrs: Vec<&str> = info.tags[0].attrs.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(attrs, ["OnClick", "Value"], "{value}");
+        assert!(s.toks.iter().any(|t| t.t == "count" && (t.s as usize) < src.find("Value").unwrap()), "{value}: count non è codice");
+    }
+}

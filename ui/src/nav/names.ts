@@ -348,7 +348,7 @@ function* attributes(text: string, cursor: Cursor, component: boolean, kind: Kin
   }
 }
 
-/** Valore dell'attributo nel cursore, tra virgolette o fino a uno spazio: restituisce il testo interno. */
+/** Valore dell'attributo nel cursore, con le regole di `value_range` in `razor_attr.rs`: restituisce il testo interno. */
 function value(text: string, cursor: Cursor, kind: Kind): [number, number] {
   const q = text[cursor.at];
   if (q === '"' || q === "'") {
@@ -358,8 +358,11 @@ function value(text: string, cursor: Cursor, kind: Kind): [number, number] {
     return [start, stop];
   }
   const start = cursor.at;
-  let end = start;
-  while (end < text.length && !space(text[end]) && text[end] !== ">") end++;
+  // `@(...)` arriva almeno alla parentesi che chiude l'espressione, letta come C#.
+  const expr = { at: start + 1 };
+  if (text.startsWith("@(", start)) [...transition(text, expr, false, kind)];
+  let end = expr.at > start + 1 ? expr.at : start;
+  while (end < text.length && !space(text[end]) && !(text[end] === ">" && (end === start || text[end - 1] !== "="))) end++;
   if (end > start && text[end - 1] === "/" && text[end] === ">") end--;
   cursor.at = end;
   return [start, end];
@@ -373,6 +376,8 @@ const lastClose = (text: string) => lastCloses.get(text) ?? (lastCloses.size > 8
 function valueEnd(text: string, start: number, q: string): [number, number] {
   const n = text.length;
   const tagAt = (p: number) => text[p] === "<" && (letter(text.charCodeAt(p + 1)) || text[p + 1] === "/");
+  // Il `>` di una freccia `=>`, come in `OnClick="(_) => Salva()"`, non chiude il tag.
+  const closes = (p: number) => text[p] === ">" && text[p - 1] !== "=";
   let depth = 0, i = start, str = "", gt = -1, nl = -1, stringGt = -1, lineStart = false, newLine = false;
   while (i < n) {
     const c = text[i];
@@ -409,12 +414,12 @@ function valueEnd(text: string, start: number, q: string): [number, number] {
       else if (c === ")" || c === "]") depth--;
       else if (c === '"') str = text[i - 1] === "@" ? "@" : '"';
       else if (c === "'") str = "'";
-      else if (c === ">" && gt < 0) gt = i;
+      else if (closes(i) && gt < 0) gt = i;
       i++;
       continue;
     }
     if (c === q) return [i, i + 1];
-    if (c === ">") { gt = i; break; }
+    if (closes(i)) { gt = i; break; }
     if (c === "@" && text[i + 1] === "@") { i += 2; continue; }
     if (c === "@" && text[i + 1] === "(") { depth = 1; i += 2; continue; }
     if (c === "@") {

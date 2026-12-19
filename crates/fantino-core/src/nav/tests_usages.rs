@@ -3,7 +3,9 @@ use super::tests_resolve::base;
 use super::tests_util::{brief, position};
 use super::usages::Usages;
 use std::collections::HashMap;
+use std::time::Duration;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering::Relaxed;
 
 fn listed(u: &Usages) -> Vec<String> {
     u.targets.iter().map(|t| format!("{} {}:{}:{}", if t.certain { "certo" } else { "possibile" }, t.path, t.line, t.column)).collect()
@@ -62,12 +64,19 @@ fn finds_usages() {
 fn progressive_and_unsaved_usages() {
     let p = base();
     let (l, c) = position(&p.dir, "Dati/Ordine.cs", "public decimal |Totale");
-    let arrivate = Mutex::new(0);
-    let u = p.idx.usages("Dati/Ordine.cs", l, c, &HashMap::new(), &|| false, &|v| *arrivate.lock().unwrap() += v.len()).unwrap();
-    assert_eq!(*arrivate.lock().unwrap(), u.targets.len());
-    let stopped = p.idx.usages("Dati/Ordine.cs", l, c, &HashMap::new(), &|| true, &|_| {}).unwrap();
-    assert!(!stopped.complete);
-    assert!(stopped.targets.is_empty());
+    let arrivate = Mutex::new(vec![]);
+    let u = p.idx.usages("Dati/Ordine.cs", l, c, &HashMap::new(), &|| false, &|v| arrivate.lock().unwrap().push(v.len())).unwrap();
+    // Il primo elenco, vuoto, dice che la ricerca nei file è cominciata.
+    let arrivate = arrivate.into_inner().unwrap();
+    assert_eq!(arrivate[0], 0);
+    assert_eq!(arrivate.iter().sum::<usize>(), u.targets.len());
+    // Fermata già nella lettura del file di partenza: nessuna riga, e l'esito che l'interfaccia non mostra.
+    let stopped = p.idx.usages("Dati/Ordine.cs", l, c, &HashMap::new(), &|| true, &|_| {}).unwrap_err();
+    assert_eq!(brief(&stopped), "nessuno: Richiesta annullata");
+    // Fermata dopo il primo elenco: risultati parziali.
+    let begun = std::sync::atomic::AtomicBool::new(false);
+    let partial = p.idx.usages("Dati/Ordine.cs", l, c, &HashMap::new(), &|| begun.load(Relaxed), &|_| begun.store(true, Relaxed)).unwrap();
+    assert!(!partial.complete && partial.targets.is_empty());
     let mut unsaved = HashMap::new();
     unsaved.insert("Web/Nuovo.cs".to_string(), "using Sistema.Dati;\nnamespace Sistema.Web;\nclass Nuovo { decimal M(Ordine o) => o.Totale; }\n".to_string());
     let with_unsaved = p.idx.usages("Dati/Ordine.cs", l, c, &unsaved, &|| false, &|_| {}).unwrap();
@@ -132,4 +141,162 @@ fn nested_interfaces() {
     assert_eq!(brief(&d), "certo Gestori.cs:10 Method");
     let super::result::Lookup::Found { targets, .. } = d else { panic!() };
     assert_eq!(targets[0].column, 48);
+}
+
+/// REQ-570, REQ-531: l'annullamento si controlla in ogni fase, anche dentro un file: lettura dei token, contesto,
+/// raccolta delle occorrenze e loro risoluzione, per i membri e per le variabili locali. In un file con 100.000
+/// occorrenze, per esempio di codice generato, la ricerca si ferma poco dopo che l'annullamento diventa vero, in
+/// qualunque punto della ricerca arrivi: entro un decimo della ricerca intera, o 100 ms se è più breve (vedi `stop_limit`).
+#[test]
+fn cancel_inside_one_file() {
+    let body = "        conto += d.Valore;\n".repeat(100_000);
+    let p = super::tests_util::sample_project(
+        "annullamento",
+        &[
+            ("Dati.cs", "namespace Prova;\npublic class Dati { public int Valore; }\n"),
+            ("Usi.cs", &format!("namespace Prova;\nclass Usi\n{{\n    int Somma(Dati d)\n    {{\n        int conto = 0;\n{body}        return conto;\n    }}\n}}\n")),
+        ],
+    );
+    let empty = HashMap::new();
+    let check = |path: &str, mark: &str| {
+        let (l, c) = position(&p.dir, path, mark);
+        // Prima una ricerca completa, per sapere quanto dura; poi la stessa, annullata a punti diversi del suo tempo:
+        // per la variabile locale i primi cadono nella lettura del file di partenza, per il membro in quella del file
+        // con le occorrenze.
+        // La più breve di due ricerche complete: la prima è più lenta, perché i file non sono ancora in memoria.
+        let mut total = std::time::Duration::MAX;
+        for _ in 0..2 {
+            let t0 = std::time::Instant::now();
+            let all = p.idx.usages(path, l, c, &empty, &|| false, &|_| {}).unwrap();
+            assert!(all.complete && all.targets.len() >= 100_000, "{path}: {} utilizzi", all.targets.len());
+            total = total.min(t0.elapsed());
+        }
+        let mut stopped = 0;
+        for pct in [5, 15, 30, 45, 60, 75, 90] {
+            let at = total * pct / 100;
+            let t0 = std::time::Instant::now();
+            let u = p.idx.usages(path, l, c, &empty, &|| t0.elapsed() >= at, &|_| {});
+            let late = t0.elapsed().saturating_sub(at);
+            assert!(late < stop_limit(total), "{path}: fermata {late:?} dopo l'annullamento al {pct}% di {total:?}");
+            stopped += usize::from(u.is_err() || u.is_ok_and(|u| !u.complete));
+        }
+        assert!(stopped >= 5, "{path}: solo {stopped} ricerche fermate");
+    };
+    check("Dati.cs", "public int |Valore");
+    check("Usi.cs", "int |conto = 0");
+}
+
+/// REQ-570, REQ-515: il testo non salvato di un file grande si rilegge in una vista dell'indice, e anche quella lettura
+/// si ferma con l'annullamento: l'esito è «Richiesta annullata» entro il limite di `stop_limit`.
+#[test]
+fn cancel_while_reading_unsaved_text() {
+    let body = "        conto += 1;\n".repeat(100_000);
+    let text = |extra: &str| format!("class Usi\n{{\n    int Somma()\n    {{\n        int conto = 0;{extra}\n{body}        return conto;\n    }}\n}}\n");
+    let p = super::tests_util::sample_project("non-salvato", &[("Usi.cs", &text(""))]);
+    let unsaved = HashMap::from([("Usi.cs".to_string(), text(" // cambiato"))]);
+    let (l, c) = position(&p.dir, "Usi.cs", "int |conto = 0");
+    // La vista dell'indice legge il file una volta, poi la ricerca lo rilegge: al 10% del tempo si è nella vista.
+    let t0 = std::time::Instant::now();
+    assert!(p.idx.usages("Usi.cs", l, c, &unsaved, &|| false, &|_| {}).unwrap().complete);
+    let total = t0.elapsed();
+    let at = total / 10;
+    let t0 = std::time::Instant::now();
+    let stopped = p.idx.usages("Usi.cs", l, c, &unsaved, &|| t0.elapsed() >= at, &|_| {}).unwrap_err();
+    let late = t0.elapsed().saturating_sub(at);
+    assert_eq!(brief(&stopped), "nessuno: Richiesta annullata");
+    assert!(late < stop_limit(total), "fermata {late:?} dopo l'annullamento al 10% di {total:?}");
+}
+
+/// Ritardo massimo tra l'annullamento e la fine di una ricerca che senza annullamento dura `total`. È proporzionato alla
+/// durata misurata, perché su una macchina lenta, come i runner della CI, anche il tratto tra due controlli dura di più;
+/// senza il controllo dentro il file il ritardo è invece quasi tutta la parte rimasta della ricerca, cioè secondi.
+fn stop_limit(total: Duration) -> Duration {
+    (total / 10).max(Duration::from_millis(100))
+}
+
+/// REQ-570: anche per una variabile locale le righe arrivano man mano, dopo un primo elenco vuoto.
+#[test]
+fn local_rows_arrive_while_searching() {
+    let body = "        conto += 1;\n".repeat(1_000);
+    let p = super::tests_util::sample_project("locali", &[("Usi.cs", &format!("class Usi\n{{\n    int Somma()\n    {{\n        int conto = 0;\n{body}        return conto;\n    }}\n}}\n"))]);
+    let (l, c) = position(&p.dir, "Usi.cs", "int |conto = 0");
+    let arrived = Mutex::new(vec![]);
+    let u = p.idx.usages("Usi.cs", l, c, &HashMap::new(), &|| false, &|v| arrived.lock().unwrap().push(v.len())).unwrap();
+    let arrived = arrived.into_inner().unwrap();
+    assert_eq!(u.targets.len(), 1_001);
+    assert_eq!(arrived[0], 0);
+    assert!(arrived.len() > 10 && arrived[1..].iter().all(|&n| n > 0), "{arrived:?}");
+    assert_eq!(arrived.iter().sum::<usize>(), u.targets.len());
+}
+
+/// Durata della ricerca degli utilizzi dal punto `mark` di `path`, la più breve di tre prove, con `expected` risultati.
+fn search_time(files: &[(String, String)], path: &str, mark: &str, expected: usize) -> Duration {
+    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let p = super::tests_util::sample_project("crescita", &files);
+    let (l, c) = position(&p.dir, path, mark);
+    let once = || {
+        let t0 = std::time::Instant::now();
+        let u = p.idx.usages(path, l, c, &HashMap::new(), &|| false, &|_| {}).unwrap();
+        assert_eq!(u.targets.len(), expected, "{path}");
+        t0.elapsed()
+    };
+    once().min(once()).min(once())
+}
+
+/// REQ-591: con 4 volte le occorrenze la ricerca dura circa 4 volte tanto, non 16 come quando ogni occorrenza scorre
+/// tutte le dichiarazioni, tutti i tag o tutta la riga. Il limite è 10 volte, con margine per una macchina lenta o carica
+/// e sotto le 16 di una crescita quadratica. `files(n)` dà un progetto con `n` utilizzi.
+fn grows_linearly(what: &str, files: impl Fn(usize) -> Vec<(String, String)>, path: &str, mark: &str, n: usize) {
+    let small = search_time(&files(n), path, mark, n);
+    let large = search_time(&files(4 * n), path, mark, 4 * n);
+    assert!(large < small.max(Duration::from_millis(5)) * 10, "{what}: {small:?} con {n} utilizzi, {large:?} con {}", 4 * n);
+}
+
+const DATI: &str = "namespace Prova;\npublic class Dati { public int Valore; }\n";
+
+#[test]
+fn many_methods_grow_linearly() {
+    let files = |n: usize| {
+        let methods: String = (0..n).map(|k| format!("    int M{k}(Dati d) => d.Valore;\n")).collect();
+        vec![("Dati.cs".into(), DATI.into()), ("Metodi.cs".into(), format!("namespace Prova;\nclass Metodi\n{{\n{methods}}}\n"))]
+    };
+    grows_linearly("metodi", files, "Dati.cs", "public int |Valore", 1_500);
+}
+
+#[test]
+fn many_tags_grow_linearly() {
+    let files = |n: usize| {
+        let rows = "<Riga Valore=\"1\" />\n".repeat(n);
+        vec![
+            ("Riga.razor".into(), "@code {\n    [Parameter] public int Valore { get; set; }\n}\n".into()),
+            ("Pagina.razor".into(), format!("@page \"/pagina\"\n{rows}")),
+        ]
+    };
+    grows_linearly("tag", files, "Riga.razor", "public int |Valore", 1_500);
+}
+
+#[test]
+fn many_usages_on_one_line_grow_linearly() {
+    let files = |n: usize| {
+        let line = "conto += d.Valore; ".repeat(n);
+        vec![("Dati.cs".into(), DATI.into()), ("Usi.cs".into(), format!("namespace Prova;\nclass Usi {{ int Somma(Dati d) {{ int conto = 0; {line}return conto; }} }}\n"))]
+    };
+    grows_linearly("stessa riga", files, "Dati.cs", "public int |Valore", 1_500);
+}
+
+/// Con molti utilizzi su una riga lunga, colonna, testo e parte evidenziata sono quelli che si avrebbero leggendo la riga
+/// intera per ognuno (REQ-564).
+#[test]
+fn same_line_columns_and_text() {
+    let line = format!("  int Somma(Dati d) {{ int conto = 0; {}return conto; }}  ", "conto += d.Valore; /* è😀 */ ".repeat(60));
+    let p = super::tests_util::sample_project("riga", &[("Dati.cs", DATI), ("Usi.cs", &format!("namespace Prova;\nclass Usi\n{{\n{line}\n}}\n"))]);
+    let (l, c) = position(&p.dir, "Dati.cs", "public int |Valore");
+    let u = p.idx.usages("Dati.cs", l, c, &HashMap::new(), &|| false, &|_| {}).unwrap();
+    let starts: Vec<usize> = line.match_indices("Valore").map(|(i, _)| i).collect();
+    assert_eq!(u.targets.len(), starts.len());
+    for (t, &at) in u.targets.iter().zip(&starts) {
+        assert_eq!((t.line, t.column, t.len), (4, line[..at].encode_utf16().count() as u32 + 1, 6));
+        let (text, mark) = crate::excerpt::excerpt(&line, Some(at..at + 6));
+        assert_eq!((&t.text, t.mark), (&text, mark), "colonna {}", t.column);
+    }
 }

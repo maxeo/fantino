@@ -121,7 +121,10 @@ impl Scan<'_> {
         }
     }
 
-    /// Valore dell'attributo in `self.pos`: tra virgolette o fino a uno spazio. Restituisce il testo interno.
+    /// Valore dell'attributo in `self.pos`: tra virgolette o fino a uno spazio o a un `>` che chiude il tag. Come tra
+    /// virgolette, il `>` di una freccia `=>` dentro il valore non lo chiude: `OnClick=@(()=>F())`. Un valore che
+    /// comincia con `@(` arriva almeno alla parentesi che chiude l'espressione, letta come C# con stringhe e commenti,
+    /// anche con spazi dentro: `OnClick=@(() => F())`. Restituisce il testo interno.
     fn value_range(&mut self) -> (usize, usize) {
         let r = self.rest();
         if let Some(q) = r.bytes().next().filter(|c| *c == b'"' || *c == b'\'') {
@@ -131,10 +134,30 @@ impl Scan<'_> {
             return (start, end);
         }
         let start = self.pos;
-        let n = r.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(r.len());
+        let b = r.as_bytes();
+        let from = if r.starts_with("@(") { self.paren_end(start + 1) - start } else { 0 };
+        let n = r[from..].char_indices().map(|(i, c)| (from + i, c)).find(|&(i, c)| c.is_whitespace() || c == '>' && (i == 0 || b[i - 1] != b'='));
+        let n = n.map_or(r.len(), |(i, _)| i);
         let n = if r[..n].ends_with('/') && r[n..].starts_with('>') { n - 1 } else { n };
         self.pos += n;
         (start, start + n)
+    }
+
+    /// Byte dopo la parentesi che chiude quella in `open`, letta come C#; la fine del testo se manca.
+    fn paren_end(&self, open: usize) -> usize {
+        let mut l = Lexer::at(self.src, open);
+        let mut depth = 0;
+        while let Some(t) = l.next_tok() {
+            if t.k == K::Punct && t.t == "(" {
+                depth += 1;
+            } else if t.k == K::Punct && t.t == ")" {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        l.pos
     }
 
     /// Codice C# tra `from` e `to`, seguito da `;` sintetico. I commenti `@* *@` non sono codice.
@@ -211,6 +234,8 @@ pub(super) fn value_end(src: &str, start: usize, q: u8, last_close: Option<usize
     let ident_start = |p: usize| src[p..].chars().next().is_some_and(|c| c.is_alphabetic() || c == '_');
     let ident_end = |p: usize| src[p..].find(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(n, |k| p + k);
     let tag_at = |p: usize| b[p] == b'<' && b.get(p + 1).is_some_and(|x| x.is_ascii_alphabetic() || *x == b'/');
+    // Il `>` di una freccia `=>`, come in `OnClick="(_) => Salva()"`, non chiude il tag.
+    let closes = |p: usize| b[p] == b'>' && (p == 0 || b[p - 1] != b'=');
     let (mut depth, mut i, mut s) = (0usize, start, Str::No);
     let (mut gt, mut nl, mut string_gt): (Option<usize>, Option<usize>, Option<usize>) = (None, None, None);
     let (mut line_start, mut new_line) = (false, false);
@@ -273,7 +298,7 @@ pub(super) fn value_end(src: &str, start: usize, q: u8, last_close: Option<usize
                 b')' | b']' => depth -= 1,
                 b'"' => s = if i > 0 && b[i - 1] == b'@' { Str::Verbatim } else { Str::Regular },
                 b'\'' => s = Str::Char,
-                b'>' => {
+                b'>' if closes(i) => {
                     gt.get_or_insert(i);
                 }
                 _ => {}
@@ -284,7 +309,7 @@ pub(super) fn value_end(src: &str, start: usize, q: u8, last_close: Option<usize
         if c == q {
             return (i, i + 1);
         }
-        if c == b'>' {
+        if closes(i) {
             gt.get_or_insert(i);
             break;
         }

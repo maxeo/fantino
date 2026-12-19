@@ -135,11 +135,14 @@ pub(crate) struct Lexer<'a> {
     next_cond: u32,
     /// Con `false` non si riconoscono le direttive: nei file Razor `#` non le apre.
     pub directives: bool,
+    /// Annullamento, controllato ogni `STOP_EVERY` token: quando è vero il lexer non dà più token (REQ-570).
+    pub stop: Option<super::build::Cancel<'a>>,
+    count: u32,
 }
 
 impl<'a> Lexer<'a> {
     pub fn new(src: &'a str) -> Self {
-        Lexer { src, pos: 0, stack: vec![], line_start: true, conds: vec![], next_cond: 0, directives: true }
+        Lexer { src, pos: 0, stack: vec![], line_start: true, conds: vec![], next_cond: 0, directives: true, stop: None, count: 0 }
     }
 
     pub fn at(src: &'a str, pos: usize) -> Self {
@@ -228,6 +231,10 @@ impl<'a> Lexer<'a> {
 
     /// Prossimo token, `None` alla fine del testo.
     pub fn next_tok(&mut self) -> Option<Tok<'a>> {
+        self.count += 1;
+        if self.count % super::build::STOP_EVERY == 0 && self.stop.is_some_and(|stop| stop()) {
+            (self.pos, self.stack) = (self.src.len(), vec![]); // Annullato: il testo finisce qui.
+        }
         if let Some(Frame::Interp { quotes, verbatim, dollars }) = self.in_string() {
             return Some(self.interp_text(quotes, verbatim, dollars));
         }

@@ -35,6 +35,7 @@ mod intern;
 mod lex;
 mod lookup;
 mod members;
+mod nest;
 mod overload;
 mod project;
 mod razor;
