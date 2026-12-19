@@ -233,6 +233,20 @@ Se premi Alt+F7 su un uso con più dichiarazioni possibili, Fantino mostra prima
 
 Su Linux il desktop può riservarsi Ctrl+Alt+F7, per esempio per passare a un altro terminale del sistema, e allora il tasto non arriva a Fantino. In quel caso usa Alt+F7, il menu «Vai» o il clic destro.
 
+### Classe madre e classi derivate
+
+Posiziona il cursore su un tipo o su un membro e premi Ctrl+U per andare a ciò da cui eredita, oppure Ctrl+Alt+B per andare alle classi che ne ereditano. Trovi gli stessi comandi in «Vai > Classe madre» e «Vai > Classi derivate» e nel menu del clic destro, dove agiscono sul nome sotto il mouse. Funzionano anche su un uso del tipo, per esempio `Ordine ordine;`.
+
+- Su un tipo, Ctrl+U porta alla classe madre e alle interfacce scritte dopo `:`, se sono nel progetto. Ctrl+Alt+B porta ai tipi del progetto che ne ereditano, anche attraverso altri tipi.
+- Su un membro con `override`, o che implementa un membro di un'interfaccia, Ctrl+U porta al membro sovrascritto o implementato. Su un membro `virtual`, `abstract` o di un'interfaccia, Ctrl+Alt+B porta agli override e alle implementazioni.
+- Con un solo risultato Fantino apre subito il file. Con più risultati si apre una tabella, per esempio «Tipi da cui eredita Ordine», «Membri base di Salva» o «Derivate di Documento», con le derivate dirette prima delle indirette. Funziona come la tabella delle dichiarazioni.
+- Se Fantino non è sicuro di quale tipo sia scritto, per esempio perché lo stesso nome esiste in due namespace importati, i risultati stanno nel gruppo «Possibili».
+- Se non c'è niente da mostrare, la barra di stato lo dice, per esempio «Documento eredita solo da tipi fuori dal progetto: ComponentBase» o «Nessuna classe derivata da Ordine nel progetto».
+
+Nei file Razor `@inherits` vale come classe madre del componente e `@implements` come un'interfaccia: Ctrl+U sul tag di un componente, per esempio `<Scheda>`, mostra da cosa eredita, e Ctrl+Alt+B su una classe porta anche ai componenti `.razor` che la indicano con `@inherits`.
+
+Su Linux il desktop può riservarsi Ctrl+Alt+B. In quel caso usa il menu «Vai» o il clic destro.
+
 ### Tornare alle posizioni visitate
 
 Usa «Vai > Indietro» e «Vai > Avanti», i due tasti laterali del mouse oppure Ctrl+Alt+freccia sinistra e destra. Le posizioni si conservano separatamente per ogni progetto aperto. Su alcuni desktop Linux le combinazioni con Ctrl+Alt+frecce cambiano area di lavoro. In quel caso usa il menu o il mouse.
@@ -656,6 +670,8 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+Shift+N | Cerca un file per nome |
 | Ctrl+clic, Ctrl+B | Vai alla dichiarazione del nome, nei file C# e Razor; sulla dichiarazione, trova gli utilizzi |
 | Alt+F7, Ctrl+Alt+F7 | Trova gli utilizzi del nome, nei file C# e Razor |
+| Ctrl+U | Vai alla classe madre o al membro sovrascritto, nei file C# e Razor |
+| Ctrl+Alt+B | Vai alle classi derivate o agli override, nei file C# e Razor |
 | Ctrl+Alt+freccia sinistra e destra | Torna alla posizione visitata precedente o vai alla successiva |
 | Ctrl+F | Cerca nel file |
 | Ctrl+R | Cerca e sostituisci nel file |

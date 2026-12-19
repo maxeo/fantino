@@ -275,19 +275,21 @@ impl<'i> Resolver<'i> {
             }
             return Ty::Types(f.cands, f.certain);
         }
-        let qual: Vec<&str> = t.qualifier.iter().map(|q| q.0.as_str()).collect();
+        let qual: Vec<(&str, usize)> = t.qualifier.iter().map(|q| (q.0.as_str(), q.1)).collect();
         let f = self.qualified_type(&qual, &t.name, t.arity(), scope);
         if f.is_empty() { Ty::External(t.name) } else { Ty::Types(f.cands, f.certain) }
     }
 
-    /// `A.B.Nome`: `A.B` è un namespace (anche relativo al namespace corrente o un alias) o un tipo.
-    pub fn qualified_type(&self, qual: &[&str], name: &str, arity: usize, scope: &Scope) -> Found {
+    /// `A.B.Nome`: `A.B` è un namespace (anche relativo al namespace corrente o un alias) o un tipo. Ogni parte porta
+    /// il suo numero di parametri di tipo: in `Esterno<int>.Base` la prima parte è un tipo generico.
+    pub fn qualified_type(&self, qual: &[(&str, usize)], name: &str, arity: usize, scope: &Scope) -> Found {
         self.qualified_step(qual, name, arity, scope, || self.qualified_or_simple(qual, scope))
     }
 
     /// Un passo di `qualified_type`: `outer` dà i tipi di `qual`, se servono per un tipo annidato.
-    fn qualified_step(&self, qual: &[&str], name: &str, arity: usize, scope: &Scope, outer: impl FnOnce() -> Found) -> Found {
-        let joined = qual.join(".");
+    fn qualified_step(&self, qual: &[(&str, usize)], name: &str, arity: usize, scope: &Scope, outer: impl FnOnce() -> Found) -> Found {
+        let names: Vec<&str> = qual.iter().map(|q| q.0).collect();
+        let joined = names.join(".");
         let all = self.types_named(name, Some(arity));
         let usings = self.usings(scope.file);
         let mut prefixes: Vec<String> = vec![joined.clone()];
@@ -297,13 +299,15 @@ impl<'i> Resolver<'i> {
             ns = ns.rsplit_once('.').map_or("", |x| x.0);
         }
         // Alias come prima parte: `Alias.Nome`, salvo nella parte destra di un altro alias.
-        let aliases = usings.iter().filter(|u| !self.in_alias.get() && u.kind == UsingKind::Alias && self.s(u.alias) == qual[0]);
+        let aliases = usings.iter().filter(|u| !self.in_alias.get() && u.kind == UsingKind::Alias && self.s(u.alias) == names[0]);
         for u in aliases {
-            let rest = qual[1..].join(".");
+            let rest = names[1..].join(".");
             let target = self.s(u.target);
             prefixes.push(if rest.is_empty() { target.to_string() } else { format!("{target}.{rest}") });
         }
-        for p in &prefixes {
+        // Una parte con parametri di tipo (`Esterno<int>.Base`) è un tipo: il qualificatore non è un namespace.
+        let generic = qual.iter().any(|q| q.1 > 0);
+        for p in prefixes.iter().filter(|_| !generic) {
             let c: Vec<D> = all.iter().copied().filter(|&d| self.decl(d).parent == NONE && self.s(self.decl(d).ns) == p).collect();
             if !c.is_empty() {
                 return self.group(c, scope.file);
@@ -321,12 +325,12 @@ impl<'i> Resolver<'i> {
     }
 
     /// Tipi di `A.B.C`, dal primo nome in avanti, senza ricorsione: un alias può avere migliaia di parti.
-    fn qualified_or_simple(&self, qual: &[&str], scope: &Scope) -> Found {
-        let Some(first) = qual.first() else { return Found::default() };
-        let mut found = self.find_types(first, 0, scope);
+    fn qualified_or_simple(&self, qual: &[(&str, usize)], scope: &Scope) -> Found {
+        let Some(&(first, first_arity)) = qual.first() else { return Found::default() };
+        let mut found = self.find_types(first, first_arity, scope);
         for k in 1..qual.len() {
             let prev = std::mem::take(&mut found);
-            found = self.qualified_step(&qual[..k], qual[k], 0, scope, || prev);
+            found = self.qualified_step(&qual[..k], qual[k].0, qual[k].1, scope, || prev);
         }
         found
     }

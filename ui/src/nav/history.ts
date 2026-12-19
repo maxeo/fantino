@@ -24,6 +24,16 @@ export class VisitedPositions {
     if (project) this.remember(project.path, position(view, path, head));
   }
 
+  /** Posizione da ricordare più tardi con `add`, per esempio la partenza di un salto che può ancora essere annullato. */
+  place(path: string, view: EditorView, head?: number): Place {
+    return position(view, path, head);
+  }
+
+  add(place: Place): void {
+    const project = this.project();
+    if (project) this.remember(project.path, place);
+  }
+
   /** Aggiorna la posizione corrente senza cancellare le successive, prima di Indietro e Avanti (REQ-575, REQ-576). */
   update(path: string, view: EditorView): void {
     const project = this.project();

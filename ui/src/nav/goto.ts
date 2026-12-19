@@ -9,7 +9,7 @@ import { setTextLeadingItems } from "../menu/clipboard";
 import type { MenuItem } from "../menu/context";
 import { nameAt, type Kind } from "./names";
 import { showResults, type Lookup, type Target } from "./results";
-import { RowSet, usagesOutcome } from "./rows";
+import { hierarchyTitle, RowSet, usagesOutcome } from "./rows";
 import { UsageRows, type Usages } from "./usages";
 import "./nav.css";
 
@@ -114,6 +114,13 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     void invoke("nav_cancel", { id: ++serial });
   }
 
+  /** Ferma la richiesta `id` se è ancora quella in attesa, per esempio la ricerca la cui tabella si chiude. */
+  function stop(id: number) {
+    if (!pending || serial !== id) return;
+    done();
+    void invoke("nav_cancel", { id: ++serial });
+  }
+
   function hover(e: MouseEvent | undefined, ctrl = e?.ctrlKey) {
     const view = ctrl && e ? viewAt(e.target) : undefined;
     const name = view && e && view.state.facet(source) && mouseName(view, e);
@@ -172,18 +179,35 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     showResults(s.preview ?? document.body, s.view.coordsAtPos(s.name.from, 1) ?? s.view.contentDOM.getBoundingClientRect(), title,
       rows instanceof RowSet ? rows : RowSet.of(rows), pick, closed);
 
-  /** Salto con le posizioni visitate di partenza e di arrivo (REQ-516, REQ-574). */
+  /**
+   * Salto con le posizioni visitate di partenza e di arrivo (REQ-516, REQ-574). Il salto resta una richiesta in attesa
+   * finché la scheda di arrivo non è attiva: un altro comando, Esc o un clic nel testo durante la lettura del file lo
+   * annullano, e il file letto non apre più la sua scheda (REQ-531).
+   */
   async function jump(s: Start, target: Target, note?: string) {
-    const id = serial;
+    // Una ricerca degli utilizzi ancora in corso si ferma. Il salto ha un numero suo: la tabella che si chiude ferma
+    // solo la sua ricerca, non il salto.
+    stop(serial);
+    const id = ++serial;
+    const valid = () => id === serial;
+    pending = true;
+    // La partenza si prende subito, ma si ricorda, e l'anteprima della ricerca si chiude, solo a salto avvenuto: un
+    // salto annullato non tocca le posizioni «Avanti» né la ricerca (REQ-575).
+    const from = files.visited.place(s.path, s.view, s.at);
     try {
-      files.visited.record(s.path, s.view, s.at);
-      if (s.preview) closeSearch();
-      await files.open(target.path, target, undefined, undefined, true);
-      if (id !== serial || files.active?.kind !== "file" || files.active.path !== target.path || !files.view) return;
+      await files.open(target.path, target, undefined, undefined, true, valid);
+      if (!valid() || files.active?.kind !== "file" || files.active.path !== target.path || !files.view) return;
+      if (s.preview) {
+        closeSearch();
+        files.view.focus();
+      }
+      files.visited.add(from);
       files.visited.record(target.path, files.view);
       if (note) status(note);
     } catch (e) {
-      if (id === serial) status(String(e));
+      if (valid()) status(String(e));
+    } finally {
+      if (valid()) pending = false;
     }
   }
 
@@ -202,6 +226,29 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
       const note = (t: Target) => t.certain ? undefined : "Risultato possibile: " + (t.reason ?? result.reason ?? "più dichiarazioni compatibili");
       if (result.targets.length === 1) await jump(s, result.targets[0], note(result.targets[0]));
       else if (result.targets.length) table(s, `Dichiarazioni di ${result.name}`, result.targets, (t) => void jump(s, t, note(t)));
+    } catch (e) {
+      if (id === serial) { done(); status(String(e)); }
+    }
+  }
+
+  /**
+   * Ctrl+U (`down` falso) e Ctrl+Alt+B (REQ-571 - REQ-573): un solo risultato salta, più risultati aprono la tabella,
+   * con i possibili nel gruppo «Possibili». Una risposta annullata, superata o sul testo di prima non fa nulla.
+   */
+  async function hierarchy(view: EditorView | undefined, down: boolean, pos?: number) {
+    const s = begin(view, pos);
+    if (!s) return;
+    const id = request();
+    try {
+      const result = await invoke<Lookup | null>("nav_hierarchy", { id, root: s.root, at: position(s), unsaved: s.unsaved, down });
+      if (id !== serial) return;
+      done();
+      if (!result || !same(s)) return;
+      if (result.type === "none") return void (result.message !== CANCELLED && status(result.message));
+      if (result.type !== "found" || !result.targets.length) return;
+      const note = (t: Target) => t.certain ? undefined : "Risultato possibile: " + (t.reason ?? result.reason ?? "più tipi compatibili");
+      if (result.targets.length === 1) await jump(s, result.targets[0], note(result.targets[0]));
+      else table(s, hierarchyTitle(result.name, down, result.targets[0].kind), result.targets, (t) => void jump(s, t, note(t)));
     } catch (e) {
       if (id === serial) { done(); status(String(e)); }
     }
@@ -226,7 +273,8 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     const rows: UsageRows = new UsageRows(id, name, (title, set) => !same(s) ? undefined : table(s, title, set, (t) => void jump(s, t), () => {
       if (usages !== rows) return;
       usages = undefined;
-      cancel();
+      // Chiusa con un clic fuori o con un salto: si ferma la ricerca, non il salto che intanto è partito.
+      stop(id);
     }), () => !same(s));
     usages?.close();
     usages = rows;
@@ -289,6 +337,8 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     return [
       { label: "Vai alla dichiarazione", keys: "Ctrl+B", disabled: !name, run: () => void go(view, name?.from) },
       { label: "Trova utilizzi", keys: "Alt+F7", disabled: !name, run: () => findAt(view, name?.from) },
+      { label: "Classe madre", keys: "Ctrl+U", disabled: !name, run: () => void hierarchy(view, false, name?.from) },
+      { label: "Classi derivate", keys: "Ctrl+Alt+B", disabled: !name, run: () => void hierarchy(view, true, name?.from) },
     ];
   });
 
@@ -320,10 +370,14 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     if (!e.ctrlKey || e.shiftKey || e.metaKey || document.body.inert) return;
     if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !document.querySelector("dialog[open]")) {
       move(e.key === "ArrowLeft" ? -1 : 1);
-    } else if (!e.altKey && e.code === "KeyB") {
+    } else if (e.code === "KeyB" || (!e.altKey && e.code === "KeyU")) {
+      // Ctrl+B, Ctrl+U e Ctrl+Alt+B, riconosciuti dalla posizione del tasto: su X11 Ctrl+Alt+<tasto> può arrivare con un
+      // `key` diverso. Ctrl+U non annulla la selezione di CodeMirror, nemmeno fuori dal codice C# (REQ-513).
       const view = viewAt(e.target);
       if (!view && document.querySelector("dialog[open], :popover-open")) return;
-      void go(view);
+      if (e.code === "KeyU") void hierarchy(view, false);
+      else if (e.altKey) void hierarchy(view, true);
+      else void go(view);
     } else return;
     e.preventDefault();
     e.stopPropagation();
@@ -416,6 +470,8 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
       return [
         { label: "Dichiarazione o utilizzi", keys: "Ctrl+B", disabled: !enabled, run: () => void go(view) },
         { label: "Trova utilizzi", keys: "Alt+F7", disabled: !enabled, run: () => findAt(view) },
+        { label: "Classe madre", keys: "Ctrl+U", disabled: !enabled, run: () => void hierarchy(view, false) },
+        { label: "Classi derivate", keys: "Ctrl+Alt+B", disabled: !enabled, run: () => void hierarchy(view, true) },
         { label: "Indietro", keys: "Ctrl+Alt+←", separator: true, disabled: !files.visited.canMove(-1), run: () => move(-1) },
         { label: "Avanti", keys: "Ctrl+Alt+→", disabled: !files.visited.canMove(1), run: () => move(1) },
       ];

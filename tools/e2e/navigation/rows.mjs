@@ -2,7 +2,7 @@
 // Node importa il file TypeScript togliendo i tipi.
 import assert from "node:assert/strict";
 
-const { RowSet, LIMIT, usageOrder, usagesOutcome } = await import(new URL("../../../ui/src/nav/rows.ts", import.meta.url).href);
+const { RowSet, LIMIT, usageOrder, usagesOutcome, hierarchyTitle } = await import(new URL("../../../ui/src/nav/rows.ts", import.meta.url).href);
 
 const row = (i, certain = true) => ({
   path: `Dir/File${String(i % 97).padStart(3, "0")}.cs`, line: 1 + Math.floor(i / 97), column: 5, len: 4,
@@ -104,5 +104,12 @@ assert.equal(usagesOutcome({ certain: 0, possible: 0, complete: true }, false, f
 assert.equal(usagesOutcome({ certain: 4, possible: 1, complete: false }, false, true, true), "close");
 assert.equal(usagesOutcome({ certain: 4, possible: 1, complete: true }, true, true, true), "close");
 assert.equal(usagesOutcome(one, true, false, true), "close");
+
+// REQ-571, REQ-572: titolo della tabella di Ctrl+U e Ctrl+Alt+B dal genere dei risultati.
+assert.equal(hierarchyTitle("Ordine", false, "class"), "Tipi da cui eredita Ordine");
+assert.equal(hierarchyTitle("Home", false, "component"), "Tipi da cui eredita Home");
+assert.equal(hierarchyTitle("Salva", false, "method"), "Membri base di Salva");
+assert.equal(hierarchyTitle("Salva", true, "method"), "Derivate di Salva");
+assert.equal(hierarchyTitle("Documento", true, "class"), "Derivate di Documento");
 
 console.log(`Righe della tabella: tutte le verifiche riuscite (3.000 righe in 300 pacchetti in ${elapsed.toFixed(1)} ms)`);

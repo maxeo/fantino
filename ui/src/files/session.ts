@@ -102,8 +102,8 @@ export class Files {
     void this.checkGone();
   }
 
-  /** Apre un file del progetto attivo, o ne attiva la scheda. */
-  async open(path: string, line?: number | TextPosition, endLine?: number, back?: Closed, replay = false): Promise<void> {
+  /** Apre un file o ne attiva la scheda (con `valid`, letta prima); con `valid` falso dopo un'attesa si ferma (REQ-531). */
+  async open(path: string, line?: number | TextPosition, endLine?: number, back?: Closed, replay = false, valid?: () => boolean): Promise<void> {
     const s = this.s;
     if (!s || this.missing) return;
     const visit = this.visit;
@@ -114,7 +114,7 @@ export class Files {
     if (!t) {
       // Il confronto può avere già il testo di questo file, anche non salvato.
       const n = this.opened(s.project.root, path) ?? newFile(s.project.root, path);
-      if (!n.loaded && !(await loadTab(n, this.on.status)) || visit !== this.visit) return;
+      if (!n.loaded && !(await loadTab(n, this.on.status)) || visit !== this.visit || valid?.() === false) return;
       t = find() ?? n;
       if (t === n) {
         s.tabs.splice(back?.at ?? s.tabs.length, 0, n);
@@ -123,14 +123,11 @@ export class Files {
         // Il file può essersi accorciato: allora il cursore riparte dall'inizio.
         if (n.stash && back?.selection?.ranges.every((r) => r.to <= n.stash!.doc.length)) n.stash.selection = back.selection;
       }
-      if (request !== this.request) {
-        this.draw();
-        this.persist();
-        return;
-      }
+      if (request !== this.request) return void (this.draw(), this.persist());
     }
-    await this.activate(t, line, endLine, false, replay);
-    if (this.s !== s || this.mounted !== t) return;
+    if (t.kind === "file" && !t.loaded && valid) await this.loadOnce(t);
+    if (valid?.() !== false) await this.activate(t, line, endLine, false, replay, valid);
+    if (this.s !== s || this.mounted !== t || valid?.() === false) return;
     this.on.status(`Aperto in ${Math.round(performance.now() - started)} ms`);
     this.editor.focus();
   }
@@ -153,14 +150,14 @@ export class Files {
     if (this.mounted === t && t.change === change && t.commit === commit) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
   }
 
-  async activate(t: Tab, line?: number | TextPosition, endLine?: number, restoring = false, replay = false): Promise<void> {
+  async activate(t: Tab, line?: number | TextPosition, endLine?: number, restoring = false, replay = false, valid?: () => boolean): Promise<void> {
     const s = this.s;
     if (!s || !s.tabs.includes(t)) return;
     const request = ++this.request;
     this.wanted = t;
     if (this.mounted === t) {
       this.draw();
-      if (line) {
+      if (line && valid?.() !== false) {
         if (!replay) this.remember();
         this.editor.goTo(line, endLine);
         if (!replay) this.remember();
@@ -187,7 +184,7 @@ export class Files {
       this.mounted = t;
       const checked = this.saver.check(t);
       if (typeof line === "object") await checked;
-      if (request !== this.request || this.mounted !== t) return;
+      if (request !== this.request || this.mounted !== t || valid?.() === false) return;
       if (line) this.editor.goTo(line, endLine);
     } else if (!(await this.diff.show(t)) || this.wanted !== t) return;
     this.draw();

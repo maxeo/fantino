@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Components;
 
 namespace Sample.Web.Components;
 
-public interface IThing { void Touch(); }
+public interface IThing { void Touch(); } // derivate Touch: certo Web/Components/Grid.razor:14:17, Web/Pages/Family.razor:9:17
 
 public class BaseInput : ComponentBase
 {

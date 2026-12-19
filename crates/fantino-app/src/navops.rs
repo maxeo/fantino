@@ -1,6 +1,7 @@
 //! L'indice e le richieste di navigazione vivono nello stesso thread di fondo. La ricerca degli utilizzi gira lì e manda
 //! le righe a pacchetti con l'evento `nav-usages`; si ferma dopo il file in corso quando arriva un altro comando, con
-//! Esc o cambiando progetto (REQ-531, REQ-570).
+//! Esc o cambiando progetto (REQ-531, REQ-570). Classe madre e derivate passano dalla stessa richiesta numerata e si
+//! fermano allo stesso modo (REQ-571, REQ-572).
 use fantino_core::{files, nav::{self, Index, Lookup, Target, Throttle, Unsaved, Usages}};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -51,16 +52,18 @@ struct Query {
     reply: Reply,
 }
 
-/// Dove arriva la risposta: Ctrl+clic e Ctrl+B (REQ-560) o la ricerca degli utilizzi (REQ-567).
+/// Dove arriva la risposta: Ctrl+clic e Ctrl+B (REQ-560), la ricerca degli utilizzi (REQ-567), Ctrl+U o, con
+/// `true`, Ctrl+Alt+B (REQ-571, REQ-572).
 enum Reply {
     Declaration(mpsc::Sender<Lookup>),
     Usages(mpsc::Sender<Result<Usages, Lookup>>),
+    Hierarchy(bool, mpsc::Sender<Lookup>),
 }
 
 impl Reply {
     fn fail(self, message: &str) {
         match self {
-            Reply::Declaration(tx) => drop(tx.send(Lookup::none(message))),
+            Reply::Declaration(tx) | Reply::Hierarchy(_, tx) => drop(tx.send(Lookup::none(message))),
             Reply::Usages(tx) => drop(tx.send(Err(Lookup::none(message)))),
         }
     }
@@ -207,6 +210,14 @@ pub async fn nav_usages(
     app: State<'_, super::App>, nav: State<'_, Navigation>, root: PathBuf, id: u64, at: Position, unsaved: Unsaved,
 ) -> Result<Option<Result<Usages, Lookup>>, String> {
     ask(&app, &nav, root, id, at, unsaved, Reply::Usages).await
+}
+
+/// Ctrl+U (`down` falso) e Ctrl+Alt+B (`down` vero) sul nome in `at` (REQ-571 - REQ-573).
+#[tauri::command]
+pub async fn nav_hierarchy(
+    app: State<'_, super::App>, nav: State<'_, Navigation>, root: PathBuf, id: u64, at: Position, unsaved: Unsaved, down: bool,
+) -> Result<Option<Lookup>, String> {
+    ask(&app, &nav, root, id, at, unsaved, |tx| Reply::Hierarchy(down, tx)).await
 }
 
 /// Mette la richiesta nello slot, al posto di quella in attesa, e aspetta la risposta.
@@ -358,6 +369,15 @@ impl Project {
                     index.usages(&at.path, at.line, at.column, &unsaved, &stop, &|v| rows.add(v))
                 }));
                 let _ = tx.send(found.unwrap_or_else(|_| Err(Lookup::none(FAILED))));
+            }
+            Reply::Hierarchy(down, tx) => {
+                let stop = || latest.load(Relaxed) != id || current.load(Relaxed) != self.epoch;
+                let found = panic::catch_unwind(AssertUnwindSafe(|| {
+                    if down { index.derived(&at.path, at.line, at.column, &unsaved, &stop) } else { index.bases(&at.path, at.line, at.column, &unsaved, &stop) }
+                }));
+                // Una risposta fermata a metà non vale: l'interfaccia non mostra la risposta annullata.
+                let found = if stop() { Lookup::none(CANCELLED) } else { found.unwrap_or_else(|_| Lookup::none(FAILED)) };
+                let _ = tx.send(found);
             }
         }
     }
