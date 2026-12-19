@@ -3,6 +3,7 @@
 //! breakpoint (REQ-366). L'output dell'app arriva come messaggi DAP; quelli per il debugger, come `Debug.WriteLine`,
 //! hanno in più il file da cui sono scritti.
 use super::start::Program;
+use crate::process::{LONG_LINE, Splitter};
 use serde_json::{Map, Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -48,17 +49,34 @@ pub fn launch(p: &Program) -> Value {
     })
 }
 
-/// Divide in messaggi i byte che arrivano dal debugger: intestazione con `Content-Length`, riga vuota e JSON.
+/// Byte al massimo dell'intestazione di un messaggio.
+const MAX_HEAD: usize = 1024;
+/// Byte al massimo del testo di un messaggio: oltre, il debugger non si può più seguire.
+pub const MAX_BODY: usize = 64 << 20;
+
+/// Divide in messaggi i byte che arrivano dal debugger: intestazione con `Content-Length`, riga vuota e JSON. Con
+/// un'intestazione o una lunghezza oltre i limiti il canale non si legge più: `broken` dice perché.
 #[derive(Default)]
 pub struct Framer {
     buf: Vec<u8>,
+    pub broken: Option<String>,
 }
 
 impl Framer {
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Value> {
-        self.buf.extend_from_slice(bytes);
         let mut found = Vec::new();
-        while let Some(end) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") {
+        if self.broken.is_some() {
+            return found;
+        }
+        self.buf.extend_from_slice(bytes);
+        loop {
+            let head = &self.buf[..self.buf.len().min(MAX_HEAD + 4)];
+            let Some(end) = head.windows(4).position(|w| w == b"\r\n\r\n") else {
+                if self.buf.len() > MAX_HEAD + 4 {
+                    self.fail("intestazione troppo lunga");
+                }
+                break;
+            };
             let head = String::from_utf8_lossy(&self.buf[..end]);
             let length = head.lines().find_map(|l| l.trim().strip_prefix("Content-Length:")).and_then(|n| n.trim().parse::<usize>().ok());
             let Some(length) = length else {
@@ -66,18 +84,29 @@ impl Framer {
                 self.buf.drain(..end + 4);
                 continue;
             };
-            if self.buf.len() < end + 4 + length {
+            if length > MAX_BODY {
+                self.fail("messaggio troppo lungo");
                 break;
             }
-            let body = &self.buf[end + 4..end + 4 + length];
+            // Con la lunghezza entro il limite la somma non può traboccare.
+            let total = end + 4 + length;
+            if self.buf.len() < total {
+                break;
+            }
+            let body = &self.buf[end + 4..total];
             // L'output dell'app può contenere byte che non sono UTF-8.
             let value = serde_json::from_slice(body).or_else(|_| serde_json::from_str(&String::from_utf8_lossy(body)));
             if let Ok(value) = value {
                 found.push(value);
             }
-            self.buf.drain(..end + 4 + length);
+            self.buf.drain(..total);
         }
         found
+    }
+
+    fn fail(&mut self, why: &str) {
+        self.broken = Some(format!("protocollo del debugger non valido: {why}"));
+        self.buf = Vec::new();
     }
 }
 
@@ -173,8 +202,23 @@ pub fn exception(body: &Value) -> Exception {
             text.push("   --- Fine della traccia dello stack dell'eccezione interna ---".into());
         }
     }
-    let stack = stack(outer).into_iter().map(|l| l.trim().to_string()).collect();
-    Exception { title, stack, text }
+    // Nell'output il testo passa da `Splitter` come le righe dell'app: un messaggio enorme arriva a pezzi.
+    let mut lines = Vec::new();
+    let mut parts = Splitter::default();
+    for line in text {
+        parts.push(line.as_bytes(), |l| lines.push(l.to_string()));
+        parts.push(b"\n", |l| lines.push(l.to_string()));
+    }
+    let stack = stack(outer).into_iter().map(|l| short(l.trim())).collect();
+    Exception { title: short(&title), stack, text: lines }
+}
+
+/// Testo per la barra (REQ-367): al massimo `LONG_LINE` caratteri, poi «…».
+pub fn short(text: &str) -> String {
+    match text.char_indices().nth(LONG_LINE) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
 }
 
 /// Perché l'app è ferma nel debugger senza un'eccezione (REQ-369).

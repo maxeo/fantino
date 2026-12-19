@@ -17,6 +17,7 @@ export interface RunPanelEvents {
 }
 
 const OPEN = "avvio-aperto";
+type Pending = { batch: Batch } | { halt: HaltEvent } | { end: number };
 const ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4.5 2.8v10.4l8.3-5.2z"/></svg>';
 
 export class RunPanel {
@@ -31,8 +32,10 @@ export class RunPanel {
   private run = 0;
   private end = 0;
   private asked = 0;
-  /** Pacchetti arrivati mentre si carica lo stato del progetto. */
-  private queue?: Batch[];
+  /** Numero dell'ultimo cambio della pausa mostrato. */
+  private haltSeq = 0;
+  /** Pacchetti, pause e fini arrivati mentre si carica lo stato del progetto, nell'ordine. */
+  private queue?: Pending[];
   /** Nel progetto c'è stato un avvio. */
   private started = false;
 
@@ -109,50 +112,73 @@ export class RunPanel {
     this.output.find();
   }
 
-  /** Progetto attivo: si mostra l'output della sua app (REQ-328). */
+  /** Progetto attivo: si mostra l'output della sua app (REQ-328), poi la pausa nel debugger, se c'è, e quello che è
+   * arrivato nel frattempo. */
   async enter(project: string | undefined, root: string | undefined): Promise<void> {
     this.project = project;
     this.root = root;
     const asked = ++this.asked;
-    this.run = this.end = 0;
+    this.run = this.end = this.haltSeq = 0;
     this.started = false;
     this.output.set([], 0);
     this.haltBar.show(null);
     this.paint();
     if (!project) return void (this.queue = undefined);
     this.queue = [];
-    let s = await runState(project, 0).catch(() => undefined);
-    if (asked !== this.asked) return;
-    const started = !!s && (!!s.app || s.run > 0);
-    const run = s?.run;
-    if (s?.halt) this.haltBar.show(s.halt);
-    while (s && asked === this.asked && s.run === run) {
+    const first = await runState(project, 0).catch(() => undefined);
+    let s = first;
+    while (s && asked === this.asked && s.run === first?.run) {
       this.apply({ project, run: s.run, lines: s.lines, reset: false });
       if (!s.more) break;
       s = await runState(project, this.end).catch(() => undefined);
     }
     if (asked !== this.asked) return;
-    this.started = started;
+    // Il primo pacchetto fissa il numero dell'avvio: solo dopo vale la pausa dello stato letto.
+    if (first && first.run === this.run) this.showHalt(first.halt_seq, first.halt);
+    this.started = !!first && (!!first.app || first.run > 0);
     const queued = this.queue ?? [];
     this.queue = undefined;
-    for (const b of queued) this.apply(b);
+    for (const q of queued) {
+      if ("batch" in q) this.apply(q.batch);
+      else if ("halt" in q) this.applyHalt(q.halt);
+      else this.applyEnd(q.end);
+    }
     this.paint();
   }
 
   batch(b: Batch): void {
     if (b.project !== this.project) return;
-    if (this.queue) this.queue.push(b);
+    if (this.queue) this.queue.push({ batch: b });
     else this.apply(b);
   }
 
   /** L'app si è fermata nel debugger o è ripartita (REQ-367, REQ-369). */
   halt(e: HaltEvent): void {
-    if (e.project === this.project && e.run >= this.run) this.haltBar.show(e.halt);
+    if (e.project !== this.project) return;
+    if (this.queue) this.queue.push({ halt: e });
+    else this.applyHalt(e);
   }
 
-  /** L'app del progetto è terminata: la barra sparisce. */
-  ended(project: string): void {
-    if (project === this.project) this.haltBar.show(null);
+  /** L'app dell'avvio `run` del progetto è terminata: la barra sparisce. */
+  ended(project: string, run: number): void {
+    if (project !== this.project) return;
+    if (this.queue) this.queue.push({ end: run });
+    else this.applyEnd(run);
+  }
+
+  private applyHalt(e: HaltEvent): void {
+    if (e.run >= this.run) this.showHalt(e.seq, e.halt);
+  }
+
+  private applyEnd(run: number): void {
+    if (run >= this.run) this.haltBar.show(null);
+  }
+
+  /** Mostra la pausa numero `seq`, se è più recente di quella mostrata. */
+  private showHalt(seq: number, halt: HaltEvent["halt"]): void {
+    if (seq <= this.haltSeq) return;
+    this.haltSeq = seq;
+    this.haltBar.show(halt);
   }
 
   private apply(b: Batch): void {

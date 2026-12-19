@@ -128,3 +128,34 @@ fn projects_the_debugger_does_not_start() {
     assert_eq!(debug_block(&p, "net48"), Some("Il debugger incluso non supporta .NET Framework: usa Avvia"));
     assert_eq!(debug_block(&p, ""), None);
 }
+
+/// Lunghezze fuori misura non fanno traboccare il conto né crescere la memoria: il canale si dichiara non valido.
+#[test]
+fn lengths_out_of_range_break_the_channel() {
+    let mut f = Framer::default();
+    assert!(f.push(format!("Content-Length: {}\r\n\r\n{{}}", usize::MAX).as_bytes()).is_empty());
+    assert!(f.broken.is_some());
+    assert!(f.push(&framed(r#"{"type":"event","event":"initialized"}"#)).is_empty(), "dopo l'errore non si legge più");
+    let mut f = Framer::default();
+    f.push(format!("Content-Length: {}\r\n\r\n", MAX_BODY + 1).as_bytes());
+    assert!(f.broken.is_some());
+    let mut f = Framer::default();
+    f.push(&vec![b'x'; 4096]);
+    assert!(f.broken.is_some(), "intestazione senza fine accettata");
+    // Al limite il messaggio si aspetta intero.
+    let mut f = Framer::default();
+    assert!(f.push(format!("Content-Length: {MAX_BODY}\r\n\r\n").as_bytes()).is_empty());
+    assert!(f.broken.is_none());
+}
+
+/// Un'eccezione con un messaggio enorme su una riga arriva nell'output a pezzi, e la barra ne mostra solo l'inizio.
+#[test]
+fn a_huge_exception_message_is_split() {
+    let message = "m".repeat(300 * 1024);
+    let body = json!({ "exceptionId": "System.Exception", "details": { "fullTypeName": "System.Exception", "message": message, "stackTrace": "   at P.Main()" } });
+    let e = exception(&body);
+    assert!(e.text.len() > 30 && e.text.iter().all(|l| l.len() <= 32 * 1024), "{}", e.text.len());
+    assert_eq!(e.text.last().unwrap(), "   at P.Main()");
+    assert_eq!(e.title.chars().count(), LONG_LINE + 1);
+    assert!(e.title.starts_with("System.Exception: mmm") && e.title.ends_with('…'));
+}

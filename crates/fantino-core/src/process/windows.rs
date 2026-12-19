@@ -88,6 +88,9 @@ impl Tree {
         self.finished.store(true, Ordering::SeqCst);
     }
 
+    /// Fine normale: il job si lascia con `Drop`.
+    pub fn release(&self) {}
+
     /// Termina tutti i processi del job, anche quelli rimasti dopo la fine del comando.
     pub fn kill(&self) {
         use windows_sys::Win32::System::{JobObjects::TerminateJobObject, Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess}};
@@ -208,6 +211,9 @@ pub struct Watched(usize);
 impl Watched {
     pub fn open(pid: u32) -> Option<Watched> {
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE};
+        if pid == 0 {
+            return None;
+        }
         // SAFETY: si apre una maniglia, chiusa in Drop.
         let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
         (!h.is_null()).then_some(Watched(h as usize))

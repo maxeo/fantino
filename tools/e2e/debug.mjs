@@ -22,11 +22,27 @@ const write = (path, text) => {
 };
 const banco = join(base, "Banco");
 const data = join(base, "dati");
+const note = join(base, "Note");
+write(join(note, "leggimi.txt"), "Nessun progetto .NET qui.\n");
 const project = (props) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>${props}<ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup></Project>\n`;
 
 // Eccezione non gestita con un'eccezione interna, lanciata da un altro file del progetto.
 write(join(banco, "Banco.Eccezione/Banco.Eccezione.csproj"), project(`<TargetFramework>${tfm}</TargetFramework>`));
-write(join(banco, "Banco.Eccezione/Program.cs"), `Console.WriteLine("parto");\nGuasto.Rompi();\n`);
+write(join(banco, "Banco.Eccezione/Program.cs"), `Console.WriteLine("parto"); Figlio.Forse();\nGuasto.Rompi();\n`);
+// Con il file «figlio» nella cartella del progetto l'app avvia un processo che resta vivo e ne scrive il numero.
+const child = `using System.Diagnostics;
+static class Figlio
+{
+    public static void Forse()
+    {
+        if (!File.Exists("figlio")) return;
+        var p = Process.Start(new ProcessStartInfo("cmd", "/c ping -n 600 127.0.0.1 >nul") { UseShellExecute = false, CreateNoWindow = true })!;
+        Console.WriteLine("figlio " + p.Id);
+    }
+}
+`;
+write(join(banco, "Banco.Eccezione/Figlio.cs"), child);
+write(join(banco, "Banco.Pausa/Figlio.cs"), child);
 write(join(banco, "Banco.Eccezione/Guasto.cs"), `static class Guasto
 {
     public static void Rompi()
@@ -48,6 +64,7 @@ Debug.WriteLine("messaggio per il debugger");
 try { await Task.Run(() => throw new InvalidOperationException("gestita nel task")); } catch { Console.WriteLine("eccezione gestita"); }
 Debugger.Break();
 Console.WriteLine("dopo la pausa");
+Figlio.Forse();
 Thread.Sleep(Timeout.Infinite);
 `);
 // Progetti che il debugger incluso non avvia (REQ-364, REQ-370): non serve compilarli.
@@ -65,8 +82,11 @@ const check = (name, ok, detail = "") => {
 };
 const ps = (command) => execFileSync("powershell", ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim();
 const alive = (pid) => pid > 0 && ps(`[bool](Get-Process -Id ${pid} -ErrorAction SilentlyContinue)`) === "True";
+/** Processi avviati dalle app di prova, da fermare alla fine se sono rimasti. */
+const spawned = [];
 /** Il debugger avviato da questo Fantino. */
 const debuggerOf = (fantino) => Number(ps(`@(Get-CimInstance Win32_Process -Filter "Name='netcoredbg.exe' AND ParentProcessId=${fantino}").ProcessId | Select-Object -First 1`) || 0);
+const parentOf = (pid) => Number(ps(`(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").ParentProcessId`) || 0);
 
 const helpers = `
   window.qs = (s) => document.querySelector(s);
@@ -81,6 +101,7 @@ const helpers = `
   window.haltShown = () => !!qs("#run .halt") && !qs("#run .halt").hidden;
   window.haltTitle = () => qs("#run .halt .title")?.textContent ?? "";
   window.haltButton = (t) => [...document.querySelectorAll("#run .halt .buttons button")].find((b) => b.textContent === t && !b.hidden);
+  window.activeTab = () => qs("#tabs .tab.on .name")?.textContent ?? "";
   window.alertTitle = () => qs("#alert:not([hidden]) .title")?.textContent ?? "";
   window.errors = []; addEventListener("error", (e) => errors.push(e.message)); addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
 `;
@@ -94,7 +115,7 @@ try {
   if (!existsSync(join(dirname(exe()), "netcoredbg"))) throw new Error(`manca la cartella netcoredbg accanto a ${exe()}: vedi HANDOFF.md`);
   execFileSync("dotnet", ["build", join(banco, "Banco.Pausa"), "-nodeReuse:false", "-p:UseSharedCompilation=false"], { env, stdio: "ignore" });
 
-  await launchApp({ repo: banco, out, recent: [banco], data }, async ({ js, until, cdp, shot, pid: fantino }) => {
+  await launchApp({ repo: banco, out, recent: [banco, note], data }, async ({ js, until, cdp, shot, pid: fantino }) => {
     await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
     await js(helpers);
     const wait = async (expr, ms = 120000, step = 100) => {
@@ -108,10 +129,24 @@ try {
       await until(`chosen() === ${JSON.stringify(name)}`);
     };
     const tip = () => js(`debugButton().parentElement.title`);
-    /** Aspetta che l'app sia partita con il debugger e ne dà il PID. */
-    const started = async (name) => {
-      await wait(`runLines()[0].startsWith(${JSON.stringify(name + " · ")}) && runLines()[0].endsWith(" · con debugger")`);
+    const open = async (name) => {
+      await js(`qs("#btn-project").click()`);
+      await until(`!!byText("#projects:popover-open .project .name", ${JSON.stringify(name)})`);
+      await js(`byText("#projects .project .name", ${JSON.stringify(name)}).closest(".project").click()`);
+      await until(`activeTab() === ${JSON.stringify(name)}`);
+    };
+    /** Aspetta che l'app sia partita con il debugger, con un PID diverso da quello dell'avvio precedente `before`, e
+     * ne dà il PID. */
+    const started = async (name, before = 0) => {
+      await wait(`runLines()[0].startsWith(${JSON.stringify(name + " · ")}) && runLines()[0].endsWith(" · con debugger") && runLines()[0].split("PID ")[1].split(" ")[0] !== "${before}"`);
       return Number((await js(`runLines()[0]`)).split("PID ")[1].split(" ")[0]);
+    };
+    /** Aspetta il processo avviato dall'app e ne dà il PID. */
+    const childOf = async () => {
+      await wait(`runLines().some((l) => l.startsWith("figlio "))`, 20000);
+      const pid = Number((await js(`runLines().find((l) => l.startsWith("figlio "))`)).split(" ")[1]);
+      spawned.push(pid);
+      return pid;
     };
 
     // Casi non supportati (REQ-364, REQ-370).
@@ -145,6 +180,14 @@ try {
     const consoles = ps(`@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${app}" | Where-Object { $_.Name -in 'conhost.exe', 'OpenConsole.exe' }).Count`);
     check("REQ-357 l'app per console non apre una console propria", consoles === "0", `${consoles} console`);
     await shot("debug-pausa");
+    // Tornando al progetto con l'app ferma la barra c'è ancora, e «Continua» funziona.
+    const home = await js(`activeTab()`);
+    await open("Note");
+    check("REQ-367 nell'altro progetto la barra non c'è", !(await js(`haltShown()`)));
+    await open(home);
+    await wait(`runLines().includes("eccezione gestita")`, 10000);
+    await sleep(300);
+    check("REQ-369 tornando al progetto l'app è ancora ferma con la barra", (await js(`haltShown()`)) && (await js(`haltTitle()`)) === "L'app è ferma nel debugger: Debugger.Break()", await js(`haltTitle()`));
     await js(`haltButton("Continua").click()`);
     await wait(`runLines().includes("dopo la pausa")`, 20000);
     check("REQ-368 «Continua» fa ripartire l'app e la barra sparisce", !(await js(`haltShown()`)));
@@ -189,26 +232,33 @@ try {
     check("REQ-360 barra di stato con il codice", (await js(`bar()`)) === "Banco.Eccezione terminata con codice 0", await js(`bar()`));
     check("REQ-367 la barra sparisce alla fine dell'app", !(await js(`haltShown()`)));
 
-    // «Ferma» della barra mentre l'app è ferma per l'eccezione (REQ-368).
+    // «Ferma» della barra mentre l'app è ferma per l'eccezione (REQ-368): un avvio nuovo, con un processo figlio.
+    write(join(banco, "Banco.Eccezione/figlio"), "");
     await fkey(cdp, "F9", 120, 8);
-    app = await started("Banco.Eccezione");
+    app = await started("Banco.Eccezione", app);
+    let kid = await childOf();
     await wait(`haltShown()`, 60000);
+    let dbg2 = debuggerOf(fantino);
+    check("REQ-368 avvio nuovo, sotto il debugger, con il figlio vivo", alive(app) && alive(kid) && dbg2 > 0 && parentOf(app) === dbg2, `${app} ${kid} ${dbg2}`);
     await js(`haltButton("Ferma").click()`);
     await wait(`runLines().at(-1) === "Processo fermato"`, 15000);
     await sleep(500);
-    check("REQ-368 «Ferma» della barra ferma l'app", !alive(app) && !(await js(`haltShown()`)));
+    check("REQ-368 «Ferma» della barra ferma l'app, il debugger e il figlio", !alive(app) && !alive(kid) && !alive(dbg2) && !(await js(`haltShown()`)), `${app} ${kid} ${dbg2}`);
 
-    // Il debugger si chiude mentre l'app è avviata (REQ-371).
+    // Il debugger si chiude mentre l'app, con un processo figlio, è avviata (REQ-371).
+    write(join(banco, "Banco.Pausa/figlio"), "");
     await pick("Banco.Pausa");
     await fkey(cdp, "F9", 120, 8);
-    app = await started("Banco.Pausa");
+    app = await started("Banco.Pausa", app);
     await wait(`haltShown()`, 60000);
     await js(`haltButton("Continua").click()`);
     await wait(`runLines().includes("dopo la pausa")`, 20000);
+    kid = await childOf();
+    check("REQ-371 figlio dell'app vivo prima della chiusura del debugger", alive(kid), String(kid));
     execFileSync("taskkill", ["/F", "/PID", String(debuggerOf(fantino))], { stdio: "ignore" });
     await wait(`runLines().some((l) => l.startsWith("Il debugger si è chiuso: "))`, 20000);
     await sleep(500);
-    check("REQ-371 il debugger chiuso ferma l'app", !alive(app), String(app));
+    check("REQ-371 il debugger chiuso ferma l'app e i suoi processi", !alive(app) && !alive(kid), `${app} ${kid}`);
     check("REQ-371 riquadro «Avvio con debugger non riuscito»", (await js(`alertTitle()`)).startsWith("Avvio con debugger non riuscito: "), await js(`alertTitle()`));
     await shot("debug-chiuso");
     check("nessun errore nella pagina", (await js(`errors.length`)) === 0, await js(`errors.join(" | ")`));
@@ -237,6 +287,11 @@ try {
   failed++;
   console.log("NO   prova interrotta:", e.message);
 } finally {
+  // Solo se il numero è ancora quello del cmd avviato dalla prova, con il suo ping.
+  for (const pid of spawned) {
+    const mine = ps(`[bool](Get-CimInstance Win32_Process -Filter "ProcessId=${pid} AND Name='cmd.exe'" | Where-Object { $_.CommandLine -like '*ping -n 600 127.0.0.1*' })`) === "True";
+    if (mine) execFileSync("taskkill", ["/F", "/T", "/PID", String(pid)], { stdio: "ignore" });
+  }
   await sleep(500);
   try { rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log(`NOTA cartella di prova non tolta: ${base}`); }
 }

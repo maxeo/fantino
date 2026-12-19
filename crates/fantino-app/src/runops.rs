@@ -49,6 +49,9 @@ pub(crate) struct Project {
     /// È iniziato un nuovo avvio: la finestra svuota il pannello (REQ-354).
     reset: bool,
     pub(crate) app: Option<Running>,
+    /// Numero dell'ultimo cambio della pausa nel debugger, che cresce sempre: la finestra scarta gli eventi più vecchi
+    /// dello stato che ha letto (REQ-367).
+    pub(crate) halt_seq: u64,
 }
 
 pub struct Runs {
@@ -109,6 +112,7 @@ pub struct AppInfo {
 pub struct Snapshot {
     app: Option<AppInfo>,
     halt: Option<debugops::Halt>,
+    halt_seq: u64,
     pub(crate) run: u64,
     lines: Lines,
     more: bool,
@@ -125,7 +129,7 @@ pub struct Started {
 
 fn page(p: &Project, from: usize, project: Option<&Path>) -> Lines {
     let path_bytes = project.map_or(0, |path| serde_json::to_vec(path).unwrap().len());
-    p.output.since_limited(from, (BATCH_BYTES - 256).saturating_sub(path_bytes))
+    p.output.page(from, (BATCH_BYTES - 256).saturating_sub(path_bytes))
 }
 
 /// Manda alla finestra le righe che non ha ancora ricevuto, sotto il lucchetto, così i pacchetti arrivano in ordine.
@@ -381,7 +385,7 @@ pub fn run_state(runs: State<Runs>, project: PathBuf, line: usize) -> Snapshot {
     let more = lines.start + lines.lines.len() < p.output.end();
     let app = p.app.as_ref().filter(|r| r.taken).map(|r| AppInfo { config: r.config.clone(), pid: r.pid, debug: r.debug });
     let halt = p.app.as_ref().and_then(|r| r.halt.clone());
-    Snapshot { app, halt, run: p.run, lines, more }
+    Snapshot { app, halt, halt_seq: p.halt_seq, run: p.run, lines, more }
 }
 
 /// Il progetto è stato chiuso: il suo output non serve più.

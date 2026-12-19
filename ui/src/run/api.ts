@@ -16,9 +16,11 @@ export interface Configs { auto: Entry[]; mine: Entry[]; selected: string | null
 export interface AppInfo { config: string; pid: number; debug: boolean }
 /** L'app è ferma nel debugger (REQ-367, REQ-369): `title` è il testo della barra, `stack` l'elenco delle chiamate. */
 export interface Halt { exception: boolean; title: string; stack: string[] }
-export interface Snapshot { app: AppInfo | null; halt: Halt | null; run: number; lines: Lines; more: boolean }
-/** L'app dell'avvio `run` si è fermata nel debugger, o con `halt` nullo è ripartita. */
-export interface HaltEvent { project: string; run: number; config: string; halt: Halt | null }
+/** `halt_seq`: numero dell'ultimo cambio della pausa, come `seq` degli eventi. */
+export interface Snapshot { app: AppInfo | null; halt: Halt | null; halt_seq: number; run: number; lines: Lines; more: boolean }
+/** L'app dell'avvio `run` si è fermata nel debugger, o con `halt` nullo è ripartita; `seq` cresce a ogni cambio nel
+ * progetto, così un evento più vecchio dello stato letto si riconosce. */
+export interface HaltEvent { project: string; run: number; seq: number; config: string; halt: Halt | null }
 /** Righe nuove dell'app del progetto aperto con il percorso `project`; `reset`: è iniziato l'avvio numero `run`. */
 export interface Batch { project: string; run: number; lines: Lines; reset: boolean }
 /** Fine dell'app: `failed` se non è riuscita a partire (REQ-362); `debugger` se il debugger si è chiuso (REQ-371). */

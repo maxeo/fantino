@@ -77,6 +77,14 @@ impl Tree {
 
     pub fn mark_finished(&self) {}
 
+    /// Fine normale: il guardiano esce senza fermare i processi rimasti, se non l'ha già fatto.
+    pub fn release(&self) {
+        #[cfg(target_os = "linux")]
+        if let Tree::Guard(link) = self {
+            super::guard::accept(link);
+        }
+    }
+
     pub fn kill(&self) {
         match self {
             #[cfg(target_os = "linux")]
@@ -103,35 +111,53 @@ pub fn available(pipe: &std::fs::File) -> u64 {
 }
 
 /// Processo avviato da un altro, per esempio l'app avviata dal debugger (REQ-371). Con un pidfd aperto subito il numero
-/// non può essere riusato.
+/// non può essere riusato; senza, il processo si riconosce dall'istante di avvio letto all'apertura.
 pub struct Watched {
     pid: i32,
     fd: Option<std::os::fd::OwnedFd>,
+    start: Option<u64>,
 }
 
 impl Watched {
+    /// Niente per un numero nullo o fuori dall'intervallo dei processi, o se non si può riconoscere il processo.
     pub fn open(pid: u32) -> Option<Watched> {
-        use std::os::fd::FromRawFd;
+        let pid = libc::pid_t::try_from(pid).ok().filter(|p| *p > 0)?;
         #[cfg(target_os = "linux")]
         // SAFETY: chiamata di sistema senza puntatori; il descrittore restituito è nostro.
         let fd = unsafe {
-            let fd = libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) as i32;
+            use std::os::fd::FromRawFd;
+            let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32;
             (fd >= 0).then(|| std::os::fd::OwnedFd::from_raw_fd(fd))
         };
         #[cfg(not(target_os = "linux"))]
         let fd = None;
-        Some(Watched { pid: pid as i32, fd })
+        let start = started_at(pid);
+        (fd.is_some() || start.is_some()).then_some(Watched { pid, fd, start })
     }
 
     pub fn kill(&self) {
-        use std::os::fd::AsRawFd;
-        // SAFETY: segnale al processo aperto; senza pidfd al numero letto poco prima.
-        unsafe {
-            #[cfg(target_os = "linux")]
-            if let Some(fd) = &self.fd && libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), KILL, std::ptr::null::<libc::siginfo_t>(), 0) == 0 {
-                return;
-            }
-            libc::kill(self.pid, KILL);
+        // Con il pidfd il segnale raggiunge solo quel processo: se è già terminato non va a nessun altro.
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = &self.fd {
+            use std::os::fd::AsRawFd;
+            // SAFETY: segnale al processo del pidfd; il puntatore nullo è ammesso.
+            unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), KILL, std::ptr::null::<libc::siginfo_t>(), 0) };
+            return;
         }
+        if self.start.is_some() && started_at(self.pid) == self.start {
+            // SAFETY: segnale al numero che è ancora lo stesso processo, con lo stesso istante di avvio.
+            unsafe { libc::kill(self.pid, KILL) };
+        }
+    }
+}
+
+/// Istante di avvio del processo vivo `pid`, che lo distingue da un processo nuovo con lo stesso numero.
+fn started_at(pid: libc::pid_t) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    return super::guard::read(pid).filter(|p| !p.zombie).map(|p| p.start);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
     }
 }

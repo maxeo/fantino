@@ -70,6 +70,9 @@ impl Output {
 pub struct Cancel {
     asked: AtomicBool,
     tree: Mutex<Option<sys::Tree>>,
+    /// Finché è vero la fine del comando principale non libera i processi rimasti: alla fine della raccolta dell'output
+    /// si fermano tutti (il debugger, REQ-371).
+    hold: Arc<AtomicBool>,
 }
 
 impl Cancel {
@@ -83,6 +86,21 @@ impl Cancel {
 
     pub fn cancelled(&self) -> bool {
         self.asked.load(Ordering::SeqCst)
+    }
+
+    /// Tiene tutti i processi sotto controllo anche dopo la fine del comando principale, finché non arriva `release`:
+    /// se il comando finisce prima, si fermano tutti prima di lasciare il job o il guardiano.
+    pub fn hold(&self) {
+        self.hold.store(true, Ordering::SeqCst);
+    }
+
+    /// La fine del comando è normale: i processi rimasti continuano, come per la compilazione (scelta 28).
+    pub fn release(&self) {
+        self.hold.store(false, Ordering::SeqCst);
+    }
+
+    fn held(&self) -> bool {
+        self.hold.load(Ordering::SeqCst)
     }
 }
 
@@ -193,23 +211,6 @@ fn drive(mut c: Command, mut input: Input, cancel: Option<&Cancel>, bound: bool,
             k.tree.lock().unwrap().as_ref().unwrap().kill();
         }
     }
-    match &mut input {
-        Input::Pipe(give) => {
-            if pipe.is_none() {
-                pipe = child.stdin.take().map(|s| Box::new(s) as Box<dyn Write + Send>);
-            }
-            if let Some(p) = pipe.take() {
-                give(p);
-            }
-        }
-        // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
-        Input::Bytes(bytes) => if let Some(mut stdin) = child.stdin.take() {
-            let bytes = bytes.to_vec();
-            thread::spawn(move || { let _ = stdin.write_all(&bytes); });
-        },
-        Input::None => {}
-    }
-    started(pid);
     // Un processo lasciato in esecuzione da un hook, o un server della compilazione, può ereditare i canali del comando.
     // Attendiamo il comando, poi solo i dati già in transito, senza aspettare quel processo.
     enum Event {
@@ -253,16 +254,43 @@ fn drive(mut c: Command, mut input: Input, cancel: Option<&Cancel>, bound: bool,
     let (out_peek, err_peek) = (sys::watch(&stdout), sys::watch(&stderr));
     let [(out, out_pipe), (err, err_pipe)] = [read(Box::new(stdout), out_peek, false), read(Box::new(stderr), err_peek, true)];
     let (readers, pipes) = ([out, err], [out_pipe, err_pipe]);
+    // L'ingresso si dà solo con i lettori già avviati: chi scrive al comando non aspetta un comando fermo su un output
+    // che nessuno legge.
+    match &mut input {
+        Input::Pipe(give) => {
+            if pipe.is_none() {
+                pipe = child.stdin.take().map(|s| Box::new(s) as Box<dyn Write + Send>);
+            }
+            if let Some(p) = pipe.take() {
+                give(p);
+            }
+        }
+        // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
+        Input::Bytes(bytes) => if let Some(mut stdin) = child.stdin.take() {
+            let bytes = bytes.to_vec();
+            thread::spawn(move || { let _ = stdin.write_all(&bytes); });
+        },
+        Input::None => {}
+    }
+    started(pid);
+    #[cfg(target_os = "linux")]
+    let held = cancel.map(|k| k.hold.clone());
     thread::spawn(move || {
-        // Il guardiano dà l'esito e aspetta che Fantino lo accetti prima di uscire.
+        // Il guardiano dà l'esito e aspetta che Fantino lo accetti prima di uscire. Con i processi tenuti (`hold`) la
+        // scelta fra fine normale e arresto si fa dopo la raccolta dell'output, quindi si va avanti senza aspettarlo.
         #[cfg(target_os = "linux")]
-        let outcome = link.as_deref().and_then(guard::outcome);
+        if let Some(link) = link.as_deref() && let Some(status) = guard::status(link) {
+            if held.as_ref().is_some_and(|h| h.load(Ordering::SeqCst)) {
+                let _ = tx.send(Event::End(Ok(status)));
+                let _ = child.wait();
+            } else {
+                guard::accept(link);
+                let _ = child.wait();
+                let _ = tx.send(Event::End(Ok(status)));
+            }
+            return;
+        }
         let status = child.wait();
-        #[cfg(target_os = "linux")]
-        let status = match (status, outcome) {
-            (Ok(_), Some(status)) => Ok(status),
-            (status, _) => status,
-        };
         let _ = tx.send(Event::End(status));
     });
     // Dopo la fine del comando ci si ferma quando non arrivano dati e ogni lettore ha finito o aspetta un canale vuoto,
@@ -309,9 +337,14 @@ fn drive(mut c: Command, mut input: Input, cancel: Option<&Cancel>, bound: bool,
     // I lettori fermi su una coda piena smettono appena la coda non c'è più.
     drop(rx);
     // Fino a qui «Ferma» vale anche per i processi rimasti dopo il comando (REQ-339). Su Linux il guardiano esce alla
-    // fine normale del comando: da quel momento i processi rimasti, come i server dell'SDK, continuano.
-    if let Some(k) = cancel {
-        *k.tree.lock().unwrap() = None;
+    // fine normale del comando: da quel momento i processi rimasti, come i server dell'SDK, continuano. Se i processi
+    // sono ancora tenuti la fine del comando non è normale: si fermano tutti prima di lasciarli.
+    if let Some(k) = cancel && let Some(t) = k.tree.lock().unwrap().take() {
+        if k.held() {
+            t.kill();
+        } else {
+            t.release();
+        }
     }
     finish_readers(readers, &pipes);
     end.ok_or_else(|| std::io::Error::other("Attesa del comando interrotta"))?.0

@@ -273,7 +273,7 @@ function exited(e: Exit): void {
   const l = launches.get(e.project);
   if (l?.run === e.run) launches.delete(e.project);
   const name = l?.name ?? e.project;
-  panel.ended(e.project);
+  panel.ended(e.project, e.run);
   if (e.debugger) {
     showAlert(buildAlert(e.project), { title: `Avvio con debugger non riuscito: ${e.debugger}` });
     say(e.project, name, `${e.config} fermata: il debugger si è chiuso`);

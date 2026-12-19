@@ -94,7 +94,7 @@ fn guard_channel_preserves_exit_status_after_stop() {
     assert_eq!(guard_side.read(&mut [0]).unwrap(), 0);
     let status = ExitStatus::from_raw(42 << 8);
     guard_side.write_all(&status.into_raw().to_ne_bytes()).unwrap();
-    assert_eq!(guard::outcome(&link).unwrap().code(), Some(42));
+    assert_eq!(guard::status(&link).unwrap().code(), Some(42));
 }
 
 /// Il processo con il nome `name` è ancora in esecuzione.
@@ -406,4 +406,72 @@ fn a_session_keeps_the_input_open() {
     }, |_| {}, |err, bytes| if !err { out.extend_from_slice(bytes) });
     assert!(status.unwrap().success());
     assert_eq!(String::from_utf8_lossy(&out).split_whitespace().collect::<Vec<_>>(), ["b", "a"]);
+}
+
+/// REQ-371: con i processi tenuti la fine del comando principale non li libera: si fermano tutti, anche quelli rimasti.
+#[cfg(windows)]
+#[test]
+fn a_held_tree_is_stopped_when_the_command_ends() {
+    let dir = crate::testgit::temp("tenuto");
+    let (name, exe) = own_cmd(&dir, "tenuto");
+    let mut c = Command::new("cmd");
+    {
+        use std::os::windows::process::CommandExt;
+        c.raw_arg(format!("/c start /b {} /c \"ping -n 30 127.0.0.1 >nul\"& echo fatto", exe.display()));
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let cancel = Cancel::default();
+    cancel.hold();
+    let status = stream(c, &cancel, |_| {}, |_, _| {});
+    thread::sleep(Duration::from_millis(300));
+    let left = alive(&name);
+    kill_all(&name);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.unwrap().success() && !cancel.cancelled());
+    assert!(left.is_empty(), "processo rimasto dopo la fine del comando tenuto: {left:?}");
+}
+
+/// REQ-371 su Linux: lo stesso con il gruppo del comando.
+#[cfg(unix)]
+#[test]
+fn a_held_tree_is_stopped_when_the_command_ends() {
+    let mut c = Command::new("sh");
+    c.args(["-c", "sleep 30 & echo $!"]);
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let cancel = Cancel::default();
+    cancel.hold();
+    let mut pid = 0;
+    let status = stream(c, &cancel, |_| {}, |l, _| pid = l.trim().parse().unwrap_or(pid));
+    assert!(status.unwrap().success() && pid > 0);
+    let dead = || std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z "));
+    let until = Instant::now() + Duration::from_secs(4);
+    while !dead() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(100));
+    }
+    // SAFETY: se il processo è rimasto lo si ferma, per non lasciarlo dopo la prova.
+    if !dead() {
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(dead(), "processo rimasto dopo la fine del comando tenuto");
+}
+
+/// Un processo seguito si apre solo con un numero valido e si ferma solo se è ancora lui.
+#[test]
+fn a_watched_process_needs_a_valid_number() {
+    assert!(Watched::open(0).is_none());
+    #[cfg(unix)]
+    assert!(Watched::open(u32::MAX).is_none());
+    let mut c = if cfg!(windows) { Command::new("ping") } else { Command::new("sleep") };
+    if cfg!(windows) {
+        c.args(["-n", "30", "127.0.0.1"]);
+    } else {
+        c.arg("30");
+    }
+    let mut child = c.stdout(Stdio::null()).spawn().unwrap();
+    let w = Watched::open(child.id()).expect("processo vivo non aperto");
+    w.kill();
+    let status = child.wait().unwrap();
+    assert!(!status.success());
+    // Già terminato e raccolto: fermarlo di nuovo non raggiunge nessuno.
+    w.kill();
 }
