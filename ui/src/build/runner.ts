@@ -22,6 +22,26 @@ export interface BuildEvents {
   status: (text: string) => void;
 }
 
+/** Ciò che aggiunge l'avvio delle app (REQ-319, REQ-333, REQ-341, REQ-358), impostato da `run/runner`. */
+export interface AppHooks {
+  /** Configurazione dell'app avviata, o in avvio anche mentre compila, nel progetto aperto con il percorso `project`. */
+  running: (project: string) => string | undefined;
+  /** Progetti con un'app avviata o in avvio, per la conferma alla chiusura; `building`: l'avvio sta ancora compilando. */
+  apps: () => { project: string; name: string; config: string; building: boolean }[];
+  /** Ferma l'app del progetto; falso se non si è fermata (REQ-359). */
+  stop: (project: string) => Promise<boolean>;
+  /** File di progetto .NET della configurazione scelta, relativo alla cartella del progetto. */
+  chosen: (project: string) => string | undefined;
+  /** È cambiato lo stato della compilazione. */
+  paint: () => void;
+}
+
+let hooks: AppHooks = { running: () => undefined, apps: () => [], stop: async () => true, chosen: () => undefined, paint: () => {} };
+
+export function setAppHooks(h: AppHooks): void {
+  hooks = h;
+}
+
 /** Compilazione chiesta: `id` è il numero della richiesta; `stopped`: «Ferma» è arrivato, anche durante il salvataggio. */
 interface Run { name: string; root: string; started: number; done: Promise<void>; id: number; stopped: boolean }
 
@@ -34,6 +54,9 @@ const SQUARE = '<svg width="16" height="16" viewBox="0 0 16 16"><rect x="3.5" y=
 
 /** Compilazioni in corso, per percorso del progetto. */
 const running = new Map<string, Run>();
+/** Chiusure confermate e non ancora finite (REQ-319): i progetti, o tutti per la finestra. Lì non parte più nulla. */
+const closing: (string[] | undefined)[] = [];
+const isClosing = (project: string) => closing.some((c) => !c || c.includes(project));
 let requests = 0;
 /** Ultima apertura chiesta da un errore o da un collegamento: una risposta più vecchia non sposta nulla. */
 let opening = 0;
@@ -43,11 +66,14 @@ let compileButton: HTMLButtonElement;
 let stopButton: HTMLButtonElement;
 let timer = 0;
 
-/** Cosa compila «Compila» (REQ-333): la soluzione, o l'unico progetto .NET della cartella; altrimenti il motivo. */
+/** Cosa compila «Compila» (REQ-333): la soluzione, o il progetto .NET della configurazione scelta, o l'unico della
+ * cartella; altrimenti il motivo. */
 function target(r: Repo): { path?: string; why?: string } {
   if (/\.slnx?$/i.test(r.project.path)) return { path: r.project.path };
   const projects = r.files.filter((f) => /\.(cs|fs|vb)proj$/i.test(f));
   if (!projects.length) return { why: NOT_NET };
+  const chosen = hooks.chosen(r.project.path);
+  if (chosen && projects.includes(chosen)) return { path: fullPath(r.project.root, chosen) };
   if (projects.length > 1) return { why: "La cartella contiene più progetti .NET: crea una configurazione" };
   return { path: fullPath(r.project.root, projects[0]) };
 }
@@ -64,8 +90,8 @@ function compileBlock(): string | undefined {
 function stopBlock(): string | undefined {
   const r = on.repo();
   if (!r) return "Nessun progetto aperto";
-  if (running.has(r.project.path)) return undefined;
-  return target(r).why === NOT_NET ? NOT_NET : "Nessuna compilazione in corso";
+  if (running.has(r.project.path) || hooks.running(r.project.path)) return undefined;
+  return target(r).why === NOT_NET ? NOT_NET : "Nessuna compilazione o app avviata";
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -118,7 +144,7 @@ export function setupBuild(events: BuildEvents): void {
 function paint(): void {
   const r = on.repo();
   const bar = el("runbar");
-  bar.hidden = !r || (target(r).why === NOT_NET && !running.has(r.project.path));
+  bar.hidden = !r || (target(r).why === NOT_NET && !running.has(r.project.path) && !hooks.running(r.project.path));
   const c = compileBlock();
   const s = stopBlock();
   compileButton.disabled = !!c;
@@ -128,6 +154,7 @@ function paint(): void {
   on.tabs.setBuilding(new Set(running.keys()));
   const run = r && running.get(r.project.path);
   el("buildop").hidden = !run;
+  hooks.paint();
   clearInterval(timer);
   if (!run) return;
   const tick = () => { el("buildop").querySelector(".text")!.textContent = `Compilazione in corso... ${Math.floor((Date.now() - run.started) / 1000)} s`; };
@@ -135,12 +162,28 @@ function paint(): void {
   timer = window.setInterval(tick, 1000);
 }
 
-/** «Compila» (REQ-333): salva i file del progetto (REQ-317) e compila. */
+/** C'è una compilazione in corso nel progetto aperto con il percorso `project`. */
+export const building = (project: string): boolean => running.has(project);
+
+/** «Compila» (REQ-333): con un'app avviata chiede di fermarla (REQ-341), poi compila. */
 async function compile(): Promise<void> {
   const r = on.repo();
   if (!r || compileBlock()) return;
+  const app = hooks.running(r.project.path);
+  if (app) {
+    if (!(await confirm({ title: `${app} è avviata: per compilare va fermata`, ok: "Ferma e compila", primary: true }))) return;
+    if (!(await hooks.stop(r.project.path))) return;
+    if (on.repo()?.project.path !== r.project.path || compileBlock()) return;
+  }
+  await build(r, target(r).path!);
+}
+
+/** Salva i file del progetto (REQ-317) e compila `path`: la soluzione, o il progetto .NET da avviare (REQ-353). Per
+ * l'avvio `framework` è quello della configurazione, vuoto per il primo del progetto, scelto dopo il salvataggio. Se la
+ * compilazione è riuscita dà il framework compilato, vuoto per «Compila»; altrimenti niente. */
+export async function build(r: Repo, path: string, framework?: string): Promise<string | undefined> {
   const { root, name, path: project } = r.project;
-  const path = target(r).path!;
+  if (running.has(project) || isClosing(project)) return undefined;
   let end = () => {};
   const run: Run = { name, root, started: Date.now(), done: new Promise((ok) => (end = ok)), id: ++requests, stopped: false };
   running.set(project, run);
@@ -150,15 +193,20 @@ async function compile(): Promise<void> {
   try {
     const saved = await on.files.saveFiles();
     // «Ferma» durante il salvataggio: la compilazione non parte.
-    if (run.stopped) return say("Compilazione fermata");
+    if (run.stopped) {
+      say("Compilazione fermata");
+      return undefined;
+    }
     if (saved.failed.length) {
       showAlert(buildAlert(project), { title: "Compilazione non avviata: alcuni file non sono stati salvati", items: saved.failed });
-      return;
+      return undefined;
     }
-    const f = await buildRun(project, root, path, new Date().toLocaleTimeString("it-IT"), run.id);
+    const f = await buildRun(project, root, path, new Date().toLocaleTimeString("it-IT"), run.id, framework);
     report(project, f, say);
+    return f.ok && !f.stopped ? f.framework : undefined;
   } catch (e) {
     failed(project, e as BuildError, say);
+    return undefined;
   } finally {
     running.delete(project);
     end();
@@ -187,13 +235,16 @@ function failed(project: string, e: BuildError, say: (text: string) => void): vo
   else showAlert(key, { title: "Compilazione non avviata", text: e?.kind === "failed" ? e.message : String(e) });
 }
 
-/** «Ferma» (REQ-339): vale anche durante il salvataggio e mentre la richiesta va al programma. */
+/** «Ferma» (REQ-339, REQ-358): la compilazione, anche durante il salvataggio e mentre la richiesta va al programma, o
+ * l'app avviata. */
 function stop(): void {
   const project = on.repo()?.project.path;
   const run = project ? running.get(project) : undefined;
+  // Ferma anche un avvio ancora in compilazione o non ancora registrato: non partirà più.
+  if (project && hooks.running(project)) void hooks.stop(project);
   if (!project || !run) return;
   run.stopped = true;
-  void buildStop(project, run.id);
+  void buildStop(project, run.id).catch((e) => on.status(String(e)));
 }
 
 /** Apertura chiesta ora nel progetto attivo: vera finché non cambiano progetto o richiesta. */
@@ -218,7 +269,7 @@ async function openDiagnostic(d: Diagnostic, focus: boolean): Promise<void> {
 }
 
 /** Collegamento nell'output (REQ-332): i file li ha già controllati il programma. */
-async function openLink(l: Link): Promise<void> {
+export async function openLink(l: Link): Promise<void> {
   if ("url" in l) return void openUrl(l.url).catch((e) => on.status(String(e)));
   const asked = request();
   if (asked) await openAt(asked, l.path, l.line, l.column);
@@ -275,19 +326,52 @@ export function buildKey(e: KeyboardEvent, blocked: boolean): boolean {
 }
 
 /** REQ-319: prima di chiudere i progetti aperti con i percorsi `projects`, o la finestra, si fermano le loro
- * compilazioni con una conferma. */
+ * compilazioni e le loro app con una conferma. */
 export async function runGuard(projects?: string[]): Promise<boolean> {
-  const list = [...running].filter(([project]) => !projects || projects.includes(project));
-  if (!list.length) return true;
-  const one = (name: string) => `Nel progetto ${name} è in corso una compilazione`;
-  const ok = projects?.length === 1
-    ? await confirm({ title: one(list[0][1].name), ok: "Ferma e chiudi" })
-    : await confirm({ title: "Compilazioni in corso", groups: [{ items: list.map(([, r]) => one(r.name)) }], ok: "Ferma e chiudi" });
-  if (!ok) return false;
-  for (const [project, r] of list) {
-    r.stopped = true;
-    void buildStop(project, r.id);
-    await r.done;
+  const mine = (project: string) => !projects || projects.includes(project);
+  const list = [...running].filter(([project]) => mine(project));
+  const apps = hooks.apps().filter((a) => mine(a.project));
+  // Un avvio che sta compilando è già nella riga della compilazione; prima che la compilazione parta ha la sua riga.
+  const items = [
+    ...list.map(([, r]) => `Nel progetto ${r.name} è in corso una compilazione`),
+    ...apps.filter((a) => !a.building || !running.has(a.project)).map((a) => `Nel progetto ${a.name} è avviata ${a.config}`),
+  ];
+  if (!items.length) {
+    closing.push(projects);
+    return true;
   }
-  return true;
+  const ok = projects?.length === 1 && items.length === 1
+    ? await confirm({ title: items[0], ok: "Ferma e chiudi" })
+    : await confirm({ title: "Compilazioni e app in corso", groups: [{ items }], ok: "Ferma e chiudi" });
+  if (!ok) return false;
+  // Da qui non parte più nulla nei progetti da chiudere, finché la chiusura non finisce (`closingRuns`). Si rivaluta ciò
+  // che è in corso: mentre la conferma era aperta un avvio può aver cominciato a compilare. Gli arresti partono tutti
+  // insieme; se una compilazione o un'app non si ferma entro 5 secondi il progetto resta aperto, con il motivo nel
+  // riquadro di avviso (REQ-359).
+  closing.push(projects);
+  const builds = [...running].filter(([project]) => mine(project));
+  for (const [, r] of builds) r.stopped = true;
+  const stops = [
+    ...hooks.apps().filter((a) => mine(a.project)).map((a) => within(hooks.stop(a.project), STOP_WAIT + 1000, false)),
+    ...builds.map(async ([project, r]) => {
+      void buildStop(project, r.id).catch(() => {});
+      if (await within(r.done.then(() => true), STOP_WAIT, false)) return true;
+      showAlert(buildAlert(project), { title: `Impossibile fermare la compilazione del progetto ${r.name}: non è terminata dopo 5 secondi` });
+      return false;
+    }),
+  ];
+  return (await Promise.all(stops)).every(Boolean);
+}
+
+/** Attesa dell'arresto di compilazioni e app (REQ-359). */
+const STOP_WAIT = 5000;
+
+/** Il valore di `work`, o `late` se non arriva entro `ms` millisecondi o se `work` fallisce. */
+const within = <T>(work: Promise<T>, ms: number, late: T): Promise<T> =>
+  Promise.race([work.catch(() => late), new Promise<T>((done) => setTimeout(() => done(late), ms))]);
+
+/** Chiusura di progetti o della finestra che passa da `runGuard`: finché dura, dopo la conferma, nei progetti da
+ * chiudere non partono compilazioni né app; alla fine, riuscita o no, si può di nuovo compilare e avviare. */
+export function closingRuns<T>(work: () => Promise<T>): Promise<T> {
+  return work().finally(() => { closing.length = 0; });
 }

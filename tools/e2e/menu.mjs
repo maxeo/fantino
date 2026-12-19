@@ -56,7 +56,7 @@ await launchApp({ repo: projects[0], out: process.env.FANTINO_SHOTS ?? base, rec
   check("REQ-180 menu della barra", (await js(`names("#menubar button").join()`)) === "File,Modifica,Cerca,Visualizza,Vai,Git,Esegui,Progetti recenti,Aiuto");
   check("REQ-180 si apre File", (await js(`qs("#menubar .on").textContent`)) === "File" && (await js(`qs("#menu button span").textContent`)) === "Apri...");
   await move("Visualizza");
-  check("REQ-180 col mouse si passa a un altro menu", (await js(`names("#menu button span:first-child").join()`)).startsWith("Albero dei file,Modifiche,Git,Compilazione,Mostra blame") && await js(`bar()`), await js(`names("#menu button").join()`));
+  check("REQ-180 col mouse si passa a un altro menu", (await js(`names("#menu button span:first-child").join()`)).startsWith("Albero dei file,Modifiche,Git,Compilazione,Avvio,Mostra blame") && await js(`bar()`), await js(`names("#menu button").join()`));
   check("REQ-180 «Modifiche» con Alt+0", (await js(`names("#menu button").join("|")`)).includes("ModificheAlt+0"));
   check("REQ-180 il menu sta sotto il suo nome", await js(`Math.abs(qs("#menu").getBoundingClientRect().left - qs("#menubar .on").getBoundingClientRect().left) < 2`));
   await move("Cerca");

@@ -1,6 +1,7 @@
 // Scorciatoie della finestra (REQ-7), prese prima dell'editor e delle caselle di testo.
 import { buildKey } from "./build/runner";
 import { hidePanel } from "./menu/context";
+import { runKey } from "./run/runner";
 
 export interface KeyEvents {
   /** Ctrl+O: finestra «Apri»; con Maiusc i progetti recenti (REQ-16, REQ-180). */
@@ -37,7 +38,7 @@ export function setupKeys(on: KeyEvents): void {
       return;
     }
     // REQ-7: Ctrl+F9 e Ctrl+F2; nel pannello Compilazione Ctrl+F cerca nell'output (REQ-329).
-    if (buildKey(e, modal || busy)) {
+    if (buildKey(e, modal || busy) || runKey(e, modal || busy)) {
       hidePanel();
       e.preventDefault();
       e.stopPropagation();

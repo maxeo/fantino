@@ -44,6 +44,8 @@ pub struct Plan {
     pub tool: Tool,
     /// Ci sono progetti classici, ma non MSBuild di Visual Studio: si usa `dotnet build` (REQ-314).
     pub classic: bool,
+    /// Framework da compilare, quello dell'app da avviare (REQ-353); vuoto: tutti.
+    pub framework: String,
 }
 
 impl Plan {
@@ -75,8 +77,9 @@ fn extension(path: &Path) -> String {
     path.extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
-/// Controlla cosa si compila e trova il programma per farlo, a ogni compilazione (REQ-311, REQ-314).
-pub fn prepare(root: &Path, target: &Path) -> Result<Plan, BuildError> {
+/// Controlla cosa si compila e trova il programma per farlo, a ogni compilazione (REQ-311, REQ-314). «Ferma» (`cancel`)
+/// interrompe anche la richiesta della versione del .NET SDK: chi chiama lo riconosce da `cancel`.
+pub fn prepare(root: &Path, target: &Path, cancel: &Cancel) -> Result<Plan, BuildError> {
     let fail = |message: &str| BuildError::Failed { message: message.into() };
     if !target.starts_with(root) || !TARGETS.contains(&extension(target).as_str()) {
         return Err(fail("Si compilano solo soluzioni e progetti .NET del progetto aperto"));
@@ -86,11 +89,16 @@ pub fn prepare(root: &Path, target: &Path) -> Result<Plan, BuildError> {
     }
     let classic = has_classic(target);
     if cfg!(windows) && classic && let Some(tool) = find_msbuild() {
-        return Ok(Plan { target: target.into(), tool, classic: false });
+        return Ok(Plan { target: target.into(), tool, classic: false, framework: String::new() });
     }
     let exe = find_dotnet().ok_or(BuildError::NoSdk)?;
-    let version = sdk_version(&exe, target.parent().unwrap_or(root))?;
-    Ok(Plan { target: target.into(), tool: Tool::Dotnet { exe, version }, classic })
+    let version = sdk_version(&exe, target.parent().unwrap_or(root), cancel)?;
+    Ok(Plan { target: target.into(), tool: Tool::Dotnet { exe, version }, classic, framework: String::new() })
+}
+
+/// Nome di un framework .NET, come `net10.0-windows`: solo lettere, cifre, punti e trattini.
+pub fn valid_framework(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
 }
 
 /// `dotnet` nel PATH o nelle cartelle d'installazione predefinite (REQ-311).
@@ -120,7 +128,7 @@ fn install_dirs() -> Vec<PathBuf> {
 }
 
 /// Comando senza finestre, ingresso e colori, con le variabili che tengono l'output nella forma di sempre.
-fn command(exe: &Path, dir: &Path) -> Command {
+pub(crate) fn command(exe: &Path, dir: &Path) -> Command {
     let mut c = Command::new(exe);
     c.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Il logger a terminale di MSBuild riscrive le righe; il benvenuto del primo avvio non serve.
@@ -150,20 +158,23 @@ fn sdk_key(exe: &Path, dir: &Path) -> Option<SdkKey> {
 
 /// Versione del .NET SDK scelta in `dir`, rispettando il `global.json` (REQ-311, REQ-313). Si chiede a `dotnet` solo
 /// se da allora è cambiato qualcosa da cui dipende: risparmia circa 200 ms a ogni compilazione (REQ-416).
-fn sdk_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
-    let Some(key) = sdk_key(exe, dir) else { return ask_version(exe, dir) };
+fn sdk_version(exe: &Path, dir: &Path, cancel: &Cancel) -> Result<String, BuildError> {
+    let Some(key) = sdk_key(exe, dir) else { return ask_version(exe, dir, cancel) };
     if let Some(v) = SDKS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
         return Ok(v.clone());
     }
-    let version = ask_version(exe, dir)?;
+    let version = ask_version(exe, dir, cancel)?;
     SDKS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, version.clone());
     Ok(version)
 }
 
-fn ask_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
+fn ask_version(exe: &Path, dir: &Path, cancel: &Cancel) -> Result<String, BuildError> {
     let mut c = command(exe, dir);
     c.arg("--version");
-    let out = process::run(c, None, None, |_| {}).map_err(|_| BuildError::NoSdk)?;
+    let out = process::run(c, None, Some(cancel), |_| {}).map_err(|_| BuildError::NoSdk)?;
+    if cancel.cancelled() {
+        return Err(BuildError::Failed { message: "Compilazione fermata".into() });
+    }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let version = stdout.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default();
     if out.ok && version.starts_with(|c: char| c.is_ascii_digit()) {
@@ -241,7 +252,7 @@ fn find_msbuild() -> Option<Tool> {
 /// contiene se è nuovo; `root` serve ai percorsi relativi al progetto di Fantino.
 pub fn run(plan: &Plan, root: &Path, cancel: &Cancel, mut line: impl FnMut(&str, Option<Diagnostic>)) -> Result<Outcome, BuildError> {
     let dir = plan.target.parent().unwrap_or(root);
-    let c = match &plan.tool {
+    let mut c = match &plan.tool {
         Tool::Dotnet { exe, .. } => {
             let mut c = command(exe, dir);
             c.arg("build").arg(&plan.target).args(["-c", "Debug"]);
@@ -253,9 +264,15 @@ pub fn run(plan: &Plan, root: &Path, cancel: &Cancel, mut line: impl FnMut(&str,
             c
         }
     };
+    if !plan.framework.is_empty() {
+        match plan.tool {
+            Tool::Dotnet { .. } => c.args(["-f", &plan.framework]),
+            Tool::MsBuild { .. } => c.arg(format!("-p:TargetFramework={}", plan.framework)),
+        };
+    }
     let mut collector = Collector::new(root);
     let mut outcome = Outcome::default();
-    let status = process::stream(c, cancel, |text, _| {
+    let status = process::stream(c, cancel, |_| {}, |text, _| {
         let d = collector.add(text);
         if let Some(d) = d.as_ref().filter(|d| d.error && LOCKED.contains(&d.code.as_str())) {
             outcome.locked = true;

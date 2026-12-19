@@ -6,7 +6,7 @@ use std::{
     io::{Read, Write},
     path::Path,
     process::{Command, ExitStatus, Stdio},
-    sync::{Mutex, atomic::{AtomicBool, Ordering}},
+    sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering}},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -89,7 +89,7 @@ impl Cancel {
 pub fn run(c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, mut line: impl FnMut(&str)) -> std::io::Result<Output> {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let mut start = 0;
-    let status = drive(c, input, cancel, false, |err, bytes| {
+    let status = drive(c, input, cancel, false, &mut |_| {}, |err, bytes| {
         if !err {
             return stdout.extend(bytes);
         }
@@ -102,21 +102,41 @@ pub fn run(c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, mut line: 
     Ok(Output { ok: status.success(), stdout, stderr })
 }
 
-/// Comando lungo legato a Fantino, per la compilazione (REQ-320, REQ-339): se Fantino termina in modo improvviso
-/// termina anche lui con i processi che ha avviato. `line` riceve man mano le righe di stdout (`false`) e di stderr
-/// (`true`), senza il ritorno a capo; una riga troppo lunga arriva a pezzi (`Splitter`).
-pub fn stream(c: Command, cancel: &Cancel, mut line: impl FnMut(&str, bool)) -> std::io::Result<ExitStatus> {
+/// Comando lungo legato a Fantino, per la compilazione e l'app avviata (REQ-320, REQ-339, REQ-358): se Fantino termina
+/// in modo improvviso termina anche lui con i processi che ha avviato. `started` riceve il numero del processo appena
+/// partito; `line` riceve man mano le righe di stdout (`false`) e di stderr (`true`), senza il ritorno a capo; una riga
+/// troppo lunga arriva a pezzi (`Splitter`).
+pub fn stream(c: Command, cancel: &Cancel, mut started: impl FnMut(u32), mut line: impl FnMut(&str, bool)) -> std::io::Result<ExitStatus> {
     let mut parts = [Splitter::default(), Splitter::default()];
-    let status = drive(c, None, Some(cancel), true, |err, bytes| parts[usize::from(err)].push(bytes, |l| line(l, err)))?;
+    let status = drive(c, None, Some(cancel), true, &mut started, |err, bytes| parts[usize::from(err)].push(bytes, |l| line(l, err)))?;
     for (i, part) in parts.iter_mut().enumerate() {
         part.finish(|l| line(l, i == 1));
     }
     Ok(status)
 }
 
+/// Blocchi letti e non ancora passati a chi legge l'output.
+const QUEUE: usize = 64;
+
+#[cfg(test)]
+thread_local! {
+    /// Nelle prove il limite dopo la fine del comando si può accorciare.
+    pub(crate) static LAST_WAIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::from_secs(10)) };
+    /// Nelle prove ogni lettore può fermarsi fra la lettura di un blocco e il suo invio, come un thread in ritardo.
+    pub(crate) static READER_PAUSE: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// Attesa massima dei dati dopo la fine del comando.
+fn last_wait() -> Duration {
+    #[cfg(test)]
+    return LAST_WAIT.get();
+    #[cfg(not(test))]
+    Duration::from_secs(10)
+}
+
 /// Avvia il comando e passa a `data` i byte di stdout (`false`) e di stderr (`true`) appena arrivano. `bound`: il
-/// comando termina con Fantino.
-fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: bool, mut data: impl FnMut(bool, &[u8])) -> std::io::Result<ExitStatus> {
+/// comando termina con Fantino. `started` riceve il numero del processo del comando, anche dietro il guardiano.
+fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: bool, started: &mut dyn FnMut(u32), mut data: impl FnMut(bool, &[u8])) -> std::io::Result<ExitStatus> {
     if input.is_some() {
         c.stdin(Stdio::piped());
     }
@@ -133,10 +153,14 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
     let mut child = sys::start(&mut c, cancel.is_some(), bound && !guarded)?;
     // Il comando conserva una copia dello stdin del guardiano finché non viene rilasciato.
     drop(c);
+    #[cfg(target_os = "linux")]
+    let pid = link.as_ref().and_then(|link| guard::started(link)).unwrap_or(child.id());
+    #[cfg(not(target_os = "linux"))]
+    let pid = child.id();
     if let Some(k) = cancel {
         #[cfg(target_os = "linux")]
         let t = match &link {
-            Some(socket) => sys::Tree::Guard(socket.clone()),
+            Some(link) => sys::Tree::Guard(link.clone()),
             None => sys::Tree::attach(&mut child, bound)?,
         };
         #[cfg(not(target_os = "linux"))]
@@ -147,6 +171,7 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
             k.tree.lock().unwrap().as_ref().unwrap().kill();
         }
     }
+    started(pid);
     // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
     if let (Some(bytes), Some(mut stdin)) = (input.map(<[u8]>::to_vec), child.stdin.take()) {
         thread::spawn(move || { let _ = stdin.write_all(&bytes); });
@@ -157,69 +182,150 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
         Data(bool, Vec<u8>),
         End(std::io::Result<ExitStatus>),
     }
-    let (tx, rx) = std::sync::mpsc::channel();
-    let read = |mut pipe: Box<dyn Read + Send>, err| {
+    // Coda limitata: se Fantino resta indietro i lettori aspettano e il comando rallenta, senza perdere righe e senza
+    // accumulare memoria (al massimo `QUEUE` blocchi da 16 KB).
+    let (tx, rx) = std::sync::mpsc::sync_channel(QUEUE);
+    #[cfg(test)]
+    let pause = READER_PAUSE.get();
+    let read = |mut pipe: Box<dyn Read + Send>, peek: Option<std::fs::File>, err| {
         let tx = tx.clone();
-        thread::spawn(move || {
+        let shared = Arc::new(Pipe { peek, state: AtomicU8::new(READING), produced: AtomicU64::new(0) });
+        let me = shared.clone();
+        let handle = thread::spawn(move || {
             let mut buf = [0; 16384];
             loop {
+                me.state.store(READING, Ordering::SeqCst);
                 match pipe.read(&mut buf) {
                     Ok(0) => break,
-                    Ok(n) => if tx.send(Event::Data(err, buf[..n].to_vec())).is_err() { break; },
+                    Ok(n) => {
+                        me.state.store(HOLDING, Ordering::SeqCst);
+                        me.produced.fetch_add(n as u64, Ordering::SeqCst);
+                        #[cfg(test)]
+                        thread::sleep(pause);
+                        if tx.send(Event::Data(err, buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
             }
-        })
+            me.state.store(DONE, Ordering::SeqCst);
+        });
+        (handle, shared)
     };
-    let readers = [read(Box::new(child.stdout.take().unwrap()), false), read(Box::new(child.stderr.take().unwrap()), true)];
+    // Si legge con i lettori del processo; una copia della maniglia serve solo per guardare nel canale e interromperlo.
+    let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (out_peek, err_peek) = (sys::watch(&stdout), sys::watch(&stderr));
+    let [(out, out_pipe), (err, err_pipe)] = [read(Box::new(stdout), out_peek, false), read(Box::new(stderr), err_peek, true)];
+    let (readers, pipes) = ([out, err], [out_pipe, err_pipe]);
     thread::spawn(move || {
+        // Il guardiano dà l'esito e aspetta che Fantino lo accetti prima di uscire.
+        #[cfg(target_os = "linux")]
+        let outcome = link.as_deref().and_then(guard::outcome);
         let status = child.wait();
         #[cfg(target_os = "linux")]
-        let status = match (status, link) {
-            (Ok(status), Some(socket)) => Ok(guard::outcome(&socket).unwrap_or(status)),
+        let status = match (status, outcome) {
+            (Ok(_), Some(status)) => Ok(status),
             (status, _) => status,
         };
         let _ = tx.send(Event::End(status));
     });
-    // Dopo la fine del comando basta un secondo senza dati per smettere, e comunque dieci in tutto.
+    // Dopo la fine del comando ci si ferma quando non arrivano dati e ogni lettore ha finito o aspetta un canale vuoto,
+    // cioè tenuto aperto da un processo rimasto che tace; fino a dieci secondi si raccoglie anche ciò che quel processo
+    // scrive. Alla fine del comando si fissa quanto c'è già per ciascun canale, nel canale o in mano al lettore: passati i
+    // dieci secondi si raccoglie solo quello, anche con chi lo raccoglie lento, senza aspettare i dati nuovi.
     const QUIET: Duration = Duration::from_secs(1);
-    const LAST: Duration = Duration::from_secs(10);
+    const LATE: Duration = Duration::from_millis(20);
+    let last = last_wait();
+    let mut taken = [0u64; 2];
+    let mut owed: Option<[u64; 2]> = None;
     let mut end: Option<(std::io::Result<ExitStatus>, Instant)> = None;
     loop {
+        let late = end.as_ref().is_some_and(|(_, at)| at.elapsed() >= last);
+        if late && owed.is_some_and(|o| (0..2).all(|i| taken[i] >= o[i] || pipes[i].idle())) {
+            break;
+        }
         let event = match &end {
-            Some((_, at)) if at.elapsed() >= LAST => break,
-            Some(_) => rx.recv_timeout(QUIET).ok(),
             None => rx.recv().ok(),
+            Some(_) => match rx.recv_timeout(if late { LATE } else { QUIET }) {
+                Ok(event) => Some(event),
+                Err(_) if pipes.iter().all(|p| p.idle()) => None,
+                Err(_) => continue,
+            },
         };
         match event {
             Some(Event::End(status)) => {
                 if let Some(k) = cancel && let Some(t) = k.tree.lock().unwrap().as_ref() {
                     t.mark_finished();
                 }
+                owed = Some([pipes[0].owed(), pipes[1].owed()]);
                 end = Some((status, Instant::now()));
             }
-            Some(Event::Data(err, bytes)) => data(err, &bytes),
+            Some(Event::Data(err, bytes)) => {
+                taken[usize::from(err)] += bytes.len() as u64;
+                data(err, &bytes)
+            }
             None => break,
         }
     }
+    // I lettori fermi su una coda piena smettono appena la coda non c'è più.
+    drop(rx);
     // Fino a qui «Ferma» vale anche per i processi rimasti dopo il comando (REQ-339). Su Linux il guardiano esce alla
     // fine normale del comando: da quel momento i processi rimasti, come i server dell'SDK, continuano.
     if let Some(k) = cancel {
         *k.tree.lock().unwrap() = None;
     }
-    finish_readers(readers);
+    finish_readers(readers, &pipes);
     end.ok_or_else(|| std::io::Error::other("Attesa del comando interrotta"))?.0
 }
 
+const READING: u8 = 0;
+const HOLDING: u8 = 1;
+const DONE: u8 = 2;
+
+/// Canale letto da un lettore: `state` dice se aspetta dati, ne ha in mano o ha finito; `produced` conta i byte letti;
+/// `peek` è una copia della maniglia, per guardare nel canale.
+struct Pipe {
+    peek: Option<std::fs::File>,
+    state: AtomicU8,
+    produced: AtomicU64,
+}
+
+impl Pipe {
+    /// Byte nel canale, non ancora letti.
+    fn waiting(&self) -> u64 {
+        self.peek.as_ref().map_or(0, sys::available)
+    }
+
+    /// Byte prodotti finora: quelli già letti e quelli nel canale. Si guarda prima il canale: una lettura nel frattempo
+    /// può solo far contare qualche byte due volte, e allora vale `idle`.
+    fn owed(&self) -> u64 {
+        let waiting = self.waiting();
+        waiting + self.produced.load(Ordering::SeqCst)
+    }
+
+    /// Il lettore ha finito, o aspetta su un canale vuoto senza avere in mano dati: da lui non arriva nulla di già
+    /// prodotto. Il conto dei byte letti esclude una lettura avvenuta mentre si guardava il canale.
+    fn idle(&self) -> bool {
+        let produced = self.produced.load(Ordering::SeqCst);
+        match self.state.load(Ordering::SeqCst) {
+            DONE => true,
+            HOLDING => false,
+            _ => self.waiting() == 0 && self.state.load(Ordering::SeqCst) == READING && self.produced.load(Ordering::SeqCst) == produced,
+        }
+    }
+}
+
 /// Smette di leggere i canali ereditati da un processo rimasto: su Windows si interrompe la lettura in corso, su Linux
-/// i canali si chiudono quando terminano i processi che li tengono. Si attende ogni lettore per al massimo un secondo.
-fn finish_readers(readers: [JoinHandle<()>; 2]) {
+/// i canali si chiudono quando terminano i processi che li tengono. Si attende ogni lettore per al massimo un secondo; un
+/// lettore che non si interrompe resta indietro da solo e non trattiene la fine del comando.
+fn finish_readers(readers: [JoinHandle<()>; 2], pipes: &[Arc<Pipe>; 2]) {
     const WAIT: Duration = Duration::from_secs(1);
-    for r in readers {
+    for (r, pipe) in readers.into_iter().zip(pipes) {
         let until = Instant::now() + WAIT;
         while !r.is_finished() && Instant::now() < until {
-            sys::interrupt_read(&r);
+            sys::interrupt_read(&r, pipe.peek.as_ref());
             thread::sleep(Duration::from_millis(10));
         }
         if r.is_finished() {

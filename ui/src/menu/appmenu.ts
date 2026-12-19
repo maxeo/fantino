@@ -3,9 +3,10 @@
 import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { el } from "../api";
 import { blameItem } from "../blame/blame";
-import { buildViewItem, runItems } from "../build/runner";
+import { buildViewItem } from "../build/runner";
 import type { Files } from "../files/session";
 import type { Tabs } from "../projects/tabs";
+import { runMenu, runViewItem } from "../run/runner";
 import { status } from "../statusbar";
 import { helpItems } from "./about";
 import { clipboardItems } from "./clipboard";
@@ -61,11 +62,12 @@ export function setupAppMenu(on: AppMenuEvents): () => void {
       { label: "Modifiche", keys: "Alt+0", disabled: !on.usable(), run: on.changes },
       { label: "Git", keys: "Alt+9", disabled: !on.usable(), run: on.history },
       buildViewItem(on.usable()),
+      runViewItem(on.usable()),
       { separator: true, ...(blameItem() ?? { label: "Mostra blame", disabled: true, run: () => {} }) },
     ]],
     ["Vai", on.navigate],
     ["Git", on.git],
-    ["Esegui", runItems],
+    ["Esegui", runMenu],
     // Non ha voci: apre subito l'elenco con la ricerca.
     ["Progetti recenti"],
     ["Aiuto", () => helpItems(status)],
