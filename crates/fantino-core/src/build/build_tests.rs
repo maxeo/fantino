@@ -1,6 +1,6 @@
 use super::diagnostic::{Collector, lockers, parse, relative};
 use super::links::{places, resolve, urls};
-use super::output::Output;
+use super::output::{ERROR, Output};
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -389,4 +389,20 @@ fn output_batches_are_limited() {
     assert_eq!(escaped.since_limited(0, 256 * 1024).lines.len(), 4);
     let none = o.since_limited(10, 0);
     assert_eq!((none.start, none.lines.len()), (10, 0));
+}
+
+/// REQ-413: una riga più grande del pacchetto arriva da sola e tagliata, così le pagine avanzano sempre.
+#[test]
+fn a_line_larger_than_a_batch_still_advances() {
+    let mut o = Output::default();
+    o.push("prima".into());
+    o.push_styled("x".repeat(300 * 1024), ERROR);
+    o.push("dopo".into());
+    let first = o.page(0, 256 * 1024);
+    assert_eq!(first.lines, ["prima"]);
+    let big = o.page(1, 256 * 1024);
+    assert_eq!((big.start, big.lines.len(), big.styles.as_slice()), (1, 1, [ERROR].as_slice()));
+    assert!(big.lines[0].ends_with('…') && serde_json::to_vec(&big.lines).unwrap().len() <= 256 * 1024);
+    assert_eq!(o.page(2, 256 * 1024).lines, ["dopo"]);
+    assert!(o.page(3, 256 * 1024).lines.is_empty());
 }

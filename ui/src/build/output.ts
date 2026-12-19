@@ -26,8 +26,8 @@ export interface OutputEvents {
 const recheck = StateEffect.define<null>();
 /** Righe di cui si ricordano i collegamenti; oltre, si ricomincia. */
 const REMEMBERED = 20_000;
-/** Classe delle righe per aspetto, come nel programma: 1 è un errore. */
-const STYLES: Record<number, Decoration> = { 1: Decoration.line({ class: "out-error" }) };
+/** Classe delle righe per aspetto, come nel programma: 1 è un errore, 2 un messaggio per il debugger (REQ-366). */
+const STYLES: Record<number, Decoration> = { 1: Decoration.line({ class: "out-error" }), 2: Decoration.line({ class: "out-debug" }) };
 
 export class OutputView {
   readonly view: EditorView;

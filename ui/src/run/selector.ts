@@ -6,10 +6,14 @@ import type { Configs, Entry } from "./api";
 
 export interface SelectorEvents {
   configs: () => Configs | undefined;
-  /** `launch`: scelta con Invio dall'elenco aperto con Alt+Maiusc+F10, che avvia anche (REQ-324). */
-  choose: (name: string, launch: boolean) => void;
+  /** `launch`: scelta con Invio dall'elenco aperto con Alt+Maiusc+F10 o Alt+Maiusc+F9, che avvia anche, con il
+   * debugger nel secondo caso (REQ-324). */
+  choose: (name: string, launch?: Launching) => void;
   edit: () => void;
 }
+
+/** Come avvia Invio nell'elenco aperto da tastiera. */
+export type Launching = "run" | "debug";
 
 const ARROW = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3"><path d="m2 3.5 3 3 3-3"/></svg>';
 const CHECK = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m2.5 6.2 2.4 2.4 4.6-5"/></svg>';
@@ -18,15 +22,15 @@ export class Selector {
   readonly button = document.createElement("button");
   private label = span("label", "");
   private list = document.createElement("div");
-  /** L'elenco è aperto con Alt+Maiusc+F10: Invio avvia. */
-  private launching = false;
+  /** L'elenco è aperto con Alt+Maiusc+F10 o Alt+Maiusc+F9: Invio avvia. */
+  private launching?: Launching;
 
   constructor(private on: SelectorEvents) {
     this.button.id = "run-config";
     this.button.append(this.label);
     this.button.insertAdjacentHTML("beforeend", ARROW);
     this.button.onmousedown = (e) => e.preventDefault();
-    this.button.onclick = () => this.open(false);
+    this.button.onclick = () => this.open();
     this.list.id = "run-list";
     this.list.popover = "manual";
     this.list.addEventListener("keydown", (e) => this.key(e));
@@ -43,8 +47,8 @@ export class Selector {
     this.button.title = title;
   }
 
-  /** `keyboard`: aperto da Alt+Maiusc+F10, con la configurazione scelta già evidenziata (REQ-324). */
-  open(keyboard: boolean): void {
+  /** `keyboard`: aperto da Alt+Maiusc+F10 o Alt+Maiusc+F9, con la configurazione scelta già evidenziata (REQ-324). */
+  open(keyboard?: Launching): void {
     const c = this.on.configs();
     if (this.isOpen) return this.list.hidePopover();
     this.launching = keyboard;
@@ -75,11 +79,11 @@ export class Selector {
     b.append(check, span("name", e.name));
     if (e.blocked) b.title = e.blocked;
     b.onmousedown = (ev) => ev.preventDefault();
-    b.onclick = () => this.pick(e.name, false);
+    b.onclick = () => this.pick(e.name);
     return b;
   }
 
-  private pick(name: string, launch: boolean): void {
+  private pick(name: string, launch?: Launching): void {
     this.list.hidePopover();
     this.on.choose(name, launch);
   }

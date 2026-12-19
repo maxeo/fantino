@@ -88,6 +88,9 @@ impl Tree {
         self.finished.store(true, Ordering::SeqCst);
     }
 
+    /// Fine normale: il job si lascia con `Drop`.
+    pub fn release(&self) {}
+
     /// Termina tutti i processi del job, anche quelli rimasti dopo la fine del comando.
     pub fn kill(&self) {
         use windows_sys::Win32::System::{JobObjects::TerminateJobObject, Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess}};
@@ -199,4 +202,33 @@ pub fn available(pipe: &std::fs::File) -> u64 {
     // SAFETY: maniglia valida del canale finché esiste `pipe`; si chiede solo quanti byte contiene.
     let ok = unsafe { windows_sys::Win32::System::Pipes::PeekNamedPipe(pipe.as_raw_handle(), std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut n, std::ptr::null_mut()) };
     if ok != 0 { n.into() } else { 0 }
+}
+
+/// Processo avviato da un altro, per esempio l'app avviata dal debugger (REQ-371): la maniglia aperta subito garantisce
+/// che il numero non sia riusato e permette di fermarlo.
+pub struct Watched(usize);
+
+impl Watched {
+    pub fn open(pid: u32) -> Option<Watched> {
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE};
+        if pid == 0 {
+            return None;
+        }
+        // SAFETY: si apre una maniglia, chiusa in Drop.
+        let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+        (!h.is_null()).then_some(Watched(h as usize))
+    }
+
+    pub fn kill(&self) {
+        use windows_sys::Win32::System::Threading::TerminateProcess;
+        // SAFETY: maniglia valida finché esiste `self`.
+        unsafe { TerminateProcess(self.0 as _, 1) };
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        // SAFETY: maniglia valida, chiusa una volta sola.
+        unsafe { CloseHandle(self.0 as _) };
+    }
 }

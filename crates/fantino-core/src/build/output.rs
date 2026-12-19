@@ -4,9 +4,10 @@ use std::collections::VecDeque;
 
 /// Righe tenute per pannello e progetto.
 pub const MAX_LINES: usize = 50_000;
-/// Aspetto di una riga: testo normale, errore in rosso (REQ-354, REQ-360).
+/// Aspetto di una riga: testo normale, errore in rosso (REQ-354, REQ-360), messaggio per il debugger in grigio (REQ-366).
 pub const NORMAL: u8 = 0;
 pub const ERROR: u8 = 1;
+pub const DEBUG: u8 = 2;
 
 pub struct Output {
     lines: VecDeque<String>,
@@ -92,5 +93,22 @@ impl Output {
         let styles: Vec<u8> = self.styles.iter().skip(start - self.dropped).take(lines.len()).copied().collect();
         let styles = if styles.iter().all(|s| *s == NORMAL) { Vec::new() } else { styles };
         Lines { start, lines, trimmed: self.trimmed, styles }
+    }
+
+    /// Come `since_limited`, ma avanza sempre: se la prima riga non sta nel limite arriva da sola, tagliata con «…»
+    /// (REQ-413). Chi chiede le pagine una dopo l'altra arriva così sempre alla fine.
+    pub fn page(&self, from: usize, bytes: usize) -> Lines {
+        let mut lines = self.since_limited(from, bytes);
+        if !lines.lines.is_empty() || lines.start >= self.end() {
+            return lines;
+        }
+        let at = lines.start - self.dropped;
+        let (line, style) = (&self.lines[at], self.styles[at]);
+        // Ogni carattere vale al massimo 6 byte di JSON con l'escape, più virgolette e virgola.
+        let keep = (bytes.saturating_sub(16) / 6).max(1);
+        let cut: String = line.chars().take(keep).chain(std::iter::once('…')).collect();
+        lines.lines.push(cut);
+        lines.styles = if style == NORMAL { Vec::new() } else { vec![style] };
+        lines
     }
 }

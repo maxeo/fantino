@@ -135,7 +135,7 @@ try {
     await js(`qs("#btn-menu").click()`);
     check("REQ-325 menu «Esegui» dopo «Git»", (await js(`names("#menubar button").join()`)).includes("Git,Esegui,Progetti recenti"));
     await js(`byText("#menubar button", "Esegui").click()`);
-    check("REQ-325 voci «Compila» (Ctrl+F9) e «Ferma» (Ctrl+F2)", (await js(`names("#menu button").join("|")`)) === "CompilaCtrl+F9|AvviaMaiusc+F10|FermaCtrl+F2|Avvia...Alt+Maiusc+F10|Modifica configurazioni...", await js(`names("#menu button").join("|")`));
+    check("REQ-325 voci «Compila» (Ctrl+F9) e «Ferma» (Ctrl+F2)", (await js(`names("#menu button").join("|")`)) === "CompilaCtrl+F9|AvviaMaiusc+F10|Avvia con debuggerMaiusc+F9|FermaCtrl+F2|Avvia...Alt+Maiusc+F10|Avvia con debugger...Alt+Maiusc+F9|Modifica configurazioni...", await js(`names("#menu button").join("|")`));
     await js(`byText("#menubar button", "Visualizza").click()`);
     check("REQ-325 «Compilazione» in «Visualizza»", (await js(`names("#menu button span:first-child").join()`)).includes("Git,Compilazione"));
     await key("Escape");
