@@ -34,6 +34,10 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
   |---|---|
   | 1. Compilare | unito su `main` (`c6cb9aa`), rivisto e corretto, provato su Windows e su Ubuntu (arresto con il guardiano, `guard-test.mjs`) |
   | 2. Avviare | unito su `main` (`65cc213`, correzioni finali `1bf687f`), con quattro giri di revisione; provato su Windows (`tools/e2e/run.mjs`) e su Ubuntu (prova Linux di «Avvia» e «Ferma» con figli che ignorano SIGTERM o usano `setsid`); alpha.15 |
+  | 4. Agenti: mostrare e leggere | fatto nel branch `fase3-agenti`, da rivedere; provato solo su Windows (`tools/e2e/agents.mjs`, più `menu`, `startup` e `open`) |
+  | 3. Debugger attaccato, 5. Agenti: compilare e avviare, 6. Installazione | da fare |
+
+  Il blocco 4 ha il modulo `crates/fantino-core/src/agents/` (messaggi sul canale, parametri, riga di comando, server MCP, progetto di un percorso, `leggi`, `cerca`, percorso a tappe, testi dei confronti), il canale nei due sensi in `crates/fantino-app/src/instance*.rs`, `agentcli.rs` (comandi e `fantino mcp`, prima di aprire la finestra) e `agentops.rs` (coda dei comandi per l'interfaccia), l'interfaccia in `ui/src/agents/` (esecuzione dei comandi, evidenziazione, barra del percorso, «Collega un agente...») e la prova `tools/e2e/agents.mjs`, che usa solo la cartella dei dati temporanea e controlla che il canale sia separato da quello dell'utente. Da provare su Linux: socket nei due sensi, proprietario del socket, apertura di Fantino da un comando (`process_group`), Ctrl+Alt+frecce sui desktop che le usano.
 
   Il blocco 2 ha il modulo `crates/fantino-core/src/run/` (configurazioni automatiche e mie, `launchSettings.json`, programma da avviare chiesto a MSBuild), i comandi in `crates/fantino-app/src/runops.rs`, l'interfaccia in `ui/src/run/` (selettore, finestre delle configurazioni e dei valori, pannello «Avvio») e la prova `tools/e2e/run.mjs`. L'app avviata passa da `process::stream` come la compilazione: job su Windows, guardiano su Linux, che ora scrive anche il PID del comando.
 

@@ -35,6 +35,8 @@ scrivi il percorso completo dell'eseguibile, oppure aggiungi la sua cartella al 
 - `fantino` senza percorso apre il progetto usato più di recente.
 - Se il percorso non esiste, Fantino si apre lo stesso e la barra di stato dice «Il percorso ... non esiste».
 - Se indichi un file che non è una soluzione, la barra di stato dice «... non è una soluzione né una cartella».
+- `apri`, `cerca`, `leggi` e gli altri nomi di «Collegare un agente» sono comandi, non cartelle: per aprire una cartella
+  che si chiama così scrivi `fantino ./cerca`.
 
 ### Una sola finestra
 
@@ -636,6 +638,80 @@ com'è: feed, credenziali e gestori delle credenziali. Non legge password e non 
 - Se il restore non riesce, i pacchetti restano visibili e in cima compare «Restore non riuscito» con «Dettagli», che
   mostra il testo di `dotnet`, e «Riprova».
 
+## Collegare un agente
+
+Un agente, per esempio un assistente di programmazione, può usare Fantino per mostrarti il codice: aprire un file a una
+riga, evidenziare delle righe con una nota, mostrare differenze e modifiche proposte, accompagnarti in un percorso a
+tappe, cercare nel progetto e leggere ciò che hai aperto. Gli agenti non modificano file, non cambiano il testo delle
+schede e non fanno commit.
+
+### Come si collega
+
+- «File > Collega un agente...» mostra il comando da dare all'agente, con il percorso completo di Fantino e `mcp`, e un
+  esempio di configurazione MCP in JSON. «Copia» copia l'uno o l'altra negli appunti.
+- Con la configurazione MCP l'agente avvia `fantino mcp` e trova gli strumenti `apri`, `evidenzia`, `diff`, `cerca`,
+  `stato`, `leggi` e `percorso`, con descrizioni in italiano.
+- Gli stessi comandi funzionano dalla riga di comando, per esempio `fantino apri src/Ordini.cs:42`. `fantino --help`
+  li elenca, `fantino <comando> --help` spiega i parametri, `fantino --versione` scrive la versione. Con `--json` la
+  risposta è un oggetto JSON con gli stessi dati.
+- Il codice di uscita è 0 se il comando è riuscito, 1 se non è riuscito (per esempio un file che non esiste), 2 se
+  Fantino non è raggiungibile o il comando non è valido.
+
+### Sicurezza
+
+- I comandi arrivano solo dal canale che Fantino usa già per avere una sola finestra: una named pipe su Windows, un
+  socket su Linux, accessibili solo al tuo utente su questo computer. Fantino non apre porte di rete e nessuna pagina
+  web può dare comandi.
+- Prima di mandare un comando, `fantino` controlla che il canale sia di un Fantino del tuo utente; se non lo è dice «Il
+  canale di Fantino è occupato da un programma di un altro utente» e non manda nulla.
+- Ogni comando ricevuto si vede nella barra di stato, per esempio «Agente: aperto Ordini.cs:42».
+
+### I comandi
+
+- `apri <file>[:<riga>[:<colonna>]]`: attiva il progetto del file, aprendolo se serve, apre il file con la riga al
+  centro e porta Fantino in primo piano. Un file che non esiste o binario non si apre e la risposta dice perché.
+- `evidenzia <file> <riga>[-<riga fine>] [--nota <testo>]`: come `apri`, e colora le righe. Con `--nota` sopra la
+  prima riga compare un riquadro «Agente» con la nota e una ×. L'evidenziazione segue le righe mentre scrivi e sparisce
+  con Esc nel testo, con la × o quando l'agente evidenzia altro nello stesso progetto.
+- `diff <file>`: apre il confronto con l'ultimo commit. Con `--rif <commit o branch>` il confronto è con quella versione
+  e la scheda si chiama, per esempio, «Ordini.cs (main)».
+- `diff <file> --proposta <file con il testo>` (o `-` per lo standard input): confronta il file su disco con il testo
+  proposto dall'agente. La scheda si chiama «Ordini.cs (proposta)», in cima dice «Modifica proposta da un agente: il file
+  non è stato cambiato» ed è in sola lettura: per applicare la proposta la scrivi tu, o la applica l'agente per conto
+  suo.
+- `cerca <testo>` con `--regex`, `--maiuscole`, `--parola`, `--filtro <modelli>` e `--fuori-indice`: cerca nel progetto
+  della cartella da cui parte il comando (o di `--cartella`) e risponde con file, riga, colonna e testo, fino a 2000
+  risultati. Senza `--mostra` in Fantino cambia solo la barra di stato; con `--mostra` si apre anche la ricerca nei file.
+- `stato`: progetto attivo e branch, file della scheda attiva e se ha testo non salvato, cursore, selezioni, schede
+  aperte e percorso a tappe.
+- `leggi <file> [--da <riga>] [--a <riga>]`: il testo come lo vedi tu, anche non salvato, con l'indicazione «testo non
+  salvato». Un file oltre 10 MB si legge solo indicando le righe.
+- Se Fantino è chiuso, `apri`, `evidenzia`, `diff`, `percorso` e `cerca --mostra` lo aprono; gli altri rispondono
+  «Fantino non è aperto». Se Fantino aspetta una tua risposta in una conferma, i comandi che mostrano qualcosa
+  rispondono «Fantino sta aspettando una risposta dell'utente» e non cambiano nulla.
+- I comandi valgono per i file dei progetti aperti o recenti. Il progetto di un file è quello che lo contiene, il più
+  interno se sono uno dentro l'altro.
+
+### Il percorso a tappe
+
+L'agente può prepararti una visita guidata del codice: `fantino percorso giro.json`, con un file come questo.
+
+```json
+{ "titolo": "Come si calcola il totale",
+  "tappe": [
+    { "file": "src/Ordini.cs", "riga": 40, "fine": 52, "nota": "Qui parte il calcolo." },
+    { "file": "src/Sconti.cs", "riga": 12, "nota": "Lo sconto si applica prima dell'IVA." } ] }
+```
+
+- Sotto le schede dei file compare la barra «Percorso: <titolo>» con «Tappa 1 di 2», i pulsanti «Indietro»
+  (Ctrl+Alt+freccia su), «Avanti» (Ctrl+Alt+freccia giù), «Elenco» e ×, e sotto la nota della tappa.
+- A ogni tappa il file si apre alla riga e le righe della tappa sono evidenziate. «Elenco» mostra tutte le tappe con la
+  prima riga della nota: un clic o Invio porta lì.
+- Se il file di una tappa non c'è più, la barra dice «File non trovato» e puoi andare avanti. Le righe sono quelle
+  indicate dall'agente: se il file è cambiato nel frattempo, la tappa può non corrispondere più.
+- Il percorso resta mentre lavori e cambi progetto; si chiude con la ×, con un nuovo percorso nello stesso progetto o
+  chiudendo il progetto.
+
 ## Aiuto e versione
 
 - Nel menu «Aiuto» trovi la guida, le novità di ogni versione e la pagina per segnalare un problema, che si aprono nel
@@ -686,6 +762,7 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Maiusc+F10 | Avvia la configurazione scelta |
 | Alt+Maiusc+F10 | Scegli la configurazione e avviala |
 | Alt+4 | Apri il pannello Avvio o torna al file |
+| Ctrl+Alt+freccia su e giù | Con un percorso a tappe, tappa precedente e successiva |
 | Alt+trascinamento | Selezione a rettangolo |
 | Alt+Maiusc+frecce | Selezione a rettangolo da tastiera |
 | Alt+Maiusc+clic | Aggiungi un cursore |
@@ -709,7 +786,7 @@ Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 - Trovare la classe madre e le derivate, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
 - Trascinare o affiancare le schede.
 - Cambiare scorciatoie o tema.
-- Aprire da riga di comando un file a una riga precisa.
+- Compilare e avviare da un agente.
 - Funzionare su Mac.
 
 ## Problemi frequenti
@@ -723,6 +800,17 @@ nuovo.
 ### Su Linux con XFCE Ctrl+F4 cambia area di lavoro
 
 XFCE usa Ctrl+F4 per le aree di lavoro. Per chiudere la scheda usa Ctrl+W.
+
+### Su Linux Ctrl+Alt+freccia su e giù cambiano area di lavoro
+
+Alcuni desktop usano Ctrl+Alt+freccia su e giù per cambiare area di lavoro, e Fantino non li riceve. Per il percorso a
+tappe usa «Avanti» e «Indietro» nella barra, oppure togli la scorciatoia nelle impostazioni della tastiera del desktop.
+
+### Su Windows la risposta di `fantino` compare dopo il prompt
+
+`fantino` è un programma a finestre: in un terminale aperto a mano PowerShell e il Prompt dei comandi non aspettano che
+finisca, quindi la risposta può comparire dopo il prompt e il codice di uscita non si legge. Gli agenti leggono l'uscita
+del comando e non hanno questo problema. A mano aggiungi `| more`, per esempio `fantino stato | more`.
 
 ### Su Linux con XFCE Alt+trascinamento sposta la finestra
 
