@@ -113,6 +113,7 @@ jobs:
         if: matrix.sistema == 'linux'
         run: |
           d=usr/lib/Fantino/netcoredbg/netcoredbg
+          dpkg-deb -c target/release/bundle/deb/*.deb | grep -iE "netcoredbg|NOTICES|LICENSE" | head -20 || true
           dpkg-deb -c target/release/bundle/deb/*.deb | grep -E "^-rwx.* \./$d\$"
           rpm -qlvp target/release/bundle/rpm/*.rpm | grep -E "^-rwx.* /$d\$"
           rpm -qlp target/release/bundle/rpm/*.rpm | grep -x /usr/lib/Fantino/THIRD-PARTY-NOTICES.txt
