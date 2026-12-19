@@ -10,9 +10,16 @@ use std::path::{Path, PathBuf};
 /// Versioni della specifica MCP, dalla più nuova: si risponde con quella chiesta se c'è, altrimenti con la più nuova.
 pub const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
+/// Versioni in cui JSON-RPC ammette più richieste in un array.
+const BATCH: [&str; 2] = ["2025-03-26", "2024-11-05"];
+
 pub struct Server {
     /// Cartella da cui è partito il server: vale per i percorsi relativi e per `cerca` senza cartella.
     cwd: PathBuf,
+    /// Versione scelta all'inizializzazione.
+    version: Option<&'static str>,
+    /// Il client ha confermato l'inizializzazione: solo da qui si usano gli strumenti.
+    ready: bool,
 }
 
 fn string(desc: &str) -> Value {
@@ -77,7 +84,7 @@ fn take<T: DeserializeOwned>(args: &Value) -> Result<T, String> {
 
 impl Server {
     pub fn new(cwd: PathBuf) -> Self {
-        Server { cwd }
+        Server { cwd, version: None, ready: false }
     }
 
     fn path(&self, p: &str) -> String {
@@ -109,18 +116,58 @@ impl Server {
         Ok(Request::new(name, argomenti))
     }
 
-    /// Risponde a una riga ricevuta; `None` per le notifiche. `call` porta la richiesta al Fantino aperto.
+    /// Risponde a una riga ricevuta; `None` per le notifiche e le risposte. `call` porta la richiesta al Fantino aperto.
     pub fn handle(&mut self, line: &str, call: &mut dyn FnMut(Request) -> Reply) -> Option<String> {
         let message: Value = match serde_json::from_str(line) {
             Ok(m) => m,
             Err(_) => return Some(rpc_error(Value::Null, -32700, "JSON non valido").to_string()),
         };
-        let Some(id) = message.get("id").cloned() else { return None };
-        let params = message.get("params").cloned().unwrap_or(Value::Null);
-        let result = match message.get("method").and_then(Value::as_str) {
-            Some("initialize") => {
-                let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
+        let Value::Array(batch) = message else { return self.one(&message, call, false).map(|v| v.to_string()) };
+        // Richieste multiple: solo nelle versioni della specifica che le prevedono, e mai per l'inizializzazione.
+        if !self.version.is_some_and(|v| BATCH.contains(&v)) {
+            return Some(rpc_error(Value::Null, -32600, "Richieste multiple non ammesse in questa versione").to_string());
+        }
+        if batch.is_empty() {
+            return Some(rpc_error(Value::Null, -32600, "Richiesta non valida").to_string());
+        }
+        let out: Vec<Value> = batch.iter().filter_map(|m| self.one(m, call, true)).collect();
+        (!out.is_empty()).then(|| Value::Array(out).to_string())
+    }
+
+    /// Un messaggio JSON-RPC 2.0: richiesta con `id` stringa o intero, notifica senza `id`, o risposta da ignorare.
+    fn one(&mut self, m: &Value, call: &mut dyn FnMut(Request) -> Reply, in_batch: bool) -> Option<Value> {
+        let invalid = || Some(rpc_error(Value::Null, -32600, "Richiesta non valida"));
+        let Some(obj) = m.as_object() else { return invalid() };
+        let id = obj.get("id");
+        let id_ok = id.is_some_and(|i| i.is_string() || i.is_i64() || i.is_u64());
+        if obj.get("jsonrpc") != Some(&json!("2.0")) {
+            return id_ok.then(|| rpc_error(id.cloned().unwrap_or_default(), -32600, "Manca jsonrpc 2.0")).or_else(invalid);
+        }
+        let Some(method) = obj.get("method").and_then(Value::as_str) else {
+            // Una risposta del client: non c'è nulla da rispondere.
+            return if id_ok && (obj.contains_key("result") || obj.contains_key("error")) { None } else { invalid() };
+        };
+        if id.is_none() {
+            if method == "notifications/initialized" && self.version.is_some() {
+                self.ready = true;
+            }
+            return None;
+        }
+        if !id_ok {
+            return invalid();
+        }
+        let id = id.cloned().unwrap_or_default();
+        let params = obj.get("params").cloned().unwrap_or(Value::Null);
+        let result = match method {
+            "initialize" => {
+                if in_batch || self.version.is_some() {
+                    return Some(rpc_error(id, -32600, "Inizializzazione già fatta o in una richiesta multipla"));
+                }
+                let Some(asked) = params.get("protocolVersion").and_then(Value::as_str) else {
+                    return Some(rpc_error(id, -32602, "Manca protocolVersion"));
+                };
                 let chosen = VERSIONS.iter().find(|v| **v == asked).copied().unwrap_or(VERSIONS[0]);
+                self.version = Some(chosen);
                 json!({
                     "protocolVersion": chosen,
                     "capabilities": { "tools": { "listChanged": false } },
@@ -128,21 +175,25 @@ impl Server {
                     "instructions": "Strumenti per mostrare all'utente file, righe, differenze e percorsi a tappe in Fantino, cercare nel progetto e leggere ciò che l'utente ha aperto. Non modificano file e non fanno commit.",
                 })
             }
-            Some("ping") => json!({}),
-            Some("tools/list") => json!({ "tools": tools() }),
-            Some("tools/call") => {
+            "ping" => json!({}),
+            _ if !self.ready => return Some(rpc_error(id, -32002, "Server non inizializzato")),
+            "tools/list" => json!({ "tools": tools() }),
+            "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");
                 let request = match self.request(name, params.get("arguments").unwrap_or(&Value::Null)) {
                     Ok(r) => r,
-                    Err(e) if name.is_empty() || e.starts_with("Strumento") => return Some(rpc_error(id, -32602, &e).to_string()),
-                    Err(e) => return Some(json!({ "jsonrpc": "2.0", "id": id, "result": result(&Reply::unreachable(e)) }).to_string()),
+                    Err(e) if name.is_empty() || e.starts_with("Strumento") => return Some(rpc_error(id, -32602, &e)),
+                    Err(e) => return Some(json!({ "jsonrpc": "2.0", "id": id, "result": result(&Reply::unreachable(e)) })),
                 };
-                result(&call(request))
+                // Parametri controllati prima di arrivare a Fantino, come dalla riga di comando.
+                match super::args::check(&request) {
+                    Ok(()) => result(&call(request)),
+                    Err(e) => result(&e),
+                }
             }
-            Some(_) => return Some(rpc_error(id, -32601, "Metodo non disponibile").to_string()),
-            None => return Some(rpc_error(id, -32600, "Richiesta non valida").to_string()),
+            _ => return Some(rpc_error(id, -32601, "Metodo non disponibile")),
         };
-        Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string())
+        Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
     }
 }
 

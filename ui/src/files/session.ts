@@ -1,6 +1,6 @@
 // Schede dei file di ogni progetto: apertura, chiusura, salvataggio e ritorno al progetto.
 import type { EditorView } from "@codemirror/view";
-import { type Change, type Recent, el, filesExist } from "../api";
+import { type Change, type Recent, el, filesExist, fullPath } from "../api";
 import { closing, confirm } from "../dialogs/confirm";
 import { Editor, addFileExtension } from "../editor/editor";
 import type { TextPosition } from "../editor/setup";
@@ -371,8 +371,14 @@ export class Files {
   focus(): void { if (this.mounted) this.editor.focus(); }
   find(replace: boolean): void { if (this.mounted) this.editor.find(replace); }
   selectedText(): string { return this.mounted ? this.editor.selectedText() : ""; }
-  /** Testo non salvato di un file in una scheda di qualsiasi progetto (REQ-392, REQ-393). */
-  unsaved(root: string, path: string): string | undefined { const t = this.opened(root, path); return t && this.saver.dirty(t) ? this.saver.doc(t).toString() : undefined; }
+  /** Testo della scheda di un file, cercata per percorso completo anche nei progetti che lo contengono (REQ-392, REQ-393). */
+  tabText(full: string): { text: string; dirty: boolean } | undefined {
+    const same = (t: FileTab) => (full.includes("\\") ? fullPath(t.root, t.path).toLowerCase() === full.toLowerCase() : fullPath(t.root, t.path) === full);
+    const t = this.everyTab.map(textOf).find((x): x is FileTab => !!x && x.loaded && same(x));
+    return t && { text: this.saver.doc(t).toString(), dirty: this.saver.dirty(t) };
+  }
+  /** Scheda il cui contenuto è davvero mostrato. */
+  get shown(): Tab | undefined { return this.mounted; }
 
   private typed(): void {
     const t = textOf(this.mounted);

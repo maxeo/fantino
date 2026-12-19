@@ -92,11 +92,13 @@ function clear(view: EditorView): void {
   view.dispatch({ effects: setLines.of(null) });
 }
 
+// L'estensione si registra quando si carica il modulo, prima che si ripristinino le schede dell'avvio.
+addFileExtension(field);
+
 /** `root`: cartella del progetto attivo; `view`: testo del file mostrato. */
 export function setupMarks(root: () => string | undefined, view: () => EditorView | undefined): void {
   currentRoot = root;
   currentView = view;
-  addFileExtension(field);
 }
 
 /** Nuova evidenziazione nel progetto: sostituisce la precedente. Il file deve essere già quello mostrato. */

@@ -9,8 +9,8 @@ use std::path::Path;
 pub enum Plan {
     /// Confronto con l'ultimo commit, come dalla vista Modifiche (REQ-164).
     Head { change: Change },
-    /// Testo del file nella versione chiesta; `None` se lì il file non c'è.
-    Version { text: Option<String> },
+    /// Testo del file nella versione chiesta, `None` se lì il file non c'è; `disk` falso se il file non è più su disco.
+    Version { text: Option<String>, disk: bool },
     /// Testo su disco, a sinistra della proposta; `None` per un file nuovo.
     Proposal { text: Option<String> },
 }
@@ -25,7 +25,7 @@ pub fn head(root: &Path, rel: &str) -> Result<Plan, String> {
     }
     let found = git::status(root).map_err(String::from)?.changes.into_iter().find(|c| c.path == rel);
     let change = found.unwrap_or_else(|| {
-        let text = super::read::check_text(&root.join(rel)).is_ok();
+        let text = super::read::check_text(root, &root.join(rel)).is_ok();
         Change { path: rel.into(), old_path: None, kind: Kind::Modified, added: text.then_some(0), removed: text.then_some(0), prepared: false, stamp: git::stamp(&root.join(rel)) }
     });
     Ok(Plan::Head { change })
@@ -44,18 +44,15 @@ pub fn version(root: &Path, rel: &str, rif: &str) -> Result<Plan, String> {
         return Err(missing());
     }
     let listed = git::git(root, &["--literal-pathspecs", "ls-tree", "-z", &hash, "--", rel]).map_err(String::from)?;
+    let disk = root.join(rel).exists();
     if listed.is_empty() {
-        return Ok(Plan::Version { text: None });
+        return Ok(Plan::Version { text: None, disk });
     }
-    git::text_at(root, &hash, rel).map(|t| Plan::Version { text: Some(t) }).map_err(|e| format!("{rel}: {e}"))
+    git::text_at(root, &hash, rel).map(|t| Plan::Version { text: Some(t), disk }).map_err(|e| format!("{rel}: {e}"))
 }
 
-/// Testo su disco da mettere a sinistra della proposta (REQ-390).
+/// Testo su disco da mettere a sinistra della proposta (REQ-390), letto solo dentro il progetto.
 pub fn proposal(root: &Path, rel: &str) -> Result<Plan, String> {
-    match crate::files::read_text(root, rel) {
-        Ok(t) => Ok(Plan::Proposal { text: Some(t) }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Plan::Proposal { text: None }),
-        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(format!("{rel} non si può aprire come testo: file binario")),
-        Err(e) => Err(format!("{rel}: {}", crate::document::message(&e))),
-    }
+    let path = crate::files::resolve(root, rel).map_err(|e| crate::document::message(&e))?;
+    super::read::whole(root, &path).map(|text| Plan::Proposal { text })
 }

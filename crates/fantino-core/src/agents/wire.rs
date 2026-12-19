@@ -5,8 +5,9 @@ use std::io::{self, Read, Write};
 
 /// Intestazione di una richiesta di un agente; quella della finestra unica è `startup::MAGIC`.
 pub const MAGIC: &[u8] = b"FANTINO A\n";
-/// Una richiesta può portare un testo proposto di 10 MB, che in JSON può crescere.
-pub const MAX_FRAME: usize = 64 * 1024 * 1024;
+/// Una richiesta può portare un testo proposto di 10 MB, che in JSON può crescere; una risposta di `leggi` porta al
+/// massimo 8 MB di testo (`read::MAX_LINES_TEXT`).
+pub const MAX_FRAME: usize = 24 * 1024 * 1024;
 
 /// Versione di Fantino che manda o riceve i comandi.
 pub fn version() -> &'static str {
@@ -75,8 +76,14 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
     out
 }
 
+/// Una risposta troppo grande per il canale diventa un errore che lo dice.
 pub fn encode_reply(r: &Reply) -> Vec<u8> {
-    frame(&serde_json::to_vec(r).unwrap_or_default())
+    let body = serde_json::to_vec(r).unwrap_or_default();
+    if body.len() <= MAX_FRAME {
+        return frame(&body);
+    }
+    let error = Reply::failed("La risposta supera 24 MB: chiedi meno dati, per esempio un intervallo di righe più piccolo");
+    frame(&serde_json::to_vec(&error).unwrap_or_default())
 }
 
 fn frame(body: &[u8]) -> Vec<u8> {
@@ -85,7 +92,8 @@ fn frame(body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Legge un blocco con la sua lunghezza; oltre `MAX_FRAME` byte si rifiuta senza leggerlo.
+/// Legge un blocco con la sua lunghezza; oltre `MAX_FRAME` byte si rifiuta senza leggerlo. La memoria cresce con i
+/// dati che arrivano davvero, non con la lunghezza dichiarata.
 pub fn read_frame(mut r: impl Read) -> io::Result<Vec<u8>> {
     let mut len = [0; 4];
     r.read_exact(&mut len)?;
@@ -93,9 +101,41 @@ pub fn read_frame(mut r: impl Read) -> io::Result<Vec<u8>> {
     if len > MAX_FRAME {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "messaggio troppo grande"));
     }
-    let mut body = vec![0; len];
-    r.read_exact(&mut body)?;
+    let mut body = Vec::with_capacity(len.min(64 * 1024));
+    r.take(len as u64).read_to_end(&mut body)?;
+    if body.len() < len {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
     Ok(body)
+}
+
+/// Perché una risposta non è arrivata.
+#[derive(Debug, PartialEq)]
+pub enum Missing {
+    /// Chi ascolta ha chiuso senza scrivere nulla: un Fantino che non conosce i comandi degli agenti.
+    Closed,
+    /// La risposta non è arrivata in tempo.
+    Late,
+    /// Sono arrivati dati che non sono una risposta.
+    Malformed,
+}
+
+/// Legge la risposta e dice perché manca, se manca.
+pub fn read_reply(mut r: impl Read) -> Result<Reply, Missing> {
+    let late = |e: &io::Error| matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted);
+    let mut first = [0; 1];
+    match r.read(&mut first) {
+        Ok(0) => return Err(Missing::Closed),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Err(Missing::Closed),
+        Err(e) if late(&e) => return Err(Missing::Late),
+        Err(_) => return Err(Missing::Malformed),
+    }
+    match read_frame((&first[..]).chain(r)) {
+        Ok(body) => decode_reply(&body).ok_or(Missing::Malformed),
+        Err(e) if late(&e) => Err(Missing::Late),
+        Err(_) => Err(Missing::Malformed),
+    }
 }
 
 pub fn write_reply(mut w: impl Write, r: &Reply) -> io::Result<()> {

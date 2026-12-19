@@ -6,7 +6,9 @@ use fantino_core::{
         args::{Search, Tour},
         diff::{self, Plan},
         find::{self, Found},
+        confine,
         place::{self, owner},
+        queue::Queue,
         read::{self, Lines},
         tour::{self, Planned},
         wire::{Reply, Request},
@@ -16,9 +18,9 @@ use fantino_core::{
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
     path::PathBuf,
-    sync::{Mutex, atomic::{AtomicU64, Ordering}, mpsc::Sender},
+    sync::{Mutex, mpsc::Sender},
+    time::Instant,
 };
 use tauri::{AppHandle, State};
 
@@ -29,30 +31,33 @@ pub struct Pending {
     argomenti: Value,
 }
 
+/// Comandi in attesa dell'interfaccia, limitati e con scadenza.
 #[derive(Default)]
-pub struct Agents {
-    next: AtomicU64,
-    queue: Mutex<Vec<Pending>>,
-    waiting: Mutex<HashMap<u64, Sender<Reply>>>,
-}
+pub struct Agents(Mutex<Queue<Sender<Reply>>>);
 
 impl Agents {
-    pub fn push(&self, r: Request, reply: Sender<Reply>) {
-        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.waiting.lock().unwrap().insert(id, reply);
-        self.queue.lock().unwrap().push(Pending { id, comando: r.comando, argomenti: r.argomenti });
+    /// Falso se la coda è piena: chi aspetta riceve subito l'errore.
+    pub fn push(&self, r: Request, reply: Sender<Reply>, until: Instant) -> bool {
+        let now = Instant::now();
+        let mut q = self.0.lock().unwrap();
+        if q.push(r, reply.clone(), now, until.saturating_duration_since(now)).is_some() {
+            return true;
+        }
+        let _ = reply.send(Reply::failed("Troppi comandi in attesa: riprova tra poco"));
+        false
     }
 }
 
-/// Comandi arrivati e non ancora presi dall'interfaccia.
+/// Comandi arrivati e non ancora presi dall'interfaccia, senza quelli scaduti.
 #[tauri::command]
 pub fn agent_take(agents: State<Agents>) -> Vec<Pending> {
-    std::mem::take(&mut *agents.queue.lock().unwrap())
+    let taken = agents.0.lock().unwrap().take(Instant::now());
+    taken.into_iter().map(|i| Pending { id: i.id, comando: i.request.comando, argomenti: i.request.argomenti }).collect()
 }
 
 #[tauri::command]
 pub fn agent_answer(agents: State<Agents>, id: u64, reply: Reply) {
-    if let Some(tx) = agents.waiting.lock().unwrap().remove(&id) {
+    if let Some(tx) = agents.0.lock().unwrap().answer(id) {
         let _ = tx.send(reply);
     }
 }
@@ -86,23 +91,26 @@ pub struct Located {
 /// Progetto che contiene il percorso, con il percorso dentro il progetto.
 #[tauri::command(async)]
 pub fn agent_locate(app: State<App>, path: PathBuf, open: Vec<PathBuf>) -> Result<Located, String> {
+    confine::plain(&path)?;
     let all = projects(&app, &open);
-    let (project, path) = owner(&all, &path).map(|(p, rel)| (p.clone(), rel)).ok_or_else(|| place::outside(&path))?;
-    Ok(Located { project, path })
+    let (project, rel) = owner(&all, &path).map(|(p, rel)| (p.clone(), rel)).ok_or_else(|| place::outside(&path))?;
+    // La destinazione effettiva, dopo collegamenti e junction, deve stare nel progetto.
+    confine::target(&project.root, &path)?;
+    Ok(Located { project, path: rel })
 }
 
-/// Il file esiste e si apre come testo (REQ-387).
+/// Il file, già trovato nel suo progetto, sta nel progetto, è un file normale e si apre come testo (REQ-387).
 #[tauri::command(async)]
-pub fn agent_check(path: PathBuf) -> Result<(), String> {
-    read::check_text(&path)
+pub fn agent_check(app: State<App>, root: PathBuf, path: PathBuf) -> Result<(), String> {
+    read::check_text(&app.known(&root)?, &path)
 }
 
-/// Righe di un testo di una scheda, o del file su disco se `text` manca (REQ-393).
+/// Righe di un testo di una scheda, o del file su disco del progetto se `text` manca (REQ-393).
 #[tauri::command(async)]
-pub fn agent_read(path: PathBuf, da: Option<u32>, a: Option<u32>, text: Option<String>) -> Result<Lines, String> {
+pub fn agent_read(app: State<App>, root: PathBuf, path: PathBuf, da: Option<u32>, a: Option<u32>, text: Option<String>) -> Result<Lines, String> {
     match text {
         Some(t) => read::slice(&t, da, a),
-        None => read::from_disk(&path, da, a),
+        None => read::from_disk(&app.known(&root)?, &path, da, a),
     }
 }
 
@@ -117,8 +125,10 @@ pub struct Searched {
 #[tauri::command(async)]
 pub fn agent_search(app: State<App>, args: Search, open: Vec<PathBuf>) -> Result<Searched, String> {
     let dir = PathBuf::from(&args.cartella);
+    confine::plain(&dir)?;
     let all = projects(&app, &open);
     let project = owner(&all, &dir).map(|(p, _)| p.clone()).ok_or_else(|| place::outside(&dir))?;
+    confine::target(&project.root, &dir)?;
     let found = find::find(&project.root, &args)?;
     Ok(Searched { text: find::text(&found), project, found })
 }
@@ -133,6 +143,7 @@ pub fn agent_tour(app: State<App>, args: Tour, open: Vec<PathBuf>) -> Result<Pla
 #[tauri::command(async)]
 pub fn agent_diff(app: State<App>, root: PathBuf, path: String, rif: Option<String>, proposal: bool) -> Result<Plan, String> {
     let root = app.known(&root)?;
+    confine::target(&root, &fantino_core::files::resolve(&root, &path).map_err(|e| fantino_core::document::message(&e))?)?;
     match (rif, proposal) {
         (_, true) => diff::proposal(&root, &path),
         (Some(r), _) => diff::version(&root, &path, &r),

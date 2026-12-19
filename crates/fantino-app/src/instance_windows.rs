@@ -5,12 +5,12 @@ use std::{
     os::windows::ffi::OsStrExt,
     path::Path,
     ptr::{null, null_mut},
-    sync::mpsc::Sender,
+    sync::{Arc, Condvar, Mutex, atomic::{AtomicBool, Ordering}, mpsc::Sender},
     thread,
     time::{Duration, Instant},
 };
-use super::{Asked, Message};
-use fantino_core::agents::wire;
+use super::{Asked, Message, Ticket};
+use fantino_core::agents::{peer::is_fantino, wire};
 use windows_sys::Win32::{
     Foundation::{
         CloseHandle, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError,
@@ -29,7 +29,11 @@ use windows_sys::Win32::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
             PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe, WaitNamedPipeW,
         },
-        Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
+        IO::CancelSynchronousIo,
+        Threading::{
+            GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken, OpenThread, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW, THREAD_TERMINATE,
+        },
     },
     UI::WindowsAndMessaging::AllowSetForegroundWindow,
 };
@@ -105,8 +109,56 @@ fn create(name: &Name, sd: PSECURITY_DESCRIPTOR, first: bool) -> Option<Handle> 
     (h != INVALID_HANDLE_VALUE).then(|| Handle(h))
 }
 
-/// Un collegamento accettato: si legge fino alla chiusura di chi scrive o fino al limite di tempo.
-struct Client(Handle, Instant);
+/// Interrompe le letture e le scritture bloccanti di questo thread alla scadenza: chi non legge o non scrive non
+/// trattiene per sempre il thread e la pipe.
+struct Watchdog {
+    stop: Arc<(Mutex<bool>, Condvar)>,
+    fired: Arc<AtomicBool>,
+}
+
+impl Watchdog {
+    fn new(at: Instant) -> Watchdog {
+        let stop = Arc::new((Mutex::new(false), Condvar::new()));
+        let fired = Arc::new(AtomicBool::new(false));
+        // SAFETY: si chiede la maniglia del thread corrente, solo per annullarne l'I/O.
+        let thread = unsafe { OpenThread(THREAD_TERMINATE, 0, GetCurrentThreadId()) } as usize;
+        let (s, f) = (stop.clone(), fired.clone());
+        thread::spawn(move || {
+            let (lock, cv) = &*s;
+            let mut done = lock.lock().unwrap();
+            while !*done {
+                let now = Instant::now();
+                if now >= at {
+                    f.store(true, Ordering::SeqCst);
+                    // SAFETY: maniglia valida del thread da interrompere; si ripete finché l'I/O non finisce.
+                    unsafe { CancelSynchronousIo(thread as HANDLE) };
+                    done = cv.wait_timeout(done, Duration::from_millis(50)).unwrap().0;
+                } else {
+                    done = cv.wait_timeout(done, at - now).unwrap().0;
+                }
+            }
+            if thread != 0 {
+                // SAFETY: maniglia aperta sopra e non più usata.
+                unsafe { CloseHandle(thread as HANDLE) };
+            }
+        });
+        Watchdog { stop, fired }
+    }
+
+    fn fired(&self) -> bool {
+        self.fired.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        *self.stop.0.lock().unwrap() = true;
+        self.stop.1.notify_all();
+    }
+}
+
+/// Un collegamento accettato: si legge fino alla chiusura di chi scrive o fino alla scadenza.
+struct Client(Handle, Instant, #[allow(dead_code)] Ticket);
 impl io::Read for Client {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut n = 0;
@@ -136,17 +188,19 @@ impl io::Read for Client {
 }
 impl io::Write for Client {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let _w = Watchdog::new(self.1);
         write_to(&self.0, buf)
     }
-    /// Aspetta che chi ha chiesto abbia letto tutto: DisconnectNamedPipe butta ciò che resta nella pipe.
+    /// Aspetta che chi ha chiesto abbia letto tutto, ma non oltre la scadenza: DisconnectNamedPipe butta ciò che resta.
     fn flush(&mut self) -> io::Result<()> {
+        let _w = Watchdog::new(self.1);
         // SAFETY: maniglia valida della pipe.
         if unsafe { FlushFileBuffers(self.0.0) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
     }
 }
 impl super::Conn for Client {
-    fn patience(&mut self, wait: Duration) {
-        self.1 = Instant::now() + wait;
+    fn deadline(&mut self, at: Instant) {
+        self.1 = at;
     }
 }
 impl Drop for Client {
@@ -174,9 +228,13 @@ pub fn listen(name: &Name, tx: Sender<Message>) {
             }
         };
         let current = std::mem::replace(&mut pipe, next);
-        if connected {
+        // Oltre i collegamenti ammessi la pipe si chiude subito, senza thread.
+        if let (true, Some(ticket)) = (connected, Ticket::take()) {
             let tx = tx.clone();
-            thread::spawn(move || super::receive(Client(current, Instant::now() + Duration::from_secs(2)), &tx));
+            thread::spawn(move || super::receive(Client(current, Instant::now() + Duration::from_secs(2), ticket), &tx));
+        } else {
+            // SAFETY: maniglia valida della pipe.
+            unsafe { DisconnectNamedPipe(current.0) };
         }
     });
 }
@@ -196,8 +254,8 @@ pub fn send(name: &Name, message: &[u8]) -> io::Result<()> {
     let pipe = Handle(h);
     let mut pid = 0;
     // SAFETY: maniglia valida della pipe.
-    if unsafe { GetNamedPipeServerProcessId(pipe.0, &mut pid) } == 0 || !same_user(pid) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "pipe di un altro utente"));
+    if unsafe { GetNamedPipeServerProcessId(pipe.0, &mut pid) } == 0 || !same_user(pid) || !fantino(pid) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "pipe di un altro utente o di un altro programma"));
     }
     unsafe { AllowSetForegroundWindow(pid) };
     let mut written = 0;
@@ -287,17 +345,38 @@ pub fn exchange(name: &Name, request: &[u8]) -> Asked {
     // Il Fantino aperto può portare la sua finestra in primo piano (REQ-387).
     unsafe { AllowSetForegroundWindow(pid) };
     let mut pipe = Pipe(pipe);
+    // Chi chiede non aspetta per sempre: alla scadenza letture e scritture si interrompono.
+    let watchdog = Watchdog::new(Instant::now() + super::CLIENT_WAIT);
     if io::Write::write_all(&mut pipe, request).is_err() {
-        return Asked::Old;
+        return if watchdog.fired() { Asked::Late } else { Asked::Old };
     }
-    match wire::read_frame(&mut pipe).ok().and_then(|b| wire::decode_reply(&b)) {
-        Some(r) => Asked::Reply(r),
-        None => Asked::Old,
+    let reply = wire::read_reply(&mut pipe);
+    if reply.is_err() && watchdog.fired() {
+        return Asked::Late;
     }
+    Asked::from(reply)
 }
 
+/// Chi ascolta è un Fantino dello stesso utente (REQ-374).
 fn server_is_me(pipe: &Handle) -> Option<u32> {
     let mut pid = 0;
     // SAFETY: maniglia valida della pipe.
-    (unsafe { GetNamedPipeServerProcessId(pipe.0, &mut pid) } != 0 && same_user(pid)).then_some(pid)
+    (unsafe { GetNamedPipeServerProcessId(pipe.0, &mut pid) } != 0 && same_user(pid) && fantino(pid)).then_some(pid)
+}
+
+/// L'eseguibile del processo è un Fantino.
+fn fantino(pid: u32) -> bool {
+    // SAFETY: si chiede solo di leggere il nome dell'eseguibile.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return false;
+    }
+    let process = Handle(process);
+    let mut buf = vec![0u16; 32_768];
+    let mut len = buf.len() as u32;
+    // SAFETY: buffer valido per `len` caratteri.
+    if unsafe { QueryFullProcessImageNameW(process.0, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) } == 0 {
+        return false;
+    }
+    is_fantino(Path::new(&String::from_utf16_lossy(&buf[..len as usize])))
 }

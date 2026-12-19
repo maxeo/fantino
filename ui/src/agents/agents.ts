@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { EditorView } from "@codemirror/view";
-import { type Recent, type Repo, type Status, el } from "../api";
+import { type Recent, type Repo, type Status, el, fullPath } from "../api";
 import type { Files } from "../files/session";
 import { fileName } from "../files/tab";
 import type { SearchDialog } from "../search/dialog";
@@ -43,7 +43,8 @@ const waiting = () => document.body.inert || [...document.querySelectorAll("dial
 const openPaths = () => h.opened().map((p) => p.path);
 
 async function locate(path: string, outside?: string): Promise<Located> {
-  return invoke<Located>("agent_locate", { path, open: openPaths() }).catch((e) => refuse(outside ?? String(e)));
+  // `outside` sostituisce solo il messaggio di un percorso fuori da tutti i progetti.
+  return invoke<Located>("agent_locate", { path, open: openPaths() }).catch((e) => refuse(outside && String(e).includes("non appartiene a nessun progetto") ? outside : String(e)));
 }
 
 /** Attiva il progetto del comando, aprendolo se serve (REQ-387). */
@@ -63,10 +64,11 @@ async function show(l: Located, line: number, column = 1): Promise<void> {
   void invoke("agent_front");
 }
 
-/** Il file esiste, si apre come testo e appartiene a un progetto (REQ-377, REQ-387). */
+/** Il file appartiene a un progetto e solo allora si controlla che esista e si apra come testo (REQ-377, REQ-387). */
 async function textFile(file: string): Promise<Located> {
-  await invoke("agent_check", { path: file }).catch((e) => refuse(String(e)));
-  return locate(file);
+  const l = await locate(file);
+  await invoke("agent_check", { root: l.project.root, path: file }).catch((e) => refuse(String(e)));
+  return l;
 }
 
 const position = (l: Located, line: number) => `${fileName(l.path)}:${line}`;
@@ -88,7 +90,7 @@ async function evidenzia(a: { file: string; riga: number; fine?: number; nota?: 
   return done(`Evidenziate le righe ${lines} di ${l.path}`, { progetto: l.project.name, file: l.path, riga: a.riga, fine: to });
 }
 
-type Plan = { kind: "head"; change: import("../api").Change } | { kind: "version" | "proposal"; text: string | null };
+type Plan = { kind: "head"; change: import("../api").Change } | { kind: "version"; text: string | null; disk: boolean } | { kind: "proposal"; text: string | null };
 
 async function diff(a: { file: string; rif?: string | null; testo?: string | null }): Promise<Reply> {
   const l = await locate(a.file);
@@ -100,7 +102,9 @@ async function diff(a: { file: string; rif?: string | null; testo?: string | nul
   if (plan.kind === "head") await h.files.openDiff(l.project.root, plan.change);
   else if (plan.kind === "version") {
     label = a.rif!;
-    await h.files.openDiff(l.project.root, change, undefined, undefined, undefined, { label, before: { title: `Versione ${label}`, text: plan.text } });
+    // Un file eliminato dal disco ha a destra il lato vuoto, in sola lettura.
+    const after = plan.disk ? undefined : { title: "Su disco", text: null };
+    await h.files.openDiff(l.project.root, change, undefined, undefined, undefined, { label, before: { title: `Versione ${label}`, text: plan.text }, after });
   } else {
     label = "proposta";
     await h.files.openDiff(l.project.root, change, undefined, undefined, undefined, {
@@ -108,7 +112,7 @@ async function diff(a: { file: string; rif?: string | null; testo?: string | nul
     });
   }
   const t = h.files.active;
-  if (t?.kind !== "diff" || t.path !== l.path) refuse(`Impossibile mostrare il confronto di ${l.path}`);
+  if (t?.kind !== "diff" || t.path !== l.path || h.files.shown !== t) refuse(`Impossibile mostrare il confronto di ${l.path}`);
   void invoke("agent_front");
   h.status(`Agente: confronto ${fileName(l.path)} (${label})`);
   return done(`Confronto aperto: ${fileName(l.path)} (${label})`, { progetto: l.project.name, file: l.path, scheda: `${fileName(l.path)} (${label})` });
@@ -143,7 +147,7 @@ function stato(): Reply {
   const t = h.files.active;
   let file = null, cursore = null, selezioni: { inizio: object; fine: object; testo: string }[] = [];
   if (t) {
-    const unsaved = h.files.unsaved(t.root, t.path) !== undefined;
+    const unsaved = !!h.files.tabText(fullPath(t.root, t.path))?.dirty;
     file = { percorso: t.path, tipo: t.kind === "diff" ? "confronto" : "file", non_salvato: unsaved };
     lines.push(`File: ${t.path}${t.kind === "diff" ? " (confronto)" : ""}${unsaved ? " (testo non salvato)" : ""}`);
     const v = h.files.view;
@@ -165,11 +169,13 @@ function stato(): Reply {
 
 async function leggi(a: { file: string; da?: number; a?: number }): Promise<Reply> {
   const l = await locate(a.file, "Il file non appartiene a un progetto di Fantino");
-  const text = h.files.unsaved(l.project.root, l.path);
-  const r = await invoke<{ testo: string; da: number; a: number; righe: number }>("agent_read", { path: a.file, da: a.da ?? null, a: a.a ?? null, text: text ?? null })
-    .catch((e) => refuse(String(e)));
+  // La scheda del file, anche aperta da un altro progetto che lo contiene.
+  const tab = h.files.tabText(fullPath(l.project.root, l.path));
+  const { testo, ...r } = await invoke<{ testo: string; da: number; a: number; righe: number }>("agent_read", {
+    root: l.project.root, path: a.file, da: a.da ?? null, a: a.a ?? null, text: tab?.text ?? null,
+  }).catch((e) => refuse(String(e)));
   h.status(`Agente: letto ${fileName(l.path)}`);
-  return done(r.testo, { progetto: l.project.name, file: l.path, ...r, non_salvato: text !== undefined }, text === undefined ? undefined : "testo non salvato");
+  return done(testo, { progetto: l.project.name, file: l.path, ...r, non_salvato: !!tab?.dirty }, tab?.dirty ? "testo non salvato" : undefined);
 }
 
 async function percorso(a: Record<string, unknown>): Promise<Reply> {
@@ -182,11 +188,12 @@ async function percorso(a: Record<string, unknown>): Promise<Reply> {
 }
 
 const SHOWS = new Set(["apri", "evidenzia", "diff", "percorso"]);
+const shows = (p: Pending) => SHOWS.has(p.comando) || (p.comando === "cerca" && !!p.argomenti.mostra);
+const WAITING = "Fantino sta aspettando una risposta dell'utente";
 
 async function run(p: Pending): Promise<Reply> {
   const a = p.argomenti as never;
-  const shows = SHOWS.has(p.comando) || (p.comando === "cerca" && !!p.argomenti.mostra);
-  if (shows && waiting()) return failed("Fantino sta aspettando una risposta dell'utente");
+  if (shows(p) && waiting()) return failed(WAITING);
   switch (p.comando) {
     case "apri": return apri(a);
     case "evidenzia": return evidenzia(a);
@@ -217,15 +224,19 @@ export async function setupAgents(host: AgentHost): Promise<void> {
   const banner = Object.assign(document.createElement("div"), { id: "proposal", hidden: true, textContent: "Modifica proposta da un agente: il file non è stato cambiato" });
   el("notice").after(banner);
   new MutationObserver(() => { const t = h.files.active; banner.hidden = !(t?.kind === "diff" && t.agent?.after); }).observe(el("filetabs"), { childList: true, subtree: true, attributes: true });
-  let queue = Promise.resolve();
-  const drain = () => {
-    queue = queue.then(async () => {
-      for (const p of await invoke<Pending[]>("agent_take")) {
-        const reply = await run(p).catch((e) => failed(e instanceof Refused ? e.message : `Errore: ${e}`));
-        await invoke("agent_answer", { id: p.id, reply });
-      }
-    }).catch(() => {});
+  // Ricezione ed esecuzione sono separate: i comandi si eseguono uno alla volta, nell'ordine di arrivo (REQ-380), ma
+  // quelli che arrivano mentre una conferma aspetta l'utente non restano in coda dietro di essa (REQ-381).
+  const answer = (p: Pending, reply: Reply) => invoke("agent_answer", { id: p.id, reply }).catch(() => {});
+  const exec = (p: Pending) => run(p).catch((e) => failed(e instanceof Refused ? e.message : `Errore: ${e}`)).then((reply) => answer(p, reply));
+  let chain: Promise<unknown> = Promise.resolve();
+  const drain = async () => {
+    for (const p of await invoke<Pending[]>("agent_take").catch(() => [] as Pending[])) {
+      if (shows(p) && waiting()) void answer(p, failed(WAITING));
+      // Leggere non cambia nulla: non aspetta la risposta dell'utente a un comando precedente.
+      else if (!shows(p) && waiting()) void exec(p);
+      else chain = chain.then(() => exec(p));
+    }
   };
-  await listen("agent-request", drain);
-  drain();
+  await listen("agent-request", () => void drain());
+  void drain();
 }

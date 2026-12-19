@@ -11,6 +11,14 @@ fn ask(server: &mut Server, message: Value, call: &mut dyn FnMut(Request) -> Rep
     server.handle(&message.to_string(), call).map(|s| serde_json::from_str(&s).unwrap())
 }
 
+/// Server già inizializzato con la versione corrente.
+fn ready() -> Server {
+    let mut s = Server::new(cwd());
+    ask(&mut s, json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": VERSIONS[0] } }), &mut never).unwrap();
+    assert!(ask(&mut s, json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut never).is_none());
+    s
+}
+
 fn never(_: Request) -> Reply {
     panic!("nessuno strumento doveva partire")
 }
@@ -24,7 +32,7 @@ fn speaks_json_rpc() {
     assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(r["result"]["serverInfo"]["name"], "fantino");
     assert!(r["result"]["capabilities"]["tools"].is_object());
-    let r = ask(&mut s, init("2099-01-01"), &mut never).unwrap();
+    let r = ask(&mut Server::new(cwd()), init("2099-01-01"), &mut never).unwrap();
     assert_eq!(r["result"]["protocolVersion"], VERSIONS[0]);
     assert!(ask(&mut s, json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut never).is_none());
     assert_eq!(ask(&mut s, json!({ "jsonrpc": "2.0", "id": "p", "method": "ping" }), &mut never).unwrap()["result"], json!({}));
@@ -36,7 +44,7 @@ fn speaks_json_rpc() {
 /// REQ-372, REQ-384: strumenti con i nomi dei comandi e i parametri in italiano.
 #[test]
 fn lists_the_tools() {
-    let mut s = Server::new(cwd());
+    let mut s = ready();
     let r = ask(&mut s, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &mut never).unwrap();
     let tools = r["result"]["tools"].as_array().unwrap();
     let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -54,7 +62,7 @@ fn lists_the_tools() {
 /// REQ-372: uno strumento diventa la stessa richiesta della riga di comando, con i percorsi assoluti.
 #[test]
 fn calls_become_requests() {
-    let mut s = Server::new(cwd());
+    let mut s = ready();
     let mut sent = Vec::new();
     let mut call = |r: Request| {
         sent.push(r);
@@ -82,4 +90,49 @@ fn calls_become_requests() {
     // Un errore di Fantino è un esito dello strumento, non del protocollo.
     let r = ask(&mut s, json!({ "jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": { "name": "stato" } }), &mut |_| Reply::unreachable("Fantino non è aperto")).unwrap();
     assert_eq!((r["result"]["isError"].as_bool(), r["result"]["content"][0]["text"].as_str()), (Some(true), Some("Fantino non è aperto")));
+}
+
+/// REQ-384: JSON-RPC 2.0 rispettato, strumenti solo dopo l'inizializzazione.
+#[test]
+fn rejects_what_is_not_json_rpc() {
+    let mut s = Server::new(cwd());
+    let r = |s: &mut Server, m: Value| ask(s, m, &mut never);
+    let tools = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    assert_eq!(r(&mut s, tools.clone()).unwrap()["error"]["code"], -32002);
+    assert_eq!(r(&mut s, json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" })).unwrap()["error"]["code"], -32602);
+    assert_eq!(r(&mut s, json!({ "jsonrpc": "1.0", "id": 1, "method": "ping" })).unwrap()["error"]["code"], -32600);
+    assert_eq!(r(&mut s, json!({ "jsonrpc": "2.0", "id": 1.5, "method": "ping" })).unwrap()["error"]["code"], -32600);
+    assert_eq!(r(&mut s, json!({ "jsonrpc": "2.0", "id": null, "method": "ping" })).unwrap()["error"]["code"], -32600);
+    assert_eq!(r(&mut s, json!({ "jsonrpc": "2.0", "id": [1], "method": "ping" })).unwrap()["error"]["code"], -32600);
+    assert_eq!(r(&mut s, json!({ "jsonrpc": "2.0" })).unwrap()["error"]["code"], -32600);
+    assert_eq!(r(&mut s, json!("ciao")).unwrap()["error"]["code"], -32600);
+    assert!(r(&mut s, json!({ "jsonrpc": "2.0", "id": 9, "result": {} })).is_none());
+    let init = json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } });
+    assert!(r(&mut s, init.clone()).unwrap()["result"].is_object());
+    assert_eq!(r(&mut s, init).unwrap()["error"]["code"], -32600);
+    // Prima della notifica gli strumenti non partono.
+    assert_eq!(r(&mut s, tools.clone()).unwrap()["error"]["code"], -32002);
+    assert!(r(&mut s, json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).is_none());
+    assert!(r(&mut s, tools).unwrap()["result"]["tools"].is_array());
+    // Con 2025-06-18 le richieste multiple non sono ammesse.
+    assert_eq!(r(&mut s, json!([{ "jsonrpc": "2.0", "id": 3, "method": "ping" }])).unwrap()["error"]["code"], -32600);
+    // Parametri sbagliati per Fantino: errore dello strumento senza chiamarlo.
+    let bad = r(&mut s, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "evidenzia", "arguments": { "file": "a.cs", "riga": 5, "fine": 2 } } })).unwrap();
+    assert_eq!(bad["result"]["isError"], true);
+}
+
+/// REQ-384: con la versione 2025-03-26 le richieste multiple ricevono una risposta per ciascuna, le notifiche nessuna.
+#[test]
+fn answers_batches_in_2025_03_26() {
+    let mut s = Server::new(cwd());
+    ask(&mut s, json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }), &mut never).unwrap();
+    let out = s.handle(&json!([{ "jsonrpc": "2.0", "method": "notifications/initialized" }, { "jsonrpc": "2.0", "id": "a", "method": "ping" }, { "jsonrpc": "2.0", "id": 2, "method": "tools/list" }]).to_string(), &mut never).unwrap();
+    let out: Value = serde_json::from_str(&out).unwrap();
+    let ids: Vec<_> = out.as_array().unwrap().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, [json!("a"), json!(2)]);
+    assert!(out[1]["result"]["tools"].is_array());
+    assert!(s.handle(&json!([{ "jsonrpc": "2.0", "method": "notifications/cancelled" }]).to_string(), &mut never).is_none());
+    assert_eq!(ask(&mut s, json!([]), &mut never).unwrap()["error"]["code"], -32600);
+    let again = ask(&mut s, json!([{ "jsonrpc": "2.0", "id": 5, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }]), &mut never).unwrap();
+    assert_eq!(again[0]["error"]["code"], -32600);
 }

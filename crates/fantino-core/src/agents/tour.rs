@@ -31,6 +31,7 @@ pub fn plan(projects: &[Recent], t: &Tour) -> Result<Planned, String> {
         return Err(format!("Il percorso deve avere da 1 a {MAX_STOPS} tappe: ne ha {}", t.tappe.len()));
     }
     let base = Path::new(&t.cartella);
+    super::confine::plain(base).map_err(|e| format!("Cartella del percorso non valida: {e}"))?;
     let mut project: Option<&Recent> = None;
     let mut tappe = Vec::new();
     for (i, s) in t.tappe.iter().enumerate() {
@@ -59,6 +60,8 @@ pub fn plan(projects: &[Recent], t: &Tour) -> Result<Planned, String> {
         if file.is_empty() {
             return Err(bad("indica un file, non la cartella del progetto".into()));
         }
+        // Anche un collegamento o una junction non devono portare fuori dal progetto.
+        super::confine::target(&project.expect("progetto scelto").root, &path).map_err(bad)?;
         tappe.push(Step { file, riga: s.riga, fine: s.fine.unwrap_or(s.riga), nota: s.nota.clone() });
     }
     Ok(Planned { titolo: t.titolo.clone(), progetto: project.cloned().expect("almeno una tappa"), tappe })

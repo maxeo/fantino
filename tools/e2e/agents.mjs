@@ -2,7 +2,7 @@
 // avviato dalla prova, con una cartella dei dati temporanea e quindi un canale separato da quello dell'utente. Solo Windows.
 // Uso: FANTINO_EXE=<eseguibile> FANTINO_PORT=<porta> node tools/e2e/agents.mjs
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,11 @@ git("add", ".");
 git("commit", "-qm", "base");
 writeFileSync(join(workshop, "src", "Ordini.cs"), ORDERS.replace("Totale = 0", "Totale = 10"));
 writeFileSync(join(workshop, "src", "Nuovo.cs"), "class Nuovo { }\n");
+// Un file oltre 10 MB chiede una conferma (REQ-104); una junction porta fuori dal progetto.
+writeFileSync(join(workshop, "grande.txt"), "y".repeat(10 * 1024 * 1024 + 10));
+mkdirSync(join(base, "Segreti"));
+writeFileSync(join(base, "Segreti", "chiave.txt"), "segreto\n");
+execFileSync("cmd", ["/c", "mklink", "/J", join(workshop, "fuori"), join(base, "Segreti")], { stdio: "ignore" });
 
 let failed = 0;
 const check = (name, ok, detail = "") => {
@@ -57,6 +62,22 @@ function cli(args, { input, cwd = workshop, dataDir = data } = {}) {
   return new Promise((ok) => p.on("exit", (code) => ok({ code, out: out.trim(), err: err.trim(), ms: Math.round(performance.now() - started) })));
 }
 const json = async (args, opts) => { const r = await cli([...args, "--json"], opts); return { ...r, reply: JSON.parse(r.out) }; };
+
+/** PID del processo che ascolta sul canale della cartella dei dati, letto dalla pipe stessa. */
+function serverPid(dataDir) {
+  const ps = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Pipe { [DllImport("kernel32.dll")] public static extern bool GetNamedPipeServerProcessId(IntPtr h, out uint pid); }'
+    $c = [IO.Pipes.NamedPipeClientStream]::new('.', '${pipeOf(dataDir).split("\\").pop()}', [IO.Pipes.PipeDirection]::Out); $c.Connect(3000)
+    $server = 0; [void][Pipe]::GetNamedPipeServerProcessId($c.SafePipeHandle.DangerousGetHandle(), [ref]$server); $c.Dispose(); $server`;
+  return Number(execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).trim());
+}
+
+/** Chiude solo il Fantino `pid`, se è ancora quello avviato dopo `since` con l'eseguibile della prova. */
+function closeStarted(pid, since) {
+  const ps = `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue
+    if (-not $p -or $p.Path -ne '${exe().replaceAll("'", "''")}' -or $p.StartTime -lt [DateTimeOffset]::FromUnixTimeMilliseconds(${since}).LocalDateTime) { 'diverso'; exit }
+    [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(15000)) { $p.Kill(); 'fermato' } else { 'chiuso' }`;
+  return execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).trim();
+}
 
 /** Server MCP: una richiesta JSON-RPC per riga, la risposta con lo stesso id. */
 function mcpServer() {
@@ -122,17 +143,20 @@ await launchApp({ repo: workshop, data, recent: [workshop, warehouse], out: base
   r = await cli(["stato"], { dataDir: join(base, "altri-dati") });
   check("REQ-376 con un'altra cartella dei dati Fantino non è aperto (codice 2)", r.code === 2 && r.err === "Fantino non è aperto", JSON.stringify(r));
 
-  // REQ-387, REQ-418: apri a riga e colonna, entro mezzo secondo.
-  r = await cli(["apri", "src/Ordini.cs:5:5"]);
-  await until(`tab() === "Ordini.cs" && line() === 5`);
+  // REQ-387, REQ-418: apri a riga e colonna; il tempo va dal lancio del comando alla prima volta che si vedono file e riga.
+  const started = performance.now();
+  const opening = cli(["apri", "src/Ordini.cs:5:5"]);
+  while (!(await js(`tab() === "Ordini.cs" && line() === 5`))) if (performance.now() - started > 10000) break; else await sleep(5);
+  const seen = Math.round(performance.now() - started);
+  r = await opening;
   check("REQ-387 `apri` apre il file alla riga", r.code === 0 && r.out === "Aperto src/Ordini.cs:5", JSON.stringify(r));
-  check(`REQ-418 \`apri\` mostra il file entro 0,5 s (${r.ms} ms)`, r.ms < 500);
+  check(`REQ-418 \`apri\` mostra file e riga entro 0,5 s dal lancio (${seen} ms)`, seen < 500);
   check("REQ-379 la barra di stato dice il comando", (await js(`qs("#status").textContent`)) === "Agente: aperto Ordini.cs:5", await js(`qs("#status").textContent`));
   check("REQ-48 REQ-387 l'albero si apre sul file e lo stato attivo è nel testo", await js(`!!document.activeElement.closest(".cm-editor") && [...document.querySelectorAll("#tree .sel")].some((e) => e.textContent.includes("Ordini.cs"))`));
   r = await cli(["apri", "src/Ordini.cs:999"]);
   await until(`line() === 8`);
   check("REQ-387 una riga oltre la fine porta all'ultima", r.code === 0);
-  for (const [name, file, want] of [["che non esiste", "src/Manca.cs", "File non trovato"], ["binario", "src/logo.bin", "file binario"], ["fuori dai progetti", join(base, "fuori.txt"), "non appartiene a nessun progetto"]]) {
+  for (const [name, file, want] of [["che non esiste", "src/Manca.cs", "File non trovato"], ["binario", "src/logo.bin", "file binario"], ["fuori dai progetti", join(base, "fuori.txt"), "non appartiene a nessun progetto"], ["oltre una junction", "fuori/chiave.txt", "porta fuori dal progetto"]]) {
     if (name === "fuori dai progetti") writeFileSync(file, "x");
     r = await cli(["apri", file]);
     check(`REQ-387 REQ-377 file ${name}: codice 1 e motivo`, r.code === 1 && r.err.includes(want) && (await js("tab()")) === "Ordini.cs", JSON.stringify(r));
@@ -175,8 +199,27 @@ await launchApp({ repo: workshop, data, recent: [workshop, warehouse], out: base
   const before = readFileSync(join(workshop, "src", "Ordini.cs"), "utf8");
   r = await cli(["diff", "src/Ordini.cs", "--proposta", "-"], { input: before.replace("Somma", "Aggiungi") });
   await until(`tab() === "Ordini.cs (proposta)" && !qs("#proposal").hidden`);
-  check("REQ-390 proposta in sola lettura, con la barra, e il file non cambia", r.code === 0 && readFileSync(join(workshop, "src", "Ordini.cs"), "utf8") === before
-    && (await js(`qs("#proposal").textContent`)) === "Modifica proposta da un agente: il file non è stato cambiato");
+  check("REQ-390 proposta con la barra", r.code === 0 && (await js(`qs("#proposal").textContent`)) === "Modifica proposta da un agente: il file non è stato cambiato");
+  // Scrivere e incollare non cambiano nulla, né nel confronto unificato né sui due lati di quello affiancato.
+  const sides = `[...document.querySelectorAll("#content .cm-content")].filter((c) => c.offsetParent)`;
+  const texts = () => js(`${sides}.map((c) => c.textContent)`);
+  const attempt = async () => {
+    for (let i = 0; i < (await js(`${sides}.length`)); i++) {
+      await js(`${sides}[${i}].focus()`);
+      await type("SCRITTO");
+      await key("v", { ctrl: true });
+    }
+  };
+  const unified = await texts();
+  await attempt();
+  await js(`[...document.querySelectorAll("button")].find((b) => b.title.startsWith("Affiancato")).click()`);
+  await until(`${sides}.length === 2`);
+  const split = await texts();
+  await attempt();
+  await sleep(1500);
+  check("REQ-390 la proposta è in sola lettura e il file non cambia", JSON.stringify(await texts()) === JSON.stringify(split) && !split.join().includes("SCRITTO") && !unified.join().includes("SCRITTO")
+    && readFileSync(join(workshop, "src", "Ordini.cs"), "utf8") === before);
+  await js(`[...document.querySelectorAll("button")].find((b) => b.title.startsWith("Unificato")).click()`);
   r = await cli(["diff", "src/Futuro.cs", "--proposta", "-"], { input: "class Futuro { }\n" });
   await until(`tab() === "Futuro.cs (proposta)"`);
   check("REQ-390 proposta di un file nuovo", r.code === 0);
@@ -248,12 +291,24 @@ await launchApp({ repo: workshop, data, recent: [workshop, warehouse], out: base
   await click("#tour button", "×");
   await until(`qs("#tour").hidden`);
 
-  // REQ-381: con una conferma aperta i comandi che mostrano qualcosa non cambiano nulla.
-  await js(`(() => { const d = document.createElement("dialog"); d.className = "confirm"; d.id = "prova"; document.body.append(d); d.showModal(); })()`);
+  // REQ-380, REQ-381: un `apri` vero aspetta la conferma di un file grande; i comandi visivi arrivati intanto sono
+  // rifiutati subito, `stato` risponde, e annullando il primo risponde che il file non è stato aperto.
+  const big = cli(["apri", "grande.txt"]);
+  await until(`!!qs("dialog.confirm[open]")`);
+  const t0 = performance.now();
   r = await cli(["apri", "src/Righe.cs"]);
   const still = await json(["stato"]);
-  check("REQ-381 conferma aperta: `apri` aspetta l'utente, `stato` risponde", r.code === 1 && r.err === "Fantino sta aspettando una risposta dell'utente" && still.code === 0 && (await js("tab()")) === "Ordini.cs", JSON.stringify(r));
-  await js(`qs("#prova").close(); qs("#prova").remove()`);
+  check("REQ-381 durante una conferma `apri` è rifiutato subito, `stato` risponde", r.code === 1 && r.err === "Fantino sta aspettando una risposta dell'utente" && still.code === 0 && performance.now() - t0 < 3000 && (await js("tab()")) === "Ordini.cs", JSON.stringify(r));
+  await click("dialog.confirm[open] button", "Annulla");
+  r = await big;
+  await sleep(500);
+  check("REQ-380 il primo `apri` risponde dopo la conferma, e il comando rifiutato non si esegue dopo", r.code === 1 && r.err.includes("non è stato aperto") && (await js("tab()")) === "Ordini.cs", JSON.stringify(r));
+
+  // REQ-377: un percorso con «..» scritto a mano sul canale non si legge.
+  const sneaky = await raw({ versione: "9.0.0", comando: "leggi", argomenti: { file: join(workshop, "src") + "\\..\\..\\Segreti\\chiave.txt" } });
+  check("REQ-377 «..» sul canale è rifiutato", !sneaky.ok && sneaky.testo.startsWith("Percorso non valido"), JSON.stringify(sneaky));
+  r = await cli(["leggi", "fuori/chiave.txt"]);
+  check("REQ-377 `leggi` oltre una junction è rifiutato", r.code === 1 && r.err.endsWith("porta fuori dal progetto"), JSON.stringify(r));
 
   // REQ-375: un comando o un parametro sconosciuto non si esegue.
   let raw1 = await raw({ versione: "9.0.0", comando: "compila", argomenti: {} });
@@ -293,14 +348,23 @@ let r = await cli(["stato"]);
 check("REQ-376 senza Fantino `stato` risponde «Fantino non è aperto»", r.code === 2 && r.err === "Fantino non è aperto", JSON.stringify(r));
 let t = await mcp.tool("stato");
 check("REQ-385 MCP con Fantino chiuso", t.isError === true && t.content[0].text === "Fantino non è aperto", JSON.stringify(t));
+// REQ-382: parametri non validi si rifiutano senza aprire Fantino; con --json anche l'errore è JSON.
+r = await cli(["evidenzia", "src/Ordini.cs", "5-2", "--json"]);
+const local = JSON.parse(r.out || "{}");
+check("REQ-382 parametri non validi: codice 2, errore JSON, Fantino resta chiuso", r.code === 2 && local.ok === false && local.irraggiungibile === true && (await cli(["stato"])).code === 2, JSON.stringify(r));
+const since = Date.now();
 r = await cli(["apri", "src/Ordini.cs:3"]);
 check("REQ-376 `apri` apre Fantino e poi il file", r.code === 0, JSON.stringify(r));
 t = await mcp.tool("stato");
 check("REQ-385 MCP di nuovo con Fantino riaperto", t.isError === false && t.structuredContent.file?.percorso === "src/Ordini.cs", JSON.stringify(t));
 mcp.close();
-// Si chiude solo il Fantino aperto dal comando: quello di questo eseguibile con la cartella dei dati della prova.
-execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "Name='fantino.exe'" | Where-Object { $_.ExecutablePath -eq '${exe().replaceAll("'", "''")}' } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(10000)) { $p.Kill() } } }`], { stdio: "ignore" });
+// Si chiude solo il Fantino aperto dal comando: quello che ascolta sul canale della cartella dei dati della prova, con
+// l'eseguibile della prova e partito dopo il comando.
+const opened = serverPid(data);
+const closed = closeStarted(opened, since);
+check(`il Fantino aperto dal comando (PID ${opened}) si chiude`, closed === "chiuso", closed);
 await sleep(1500);
+try { rmdirSync(join(workshop, "fuori")); } catch { /* già tolta */ }
 try { rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { console.log(`NOTA: cartella di prova non tolta: ${base}`); }
 console.log(failed ? `${failed} verifiche non riuscite` : "Tutte le verifiche sono riuscite");
 process.exit(failed ? 1 : 0);

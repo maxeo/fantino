@@ -763,7 +763,6 @@ version = "0.0.1"
 dependencies = [
  "dirs",
  "fantino-core",
- "libc",
  "notify",
  "serde",
  "serde_json",

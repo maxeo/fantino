@@ -151,14 +151,20 @@ fn reads_lines() {
 
     let d = temp("leggi");
     std::fs::write(d.join("dati.bin"), [0u8, 1, 2, 3, 0, 0]).unwrap();
-    assert!(read::from_disk(&d.join("dati.bin"), None, None).unwrap_err().ends_with("non si può aprire come testo: file binario"));
-    assert!(read::check_text(&d.join("manca.cs")).unwrap_err().starts_with("File non trovato"));
+    assert!(read::from_disk(&d, &d.join("dati.bin"), None, None).unwrap_err().ends_with("non si può aprire come testo: file binario"));
+    assert!(read::check_text(&d, &d.join("manca.cs")).unwrap_err().starts_with("File non trovato"));
     let big = d.join("grande.txt");
     let row = "x".repeat(99) + "\n";
     std::fs::write(&big, row.repeat(110_000)).unwrap();
-    assert!(read::from_disk(&big, None, None).unwrap_err().contains("più grande di 10 MB"));
-    let part = read::from_disk(&big, Some(109_999), Some(200_000)).unwrap();
+    assert!(read::from_disk(&d, &big, None, None).unwrap_err().contains("più grande di 10 MB"));
+    let part = read::from_disk(&d, &big, Some(109_999), Some(200_000)).unwrap();
     assert_eq!((part.da, part.a, part.righe, part.testo.len()), (109_999, 110_000, 110_000, 199));
+    // Oltre 8 MB di testo la risposta non starebbe nel canale: si chiede un intervallo più piccolo.
+    assert!(read::from_disk(&d, &big, Some(1), Some(110_000)).unwrap_err().contains("indica un intervallo più piccolo"));
+    // Un file grande in UTF-16 si decodifica come nell'editor.
+    let wide: Vec<u8> = [0xFF, 0xFE].into_iter().chain("città\n".repeat(1_100_000).encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    std::fs::write(d.join("largo.txt"), wide).unwrap();
+    assert_eq!(read::from_disk(&d, &d.join("largo.txt"), Some(3), Some(4)).unwrap().testo, "città\ncittà");
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -185,6 +191,10 @@ fn searches_the_project() {
 /// REQ-394: tappe valide nello stesso progetto, o il numero della tappa sbagliata con il motivo.
 #[test]
 fn plans_a_tour() {
+    let base = temp("percorso");
+    let root = || base.clone();
+    std::fs::create_dir_all(base.join("Officina")).unwrap();
+    std::fs::create_dir_all(base.join("Magazzino")).unwrap();
     let officina = Recent::new(root().join("Officina"));
     let projects = [officina.clone(), Recent::new(root().join("Magazzino"))];
     let stop = |file: &str, riga: u32| Stop { file: file.into(), riga, fine: None, nota: "nota".into() };
@@ -199,6 +209,10 @@ fn plans_a_tour() {
     assert!(err(vec![stop("../Altrove/x.cs", 1)]).contains("non appartiene a nessun progetto"));
     assert!(err(vec![Stop { fine: Some(1), ..stop("a.cs", 5) }]).starts_with("Tappa 1: la riga di fine"));
     assert!(err((0..201).map(|i| stop("a.cs", i + 1)).collect()).contains("ne ha 201"));
+    let mut relative = tour_of(vec![stop("a.cs", 1)]);
+    relative.cartella = "Officina".into();
+    assert!(tour::plan(&projects, &relative).unwrap_err().starts_with("Cartella del percorso non valida"));
+    std::fs::remove_dir_all(&base).unwrap();
 }
 
 /// REQ-389, REQ-390: ultimo commit, versione indicata, file non in Git e proposta per un file nuovo.
@@ -217,11 +231,14 @@ fn diff_plans() {
         p => panic!("{p:?}"),
     }
     assert_eq!(diff::head(&d, "nuovo.cs").unwrap_err(), "nuovo.cs: file non in Git");
-    assert_eq!(diff::version(&d, "a.cs", "HEAD").unwrap(), diff::Plan::Version { text: Some("uno\n".into()) });
-    assert_eq!(diff::version(&d, "nuovo.cs", "HEAD").unwrap(), diff::Plan::Version { text: None });
+    assert_eq!(diff::version(&d, "a.cs", "HEAD").unwrap(), diff::Plan::Version { text: Some("uno\n".into()), disk: true });
+    assert_eq!(diff::version(&d, "nuovo.cs", "HEAD").unwrap(), diff::Plan::Version { text: None, disk: true });
     assert_eq!(diff::version(&d, "a.cs", "non-esiste").unwrap_err(), "Versione non-esiste non trovata");
     assert_eq!(diff::version(&d, "a.cs", "--all").unwrap_err(), "Versione --all non trovata");
     assert_eq!(diff::proposal(&d, "manca.cs").unwrap(), diff::Plan::Proposal { text: None });
     assert_eq!(diff::proposal(&d, "a.cs").unwrap(), diff::Plan::Proposal { text: Some("uno\ndue\n".into()) });
+    // REQ-389: file nel commit ma eliminato dal disco.
+    std::fs::remove_file(d.join("a.cs")).unwrap();
+    assert_eq!(diff::version(&d, "a.cs", "HEAD").unwrap(), diff::Plan::Version { text: Some("uno\n".into()), disk: false });
     std::fs::remove_dir_all(&d).unwrap();
 }

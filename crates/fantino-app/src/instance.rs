@@ -7,7 +7,7 @@ use std::{
     fs::{File, OpenOptions, TryLockError},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, mpsc},
+    sync::{Mutex, atomic::{AtomicUsize, Ordering}, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -25,7 +25,30 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// Tempo per ricevere il testo di una richiesta di un agente, dopo l'intestazione.
 const BODY: Duration = Duration::from_secs(30);
 /// Tempo massimo per la risposta dell'interfaccia, che può aspettare una conferma dell'utente (REQ-104).
-const ANSWER: Duration = Duration::from_secs(600);
+pub(crate) const ANSWER: Duration = Duration::from_secs(600);
+/// Tempo per scrivere la risposta a chi l'ha chiesta.
+const REPLY: Duration = Duration::from_secs(30);
+/// Chi manda un comando aspetta la risposta al massimo per questo tempo.
+pub(crate) const CLIENT_WAIT: Duration = Duration::from_secs(660);
+/// Collegamenti aperti insieme al massimo: oltre si chiudono subito, così chi non legge non blocca gli altri lanci.
+const MAX_CONNECTIONS: usize = 8;
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Posto per un collegamento, liberato alla fine.
+pub(crate) struct Ticket;
+impl Ticket {
+    pub(crate) fn take() -> Option<Ticket> {
+        (OPEN.fetch_add(1, Ordering::SeqCst) < MAX_CONNECTIONS).then_some(Ticket).or_else(|| {
+            OPEN.fetch_sub(1, Ordering::SeqCst);
+            None
+        })
+    }
+}
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// Progetto da aprire, o messaggio per la barra di stato (REQ-37, REQ-38). Vale per l'avvio e per i lanci successivi.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -49,7 +72,8 @@ impl Launch {
 /// Messaggio di un altro processo: un lancio successivo o il comando di un agente, che aspetta la risposta.
 pub enum Message {
     Open(Option<PathBuf>),
-    Agent(Request, mpsc::Sender<Reply>),
+    /// Il comando vale fino alla scadenza: dopo non si esegue più.
+    Agent(Request, mpsc::Sender<Reply>, Instant),
 }
 
 pub enum Claim {
@@ -119,9 +143,9 @@ fn first(lock: File, name: &channel::Name, tx: mpsc::Sender<Message>, rx: mpsc::
     Claim::First(rx)
 }
 
-/// Collegamento accettato, che si può aspettare più a lungo dopo l'intestazione.
+/// Collegamento accettato, con una scadenza assoluta per leggere e scrivere.
 pub(crate) trait Conn: Read + Write {
-    fn patience(&mut self, wait: Duration);
+    fn deadline(&mut self, at: Instant);
 }
 
 /// Legge un messaggio di un altro processo. Ciò che non torna si scarta; un comando di un agente riceve la risposta.
@@ -131,7 +155,7 @@ fn receive(mut stream: impl Conn, tx: &mpsc::Sender<Message>) {
         return;
     }
     if head == wire::MAGIC {
-        stream.patience(BODY);
+        stream.deadline(Instant::now() + BODY);
         let Ok(body) = wire::read_frame(&mut stream) else { return };
         let reply = match wire::decode_request(&body) {
             None => Reply::unreachable("Richiesta non valida"),
@@ -139,11 +163,14 @@ fn receive(mut stream: impl Conn, tx: &mpsc::Sender<Message>) {
                 Err(e) => e,
                 Ok(()) => {
                     let (rtx, rrx) = mpsc::channel();
-                    let _ = tx.send(Message::Agent(r, rtx));
-                    rrx.recv_timeout(ANSWER).unwrap_or_else(|_| Reply::failed("Fantino non ha risposto"))
+                    let until = Instant::now() + ANSWER;
+                    let _ = tx.send(Message::Agent(r, rtx, until));
+                    // Alla scadenza il comando esce anche dalla coda dell'interfaccia.
+                    rrx.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap_or_else(|_| Reply::failed("Fantino non ha risposto"))
                 }
             },
         };
+        stream.deadline(Instant::now() + REPLY);
         let _ = wire::write_reply(&mut stream, &reply);
         return;
     }
@@ -165,6 +192,22 @@ pub enum Asked {
     OtherUser,
     /// Un Fantino di una versione che non conosce i comandi degli agenti.
     Old,
+    /// La risposta non è arrivata in tempo.
+    Late,
+    /// È arrivato qualcosa che non è una risposta.
+    Malformed,
+}
+
+impl Asked {
+    /// Dalla risposta letta, o dal motivo per cui manca.
+    pub(crate) fn from(r: Result<Reply, wire::Missing>) -> Asked {
+        match r {
+            Ok(r) => Asked::Reply(r),
+            Err(wire::Missing::Closed) => Asked::Old,
+            Err(wire::Missing::Late) => Asked::Late,
+            Err(wire::Missing::Malformed) => Asked::Malformed,
+        }
+    }
 }
 
 /// Manda una richiesta al Fantino che usa la cartella `data` e ne aspetta la risposta.
@@ -196,9 +239,10 @@ pub fn forward(handle: AppHandle, rx: mpsc::Receiver<Message>) {
                     raise(&handle);
                     let _ = handle.emit("open-request", ());
                 }
-                Message::Agent(request, reply) => {
-                    handle.state::<crate::agentops::Agents>().push(request, reply);
-                    let _ = handle.emit("agent-request", ());
+                Message::Agent(request, reply, until) => {
+                    if handle.state::<crate::agentops::Agents>().push(request, reply, until) {
+                        let _ = handle.emit("agent-request", ());
+                    }
                 }
             }
         }

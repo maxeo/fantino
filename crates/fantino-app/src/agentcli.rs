@@ -2,7 +2,7 @@
 //! cartella dei dati, che lo esegue e risponde; questo processo non apre finestre.
 use crate::instance::{self, Asked};
 use fantino_core::agents::{
-    args::shows,
+    args::{check, shows},
     cli::{self, Parsed},
     mcp,
     wire::{Reply, Request, version},
@@ -39,10 +39,13 @@ pub fn run() -> Option<i32> {
         }
         String::from_utf8(bytes).map_err(|_| std::io::Error::other("il testo non è UTF-8"))
     };
+    // Con --json anche gli errori della riga di comando sono un oggetto JSON.
+    let json = argv.iter().any(|a| a == "--json");
     Some(match cli::parse(&argv, &cwd, &mut input) {
         Err(e) => {
-            eprintln!("{e}");
-            2
+            let reply = Reply::unreachable(e);
+            print(&reply, json);
+            reply.code()
         }
         Ok(Parsed::Help(text)) => {
             println!("{text}");
@@ -57,7 +60,11 @@ pub fn run() -> Option<i32> {
             0
         }
         Ok(Parsed::Run { request, json }) => {
-            let reply = deliver(&data, &request);
+            // I parametri si controllano qui: un comando non valido non apre Fantino.
+            let reply = match check(&request) {
+                Ok(()) => deliver(&data, &request),
+                Err(e) => e,
+            };
             print(&reply, json);
             reply.code()
         }
@@ -94,6 +101,8 @@ pub fn deliver(data: &Path, request: &Request) -> Reply {
         Asked::Closed => Reply::unreachable("Fantino non è aperto"),
         Asked::OtherUser => Reply::unreachable("Il canale di Fantino è occupato da un programma di un altro utente"),
         Asked::Old => Reply::incompatible("precedente", version()),
+        Asked::Late => Reply::unreachable("Fantino non ha risposto in tempo"),
+        Asked::Malformed => Reply::unreachable("Il Fantino aperto ha mandato una risposta non valida"),
     }
 }
 
