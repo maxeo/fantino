@@ -28,5 +28,6 @@ pub mod solution;
 pub mod startup;
 pub mod text;
 pub mod trash;
+pub mod update;
 #[cfg(test)]
 mod testgit;

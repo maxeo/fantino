@@ -25,9 +25,9 @@ const QUIT_WAIT: Duration = Duration::from_secs(3);
 /// Tempo massimo fra la partenza del debugger e quella dell'app.
 const START_WAIT: Duration = Duration::from_secs(30);
 
-/// Il debugger incluso, accanto all'eseguibile di Fantino (REQ-365, REQ-371).
+/// Il debugger incluso, accanto all'eseguibile di Fantino o tra i suoi file nei pacchetti per Linux (REQ-365, REQ-371).
 pub fn find() -> Option<PathBuf> {
-    debug::find(std::env::current_exe().ok()?.parent()?)
+    debug::find_for(&std::env::current_exe().ok()?)
 }
 
 /// Canale verso il debugger: le richieste vanno a un thread che le scrive, così chi le manda non aspetta mai il

@@ -20,6 +20,14 @@ pub fn find(dir: &Path) -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
+/// Il debugger incluso per l'eseguibile di Fantino `exe`: nella cartella `netcoredbg` accanto all'eseguibile e, nei
+/// pacchetti per Linux, che mettono l'eseguibile in `/usr/bin` e i file che lo accompagnano in `/usr/lib/Fantino`, nella
+/// cartella `netcoredbg` di quella cartella (REQ-411).
+pub fn find_for(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    find(dir).or_else(|| if cfg!(target_os = "linux") { find(&dir.join("../lib/Fantino")) } else { None })
+}
+
 /// Comando del debugger per il programma `p`: le variabili dell'avvio valgono già per il debugger, che le passa all'app.
 pub fn command(debugger: &Path, p: &Program) -> Command {
     let mut c = Command::new(debugger);

@@ -2,6 +2,8 @@
 import { buildKey } from "./build/runner";
 import { hidePanel } from "./menu/context";
 import { runKey } from "./run/runner";
+import { status } from "./statusbar";
+import { showSettings } from "./updates/settings";
 
 export interface KeyEvents {
   /** Ctrl+O: finestra «Apri»; con Maiusc i progetti recenti (REQ-16, REQ-180). */
@@ -42,6 +44,16 @@ export function setupKeys(on: KeyEvents): void {
       hidePanel();
       e.preventDefault();
       e.stopPropagation();
+      return;
+    }
+    // REQ-419: Ctrl+Alt+S apre le impostazioni, come in Rider; AltGr+S resta a chi scrive una lettera con quel tasto.
+    if (e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && e.code === "KeyS" && !e.getModifierState("AltGraph")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!modal && !busy) {
+        hidePanel();
+        void showSettings(status);
+      }
       return;
     }
     if (ctrl && e.code === "KeyO") {

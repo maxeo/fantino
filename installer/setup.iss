@@ -5,7 +5,12 @@
 ;   /DMyAppVersion=0.0.1-alpha.2   versione mostrata e nel nome del file
 ;   /DMyAppNumVersion=0.0.1        versione numerica per le proprietà dell'exe
 ;   /DSourceDir=...                cartella con fantino.exe
+;   /DNetcoredbgDir=...            cartella del debugger netcoredbg (REQ-411), di solito SourceDir\netcoredbg
 ;   /DOutputDir=...                cartella dove scrivere l'installer
+;
+; Parametri dell'aggiornamento avviato da Fantino (REQ-423), oltre a /VERYSILENT:
+;   /ATTENDI=1   aspetta fino a 30 secondi che Fantino, che si sta chiudendo, sia chiuso
+;   /RIAPRI=0    non riapre Fantino alla fine ("Scarica e installa alla chiusura di Fantino")
 
 #define MyAppName      "Fantino"
 #define MyAppPublisher "maxeo"
@@ -28,6 +33,9 @@
 #endif
 #ifndef SourceDir
   #define SourceDir "..\target\release"
+#endif
+#ifndef NetcoredbgDir
+  #define NetcoredbgDir SourceDir + "\netcoredbg"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\target\installer"
@@ -84,9 +92,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "webview2"; Description: "Microsoft Edge WebView2 (obbligatorio: disegna l'interfaccia di Fantino)"; GroupDescription: "{#MissingGroup}"; Check: not HasWebView2
 Name: "git"; Description: "Git, ultima versione (circa 70 MB: serve per modifiche, commit, branch e cronologia)"; GroupDescription: "{#MissingGroup}"; Check: not HasGit
 
+; Il debugger si rimette ogni volta da capo: di una versione precedente non resta nessun file.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\netcoredbg"
+
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE";                    DestDir: "{app}"; Flags: ignoreversion
+; netcoredbg nella sua cartella accanto all'eseguibile, dove Fantino lo cerca, con le licenze sue e dei suoi componenti
+; (REQ-365, REQ-411). Senza la cartella l'installer non si compila: non esce mai un pacchetto senza debugger.
+Source: "{#NetcoredbgDir}\*";                 DestDir: "{app}\netcoredbg"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "THIRD-PARTY-NOTICES.txt";            DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}";       Filename: "{app}\{#MyAppExeName}"
@@ -105,8 +121,8 @@ Root: HKCU; Subkey: "Software\Classes\.slnx\OpenWithProgids"; ValueType: none; V
 ; Forza la rilettura della cache delle icone: il percorso dell'exe non cambia, e senza questo
 ; Explorer continua a mostrare l'icona vecchia.
 Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden skipifdoesntexist
-; Niente "skipifsilent": Fantino deve ripartire anche dopo un aggiornamento silenzioso (/VERYSILENT).
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall
+; Niente "skipifsilent": Fantino deve ripartire anche dopo un aggiornamento silenzioso (/VERYSILENT), tranne con /RIAPRI=0.
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall; Check: Reopen
 
 [Code]
 const
@@ -410,11 +426,41 @@ begin
     end;
 end;
 
+// Falso con /RIAPRI=0: l'aggiornamento è avvenuto alla chiusura di Fantino e Fantino resta chiuso (REQ-423).
+function Reopen(): Boolean;
+begin
+  Result := ExpandConstant('{param:RIAPRI|1}') <> '0';
+end;
+
+// Con /ATTENDI=1 l'installazione l'ha avviata Fantino uscendo: si aspetta che sia chiuso, fino a 30 secondi.
+procedure WaitForFantino();
+var
+  I: Integer;
+begin
+  if ExpandConstant('{param:ATTENDI|0}') <> '1' then
+    Exit;
+  I := 0;
+  while FantinoIsRunning() and (I < 120) do
+  begin
+    Sleep(250);
+    I := I + 1;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): string;
+var
+  Code: Integer;
 begin
   Result := '';
+  WaitForFantino();
   if not FantinoClosed('l''installazione') then
-    Result := 'Fantino è ancora aperto: chiudilo e ripeti l''installazione.'
+  begin
+    Result := 'Fantino è ancora aperto: chiudilo e ripeti l''installazione.';
+    // Un aggiornamento chiesto da Fantino che non può partire, per esempio perché `fantino mcp` di un agente usa
+    // ancora l'eseguibile: Fantino si riapre com'era, senza cambiare nulla.
+    if (ExpandConstant('{param:ATTENDI|0}') = '1') and (ExpandConstant('{param:RIAPRI|1}') = '1') then
+      ExecAsOriginalUser(ExpandConstant('{app}\{#MyAppExeName}'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+  end
   else if not HasWebView2() then
     Result := InstallWebView2();
   if (Result = '') and WizardIsTaskSelected('git') and not HasGit() then

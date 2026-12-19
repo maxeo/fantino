@@ -22,6 +22,8 @@ mod navops;
 mod nugetops;
 mod debugops;
 mod runops;
+mod updatenet;
+mod updateops;
 #[cfg(windows)]
 mod profile_lock;
 mod reveal;
@@ -265,7 +267,7 @@ struct About {
 fn about() -> About {
     // La CI scrive nell'eseguibile il nome della versione e se la pubblica; il commit lo scrive build.rs.
     let ci = option_env!("FANTINO_VERSION").filter(|v| !v.is_empty());
-    let version = ci.unwrap_or(env!("CARGO_PKG_VERSION")).to_string();
+    let version = updateops::installed();
     let build = match (ci, option_env!("FANTINO_PUBLISHED")) {
         (Some(_), Some("true")) => "published",
         (Some(_), _) => "ci",
@@ -361,6 +363,7 @@ fn main() {
         .manage(buildops::Builds::default())
         .manage(nugetops::Nugets::default())
         .manage(runops::Runs::new(data.clone()))
+        .manage(updateops::Updates::new(&data))
         .setup(move |app| {
             use tauri::Manager;
             app.manage(navops::Navigation::new(app.handle().clone(), data, index_roots));
@@ -400,8 +403,17 @@ fn main() {
             runops::run_stop, runops::run_clear, runops::run_state, runops::run_forget, debugops::run_continue,
             agentops::agent_take, agentops::agent_answer, agentops::agent_front, agentops::agent_exe, agentops::agent_locate,
             agentops::agent_check, agentops::agent_read, agentops::agent_search, agentops::agent_tour, agentops::agent_diff,
-            agentrun::agent_project, agentrun::agent_holder, agentrun::agent_output
+            agentrun::agent_project, agentrun::agent_holder, agentrun::agent_output,
+            updateops::update_info, updateops::update_save, updateops::update_check, updateops::update_skip,
+            updateops::update_download, updateops::update_arm, updateops::update_disarm
         ])
-        .run(tauri::generate_context!())
-        .expect("avvio di Fantino non riuscito");
+        .build(tauri::generate_context!())
+        .expect("avvio di Fantino non riuscito")
+        .run(|handle, event| {
+            // L'aggiornamento chiesto parte quando Fantino esce (REQ-423).
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                handle.state::<updateops::Updates>().on_exit();
+            }
+        });
 }

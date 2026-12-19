@@ -10,6 +10,9 @@ import type { Tabs } from "../projects/tabs";
 import { runMenu, runViewItem } from "../run/runner";
 import { status } from "../statusbar";
 import { showConnect } from "../agents/connect";
+import { setupNotice } from "../updates/notice";
+import { showSettings } from "../updates/settings";
+import { checkNow, setupUpdates } from "../updates/updates";
 import { helpItems } from "./about";
 import { clipboardItems } from "./clipboard";
 import { type MenuItem, openMenu } from "./context";
@@ -44,6 +47,9 @@ export function setupAppMenu(on: AppMenuEvents): () => void {
       { label: "Chiudi scheda", keys: "Ctrl+W", separator: true, disabled: !files.active, run: () => void files.closeActive() },
       { label: "Riapri scheda chiusa", keys: "Ctrl+Shift+T", disabled: !on.usable() || !files.reopenable, run: () => void files.reopen() },
       { label: "Collega un agente...", separator: true, run: () => void showConnect(status) },
+      // REQ-419: impostazioni e aggiornamenti.
+      { label: "Impostazioni...", keys: "Ctrl+Alt+S", separator: true, run: () => void showSettings(status) },
+      { label: "Cerca aggiornamenti", run: () => { status("Controllo degli aggiornamenti..."); void checkNow().then((s) => status(s)); } },
       { label: "Chiudi progetto", separator: true, disabled: !tabs.closable, run: () => void tabs.closeActive() },
       { label: "Esci", run: on.exit },
     ]],
@@ -76,6 +82,9 @@ export function setupAppMenu(on: AppMenuEvents): () => void {
     ["Progetti recenti"],
     ["Aiuto", () => helpItems(status)],
   ];
+  // L'icona degli aggiornamenti sta nella stessa riga in alto (REQ-422); il primo controllo parte da solo (REQ-421).
+  setupNotice(status);
+  setupUpdates();
   const button = el("btn-menu");
   const bar = el("menubar");
   const header = bar.parentElement!;

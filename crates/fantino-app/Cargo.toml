@@ -13,6 +13,10 @@ notify = "9.0.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2.13", features = [] }
+# Aggiornamenti (REQ-421 - REQ-423): richieste HTTPS a GitHub con rustls e ring, che non chiedono strumenti di
+# compilazione in più, e i certificati del sistema.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

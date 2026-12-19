@@ -112,8 +112,22 @@ fn only_the_included_debugger() {
     let exe = dir.join(FOLDER).join(if cfg!(windows) { "netcoredbg.exe" } else { "netcoredbg" });
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, b"").unwrap();
-    assert_eq!(find(&dir), Some(exe));
+    assert_eq!(find(&dir), Some(exe.clone()));
+    assert_eq!(find_for(&dir.join("fantino")), Some(exe));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Nei pacchetti per Linux l'eseguibile è in `/usr/bin` e il debugger in `/usr/lib/Fantino/netcoredbg`.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_debugger_of_linux_packages() {
+    let root = std::env::temp_dir().join(format!("fantino-debug-usr-{}", std::process::id()));
+    let exe = root.join("lib/Fantino").join(FOLDER).join("netcoredbg");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::fs::write(&exe, b"").unwrap();
+    assert_eq!(find_for(&root.join("bin/fantino")), Some(root.join("bin/../lib/Fantino").join(FOLDER).join("netcoredbg")));
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]

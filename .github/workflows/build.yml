@@ -23,6 +23,13 @@ concurrency:
   group: compila-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
+# Debugger incluso nei pacchetti (REQ-411): versione fissa di Samsung/netcoredbg, con l'impronta SHA-256 degli archivi.
+# Per cambiarla si aggiornano tutti e tre i valori e le licenze in installer/THIRD-PARTY-NOTICES.txt.
+env:
+  NETCOREDBG_VERSION: 3.2.0-1092
+  NETCOREDBG_SHA256_WINDOWS: 3c410a45fa502415203a94fcb88654af65bf8e3dac158a5527a722e7a6b9274a
+  NETCOREDBG_SHA256_LINUX: 080eb3b2d2152465f599d3b33d1ee6e747794e11cc0a3773ec689f5e5f2c5afa
+
 jobs:
   versione:
     runs-on: ubuntu-latest
@@ -74,6 +81,20 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: cargo test --locked -p fantino-core
+      # Archivio della release di netcoredbg, controllato con l'impronta: finisce in netcoredbg-pkg/netcoredbg.
+      - name: Debugger
+        run: |
+          if [ "${{ matrix.sistema }}" = windows ]; then
+            f=netcoredbg-win64.zip; h=$NETCOREDBG_SHA256_WINDOWS; exe=netcoredbg.exe
+          else
+            f=netcoredbg-linux-amd64.tar.gz; h=$NETCOREDBG_SHA256_LINUX; exe=netcoredbg
+          fi
+          curl -fsSL --retry 3 -o "$f" "https://github.com/Samsung/netcoredbg/releases/download/$NETCOREDBG_VERSION/$f"
+          echo "$h  $f" | sha256sum -c -
+          mkdir -p netcoredbg-pkg
+          if [ "${{ matrix.sistema }}" = windows ]; then 7z x -y -onetcoredbg-pkg "$f" > /dev/null; else tar -xzf "$f" -C netcoredbg-pkg; fi
+          test -f "netcoredbg-pkg/netcoredbg/$exe"
+          ls -l netcoredbg-pkg/netcoredbg
       - name: Pacchetti
         if: matrix.sistema == 'linux'
         env:
@@ -81,7 +102,23 @@ jobs:
           FANTINO_VERSION: ${{ needs.versione.outputs.nome }}
           FANTINO_COMMIT: ${{ github.sha }}
           FANTINO_PUBLISHED: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.alpha }}
-        run: npx --yes @tauri-apps/cli@2.13.1 build --bundles ${{ matrix.tipi }} -- --locked
+        # Nei pacchetti i file che accompagnano l'eseguibile vanno in /usr/lib/Fantino: lì Fantino cerca netcoredbg.
+        run: |
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles ${{ matrix.tipi }} --config '{"bundle":{"resources":{
+            "../../netcoredbg-pkg/netcoredbg/*": "netcoredbg/",
+            "../../LICENSE": "LICENSE",
+            "../../installer/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"}}}' -- --locked
+      # Il debugger deve essere eseguibile in ogni pacchetto.
+      - name: Debugger nei pacchetti
+        if: matrix.sistema == 'linux'
+        run: |
+          d=usr/lib/Fantino/netcoredbg/netcoredbg
+          dpkg-deb -c target/release/bundle/deb/*.deb | grep -E "^-rwx.* \./$d\$"
+          rpm -qlvp target/release/bundle/rpm/*.rpm | grep -E "^-rwx.* /$d\$"
+          rpm -qlp target/release/bundle/rpm/*.rpm | grep -x /usr/lib/Fantino/THIRD-PARTY-NOTICES.txt
+          a=$(ls target/release/bundle/appimage/*.AppImage)
+          chmod +x "$a"
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$a" --appimage-extract "$d" > /dev/null && test -x "squashfs-root/$d")
       - name: Eseguibile
         if: matrix.sistema == 'windows'
         env:
@@ -98,17 +135,40 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
           $numerica = $env:VERSIONE -replace '-.*$', ''
-          & $iscc "/DMyAppVersion=$env:VERSIONE" "/DMyAppNumVersion=$numerica" installer\setup.iss
+          & $iscc "/DMyAppVersion=$env:VERSIONE" "/DMyAppNumVersion=$numerica" "/DNetcoredbgDir=..\netcoredbg-pkg\netcoredbg" installer\setup.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      # Firma dell'installer con la chiave di aggiornamento nei segreti del repository e `update.json` (REQ-424): senza la
+      # chiave, o con una chiave che non corrisponde a quella pubblica scritta in Fantino, la release non si pubblica.
+      - name: Firma dell'aggiornamento
+        if: matrix.sistema == 'windows' && (startsWith(github.ref, 'refs/tags/v') || inputs.alpha)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.FANTINO_UPDATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.FANTINO_UPDATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Manca il segreto FANTINO_UPDATE_KEY: senza la chiave di aggiornamento la release non si pubblica"
+            exit 1
+          fi
+          v="${{ needs.versione.outputs.nome }}"
+          f="target/installer/fantino-$v-setup.exe"
+          npx --yes @tauri-apps/cli@2.13.1 signer sign "$f"
+          base64 -d "$f.sig" > "target/installer/firma.minisig"
+          cargo run --locked -q -p fantino-core --example update_descriptor -- "$f" target/installer/firma.minisig "$v" \
+            "fantino-$v-windows-x64-installer.exe" > target/installer/update.json
       - name: Versione portatile
         run: |
           mkdir -p pacchetti fantino
           v="${{ needs.versione.outputs.nome }}"
-          cp LICENSE fantino/
+          cp LICENSE installer/THIRD-PARTY-NOTICES.txt fantino/
+          cp -a netcoredbg-pkg/netcoredbg fantino/
           if [ "${{ matrix.sistema }}" = windows ]; then
             cp target/release/fantino.exe fantino/
             7z a "pacchetti/fantino-$v-windows-x64-portatile.zip" fantino
             cp "target/installer/fantino-$v-setup.exe" "pacchetti/fantino-$v-windows-x64-installer.exe"
+            if [ -f target/installer/update.json ]; then
+              cp target/installer/update.json pacchetti/
+              cp target/installer/firma.minisig "pacchetti/fantino-$v-windows-x64-installer.exe.minisig"
+            fi
           else
             cp target/release/fantino fantino/
             tar -czf "pacchetti/fantino-$v-linux-x64-portatile.tar.gz" fantino
