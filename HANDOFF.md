@@ -32,8 +32,8 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   | Blocco | Stato |
   |---|---|
-  | 1. Compilare | unito su `main` (`c6cb9aa`), rivisto e corretto, provato su Windows; da provare su Ubuntu |
-  | 2. Avviare | fatto sul branch `t3/avvio-fase3-blocco2`, provato su Windows con `tools/e2e/run.mjs`; da rivedere, provare su Ubuntu e unire |
+  | 1. Compilare | unito su `main` (`c6cb9aa`), rivisto e corretto, provato su Windows e su Ubuntu (arresto con il guardiano, `guard-test.mjs`) |
+  | 2. Avviare | unito su `main` (`65cc213`, correzioni finali `1bf687f`), con quattro giri di revisione; provato su Windows (`tools/e2e/run.mjs`) e su Ubuntu (prova Linux di «Avvia» e «Ferma» con figli che ignorano SIGTERM o usano `setsid`); alpha.15 |
 
   Il blocco 2 ha il modulo `crates/fantino-core/src/run/` (configurazioni automatiche e mie, `launchSettings.json`, programma da avviare chiesto a MSBuild), i comandi in `crates/fantino-app/src/runops.rs`, l'interfaccia in `ui/src/run/` (selettore, finestre delle configurazioni e dei valori, pannello «Avvio») e la prova `tools/e2e/run.mjs`. L'app avviata passa da `process::stream` come la compilazione: job su Windows, guardiano su Linux, che ora scrive anche il PID del comando.
 
@@ -43,15 +43,15 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
   | Blocco | Stato |
   |---|---|
   | 1. Indice e strumento di prova | Motore in `main`; indice del progetto attivo, salvataggi e sorveglianza collegati con il blocco 2 |
-  | 2. Dichiarazione in C# | Ctrl+clic e Ctrl+B, tabella, menu «Vai», clic destro e posizioni visitate; prova `tools/e2e/goto.mjs` verde su Windows, Ubuntu da provare |
-  | 3. Razor | Ctrl+clic, Ctrl+B, sottolineatura e menu nei file `.razor` e `.cshtml` (tag, attributi, `@bind-`, `RenderFragment`, code-behind); prova `tools/e2e/goto-razor.mjs` verde su Windows, Ubuntu da provare |
-  | 4. Utilizzi | Ctrl+clic e Ctrl+B sulla dichiarazione, Alt+F7, Ctrl+Alt+F7, menu; tabella che si riempie man mano, Esc che ferma la ricerca; prova `tools/e2e/usages.mjs` verde su Windows. Su Ubuntu (X11) Alt+F7 funziona; Ctrl+Alt+F7 arriva come cambio di console e ora si riconosce dal codice del tasto: da riprovare |
+  | 2. Dichiarazione in C# | Ctrl+clic e Ctrl+B, tabella, menu «Vai», clic destro e posizioni visitate; prova `tools/e2e/goto.mjs` verde su Windows e Ubuntu |
+  | 3. Razor | Ctrl+clic, Ctrl+B, sottolineatura e menu nei file `.razor` e `.cshtml` (tag, attributi, `@bind-`, `RenderFragment`, code-behind); prova `tools/e2e/goto-razor.mjs` verde su Windows e Ubuntu |
+  | 4. Utilizzi | unito su `main` (`4ff7143`), con tre giri di revisione: Ctrl+clic e Ctrl+B sulla dichiarazione, Alt+F7, Ctrl+Alt+F7, menu; tabella che si riempie man mano, Esc che ferma la ricerca; prova `tools/e2e/usages.mjs` verde su Windows e Ubuntu; alpha.16 |
   | 5. Classe madre e derivate | Motore disponibile, interfaccia da collegare |
 - Fase 4 «NuGet»:
 
   | Blocco | Stato |
   |---|---|
-  | 1. Vedere i pacchetti | fatto sul branch `t3/nuget-vedere-pacchetti`, provato su Windows (`tools/e2e/nuget.mjs`); da provare su Ubuntu e unire |
+  | 1. Vedere i pacchetti | unito su `main` (`af55394`), con tre giri di revisione; prova `tools/e2e/nuget.mjs` verde su Windows e Ubuntu. Con il .NET SDK 10.0.1xx `dotnet list package` non elenca i progetti con framework di piattaforma e riferimenti condizionati su `TargetFramework`: Fantino lo spiega e la guida lo dice |
   | 2. Cercare, installare e rimuovere | da fare |
   | 3. Aggiornare | da fare |
   | 4. Più repository | da fare |
