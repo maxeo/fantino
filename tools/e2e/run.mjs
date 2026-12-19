@@ -94,6 +94,11 @@ const helpers = `
   window.cmOf = (sel) => { const c = qs(sel + " .cm-content"); return c.cmTile?.view ?? c.cmView.view; };
   window.runOut = () => cmOf("#run .output").state.doc.toString();
   window.runLines = () => runOut().split("\\n");
+  // App avviata letta dal programma: il pannello può aver già tolto la prima riga, quella con il PID (REQ-330).
+  window.runApp = async () => {
+    const r = await window.__TAURI_INTERNALS__.invoke("current");
+    return (await window.__TAURI_INTERNALS__.invoke("run_state", { project: r.project.path, line: Number.MAX_SAFE_INTEGER })).app;
+  };
   window.chosen = () => qs("#run-config .label").textContent;
   window.launchButton = () => qs("#runbar button[aria-label=Avvia]");
   window.stopButton = () => qs("#runbar button[aria-label=Ferma]");
@@ -145,10 +150,11 @@ try {
     };
     /** Aspetta che l'app sia partita, o che la compilazione non riesca. */
     const started = async (name) => {
-      await wait(`(!!qs("#tabs .tab .app") && runLines()[0].startsWith(${JSON.stringify(name + " · ")})) || bar().startsWith("Compilazione non riuscita")`, 120000)
+      // Il PID si chiede al programma: con molte righe il pannello toglie la prima prima che la prova la legga.
+      await wait(`(async () => bar().startsWith("Compilazione non riuscita") || (!!qs("#tabs .tab .app") && (await runApp())?.config === ${JSON.stringify(name)} && (await runApp()).pid > 0))()`, 120000)
         .catch(async (e) => { throw new Error(`${e.message}; barra: ${await js(`bar()`)}; avvio: ${await js(`runOut().slice(0, 500)`)}`); });
       if ((await js(`bar()`)).startsWith("Compilazione non riuscita")) throw new Error(await js(`bar()`));
-      return Number((await js(`runLines()[0]`)).split("PID ")[1]);
+      return (await js(`runApp()`)).pid;
     };
 
     // Barra e menu (REQ-321 - REQ-325), con un file aperto a cui tornare.
