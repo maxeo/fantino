@@ -155,3 +155,28 @@ fn advisories_keep_their_identity() {
     let json = serde_json::to_string(v).unwrap();
     assert!(!json.contains("key=") && json.contains("\"id\""), "{json}");
 }
+
+/// REQ-456: il .NET SDK 10.0.115 su Linux aggiunge al framework la versione della piattaforma; vale il nome scritto
+/// nel progetto, se lo scrive senza versione.
+#[test]
+fn frameworks_keep_the_name_of_the_project() {
+    let text = r#"{ "version": 1, "parameters": "--include-transitive", "projects": [ { "path": "C:/Prove/app/App.csproj", "frameworks": [
+        { "framework": "net10.0-browser1.0", "topLevelPackages": [ { "id": "Gamma", "requestedVersion": "1.2.0", "resolvedVersion": "1.2.0" } ] },
+        { "framework": "net10.0-windows7.0", "topLevelPackages": [] },
+        { "framework": "net9.0-android34.0", "topLevelPackages": [] },
+        { "framework": "net10.0", "topLevelPackages": [] } ] } ] }"#;
+    let mut l = parse(text, root()).unwrap();
+    let declared = |file: &str| {
+        assert_eq!(file, "app/App.csproj");
+        vec!["net10.0-browser".to_string(), "NET10.0-Windows".to_string(), "net9.0-android34.0".to_string(), "net10.0".to_string()]
+    };
+    written_frameworks(&mut l, declared);
+    let names: Vec<&str> = l.projects[0].frameworks.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["net10.0-browser", "NET10.0-Windows", "net9.0-android34.0", "net10.0"]);
+    // Senza lo stesso framework nel progetto il nome resta quello dell'SDK; la versione scritta nel progetto conta.
+    let none: [String; 0] = [];
+    assert_eq!(as_written("net10.0-browser1.0", &none), "net10.0-browser1.0");
+    assert_eq!(as_written("net10.0-browser1.0", &["net9.0-browser".into()]), "net10.0-browser1.0");
+    assert_eq!(as_written("net10.0-android35.0", &["net10.0-android34.0".into()]), "net10.0-android35.0");
+    assert_eq!(as_written("net10.0-ios", &["net10.0-ios18.0".into()]), "net10.0-ios");
+}

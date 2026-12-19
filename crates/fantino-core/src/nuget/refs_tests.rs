@@ -159,3 +159,14 @@ fn child_metadata_override_attributes() {
     assert_eq!(versions, [None, Some("3.0".into()), None]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// REQ-456: i framework si leggono come sono scritti, dal progetto e dal suo `Directory.Build.props`.
+#[test]
+fn reads_declared_frameworks() {
+    let dir = folder("framework");
+    write(&dir, "Directory.Build.props", "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n");
+    write(&dir, "app/App.csproj", "\u{feff}<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFrameworks> net10.0-browser ; NET10.0 ;</TargetFrameworks>\n  </PropertyGroup>\n</Project>\n");
+    assert_eq!(declared_frameworks(&dir, "app/App.csproj"), ["net10.0-browser", "NET10.0"]);
+    assert!(declared_frameworks(&dir, "manca/Manca.csproj") == ["net10.0"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

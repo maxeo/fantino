@@ -297,6 +297,7 @@ fn parse(out: &Out, ctx: &Context) -> Result<Listing, NugetError> {
         NugetError::Failed { reason, details: out.text.clone() }
     };
     let mut l = listing::parse(&out.stdout, &ctx.root).map_err(failed)?;
+    listing::written_frameworks(&mut l, |file| super::refs::declared_frameworks(&ctx.root, file));
     let explained = !l.problems.is_empty();
     l.problems.retain(|p| !ctx.root.join(&p.file).parent().is_some_and(|d| d.join("packages.config").is_file()));
     for p in &mut l.problems {

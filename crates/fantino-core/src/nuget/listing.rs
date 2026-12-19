@@ -200,6 +200,36 @@ pub fn parse(text: &str, root: &Path) -> Result<Listing, String> {
     Ok(Listing { projects, problems })
 }
 
+/// Nome del framework `name` come è scritto nel progetto, tra quelli di `declared`. Alcuni .NET SDK (il 10.0.115 su
+/// Linux) aggiungono al nome la versione della piattaforma: `net10.0-browser1.0` per `net10.0-browser`. Se il progetto
+/// scrive lo stesso framework e la stessa piattaforma senza versione vale il nome del progetto; una versione scritta nel
+/// progetto conta (REQ-456).
+pub fn as_written(name: &str, declared: &[String]) -> String {
+    let split = |f: &str| f.split_once('-').map(|(t, p)| (t.to_string(), p.to_string()));
+    let Some((tfm, platform)) = split(name) else { return name.to_string() };
+    let bare = platform.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if bare.len() == platform.len() || bare.is_empty() || !platform[bare.len()..].starts_with(|c: char| c.is_ascii_digit()) {
+        return name.to_string();
+    }
+    declared.iter()
+        .find(|d| split(d).is_some_and(|(t, p)| same(&t, &tfm) && same(&p, bare)))
+        .cloned()
+        .unwrap_or_else(|| name.to_string())
+}
+
+/// Nomi dei framework come sono scritti nei progetti: `declared` dà quelli del file di un progetto.
+pub fn written_frameworks(listing: &mut Listing, declared: impl Fn(&str) -> Vec<String>) {
+    for p in &mut listing.projects {
+        if !p.frameworks.iter().any(|f| f.name.contains('-')) {
+            continue;
+        }
+        let names = declared(&p.file);
+        for f in &mut p.frameworks {
+            f.name = as_written(&f.name, &names);
+        }
+    }
+}
+
 fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }

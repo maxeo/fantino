@@ -260,6 +260,27 @@ fn packages_config(path: &Path) -> Option<Vec<ConfigPackage>> {
         .collect())
 }
 
+/// Framework di destinazione scritti in `TargetFramework` e `TargetFrameworks` del progetto .NET `file` e del suo
+/// `Directory.Build.props`, come sono scritti.
+pub fn declared_frameworks(root: &Path, file: &str) -> Vec<String> {
+    let path = root.join(file);
+    let props = path.parent().and_then(|d| nearest(d, "Directory.Build.props"));
+    let mut out: Vec<String> = vec![];
+    for p in std::iter::once(path.clone()).chain(props) {
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        let Ok(doc) = Document::parse(text.trim_start_matches('\u{feff}')) else { continue };
+        let names = doc.descendants()
+            .filter(|n| n.has_tag_name("TargetFramework") || n.has_tag_name("TargetFrameworks"))
+            .flat_map(|n| n.text().unwrap_or_default().split(';').map(|f| f.trim().to_string()).collect::<Vec<_>>());
+        for f in names {
+            if !f.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&f)) {
+                out.push(f);
+            }
+        }
+    }
+    out
+}
+
 /// Il progetto .NET `file` ha un framework di piattaforma, come `net10.0-windows`, e riferimenti con condizioni su
 /// `$(TargetFramework)`.
 pub fn platform_conditions(root: &Path, file: &str) -> bool {
