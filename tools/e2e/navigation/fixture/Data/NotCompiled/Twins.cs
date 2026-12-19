@@ -5,5 +5,5 @@ namespace Sample.Data.Pair
 {
     using Sample.Data.Left;
     using Sample.Data.Right;
-    public class Duo : Twin { } // madre Duo: possibile Data/NotCompiled/Twins.cs:2, Data/NotCompiled/Twins.cs:3
+    public class Duo : Twin { } // madre Duo: possibile Data/NotCompiled/Twins.cs:2:43, Data/NotCompiled/Twins.cs:3:44
 }

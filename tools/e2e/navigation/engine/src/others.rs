@@ -115,12 +115,13 @@ pub fn run(root: &Path, file: &Path, report: &Path, public_project: bool) {
     // Classe madre e derivate: certi uguali al compilatore e nessun risultato giusto mancante.
     let mut counts: [Counts; 4] = Default::default();
     for a in &others.hierarchy {
-        let l = if a.down { idx.derived(&a.path, a.line, a.column, &empty, &|| false) } else { idx.bases(&a.path, a.line, a.column, &empty) };
+        let l = if a.down { idx.derived(&a.path, a.line, a.column, &empty, &|| false) } else { idx.bases(&a.path, a.line, a.column, &empty, &|| false) };
         let targets: Vec<&Target> = match &l {
             Lookup::Found { targets, .. } => targets.iter().filter(|t| visible(t)).collect(),
             _ => vec![],
         };
-        let on = |t: &Target, symbol: &Vec<Pos>| symbol.iter().any(|p| p.path == t.path && p.line == t.line);
+        // Anche la colonna: più dichiarazioni possono stare sulla stessa riga.
+        let on = |t: &Target, symbol: &Vec<Pos>| symbol.iter().any(|p| p.path == t.path && p.line == t.line && p.column == t.column);
         let certain_ok = a.expected.iter().all(|s| targets.iter().any(|t| t.certain && on(t, s))) && targets.iter().filter(|t| t.certain).all(|t| a.expected.iter().any(|s| on(t, s)));
         let lacks = a.expected.iter().any(|s| !targets.iter().any(|t| on(t, s)));
         let c = &mut counts[a.member as usize * 2 + a.down as usize];
@@ -128,7 +129,7 @@ pub fn run(root: &Path, file: &Path, report: &Path, public_project: bool) {
         c.matching += certain_ok as usize;
         c.missing += lacks as usize;
         if !certain_ok || lacks {
-            let expected_uses: Vec<String> = a.expected.iter().filter_map(|s| s.first()).map(|p| format!("{}:{}", p.path, p.line)).collect();
+            let expected_uses: Vec<String> = a.expected.iter().filter_map(|s| s.first()).map(|p| format!("{}:{}:{}", p.path, p.line, p.column)).collect();
             let direction = if a.down { "derivate" } else { "madre" };
             let _ = writeln!(errors, "| {direction} | {}:{}:{} | `{}` | {} | {} |", a.path, a.line, a.column, a.name, brief(&l), expected_uses.join(", "));
         }

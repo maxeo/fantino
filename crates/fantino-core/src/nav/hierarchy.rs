@@ -1,6 +1,6 @@
 //! Tipi da cui eredita e derivate, per i tipi e per i membri (REQ-571 - REQ-573). I tipi da cui eredita si
 //! risolvono come in REQ-550; le derivate si cercano tra i tipi che scrivono il nome tra le basi.
-use super::api::{NOT_CODE, Unsaved};
+use super::api::{CANCELLED, NOT_CODE, Unsaved};
 use super::build::Cancel;
 use super::ctx::Ctx;
 use super::eval::Hit;
@@ -8,21 +8,25 @@ use super::index::Index;
 use super::lookup::{D, Resolver, Scope, Ty};
 use super::resolve::At;
 use super::result::{Lookup, Target, Texts};
-use super::syntax::{Kind, m};
+use super::syntax::{Kind, UsingKind, m};
 
 const R_BASE: &str = "tipo da cui eredita risolto in modo possibile";
 
 impl Index {
-    /// Ctrl+U: tipi del progetto da cui eredita il tipo, o membro sovrascritto o implementato (REQ-571).
-    pub fn bases(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved) -> Lookup {
-        let view = self.view(unsaved, path);
-        view.with_file(path, line, column, unsaved, |cx, texts, off| cx.hierarchy(texts, off, false, &|| false))
+    /// Ctrl+U: tipi del progetto da cui eredita il tipo, o membro sovrascritto o implementato (REQ-571). Con `cancel`
+    /// vero l'esito è `CANCELLED`, anche mentre si leggono i file non salvati.
+    pub fn bases(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, cancel: Cancel) -> Lookup {
+        self.hierarchy_at(path, line, column, unsaved, false, cancel)
     }
 
     /// Ctrl+Alt+B: tipi derivati, diretti prima degli indiretti, o override e implementazioni (REQ-572).
     pub fn derived(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, cancel: Cancel) -> Lookup {
-        let view = self.view(unsaved, path);
-        view.with_file(path, line, column, unsaved, |cx, texts, off| cx.hierarchy(texts, off, true, cancel))
+        self.hierarchy_at(path, line, column, unsaved, true, cancel)
+    }
+
+    fn hierarchy_at(&self, path: &str, line: u32, column: u32, unsaved: &Unsaved, down: bool, cancel: Cancel) -> Lookup {
+        let Some(view) = self.view_until(unsaved, path, cancel) else { return Lookup::none(CANCELLED) };
+        view.with_file_until(path, line, column, unsaved, cancel, |cx, texts, off| cx.hierarchy(texts, off, down, cancel))
     }
 }
 
@@ -55,24 +59,32 @@ impl Ctx<'_, '_> {
         } else {
             return Lookup::none("Classe madre e derivate valgono per i tipi e i loro membri");
         };
+        // Dopo l'annullamento i risultati parziali non si elaborano.
+        if cancel() {
+            return Lookup::none(CANCELLED);
+        }
         if found.is_empty() {
             return Lookup::none(empty_message(r, &syms, &name, types, down));
         }
         let mut list: Vec<(Target, usize)> = vec![];
         for (d, depth, c) in found {
+            if cancel() {
+                return Lookup::none(CANCELLED);
+            }
             let reason = (!c).then(|| R_BASE.to_string());
             // Di un tipo con più parti si mostra la prima nell'ordine di REQ-561.
             let ds = r.parts(d);
             let mut parts: Vec<Target> = ds.iter().map(|&p| r.target_of(texts, p, c, reason.clone())).collect();
             r.sort_targets(self.file, &mut parts, &r.part_keys(&ds));
             let t = parts.swap_remove(0);
-            if !list.iter().any(|(x, _)| x.path == t.path && x.line == t.line) {
+            // Più dichiarazioni sulla stessa riga restano distinte: conta anche la colonna.
+            if !list.iter().any(|(x, _)| x.path == t.path && x.line == t.line && x.column == t.column) {
                 list.push((t, depth));
             }
         }
         // Verso l'alto vale l'ordine in cui le basi sono scritte (prima la classe madre); verso il basso il percorso.
         if down {
-            list.sort_by(|(a, da), (b, db)| (!a.certain, *da, &a.path, a.line).cmp(&(!b.certain, *db, &b.path, b.line)));
+            list.sort_by(|(a, da), (b, db)| (!a.certain, *da, &a.path, a.line, a.column).cmp(&(!b.certain, *db, &b.path, b.line, b.column)));
         } else {
             list.sort_by_key(|(t, d)| (!t.certain, *d));
         }
@@ -81,7 +93,8 @@ impl Ctx<'_, '_> {
         Lookup::Found { name, certain: all, reason: (!all).then(|| R_BASE.to_string()), targets }
     }
 
-    /// Override e implementazioni di un membro nei tipi derivati: stesso nome, genere e numero di parametri.
+    /// Override e implementazioni di un membro nei tipi derivati: stesso nome, genere e numero di parametri, e il
+    /// membro di partenza tra quelli che sovrascrivono o implementano, anche attraverso altri `override`.
     fn derived_members(&self, syms: &[D], certain: bool, cancel: Cancel) -> Vec<(D, usize, bool)> {
         let r = self.r;
         let mut out = vec![];
@@ -93,21 +106,48 @@ impl Ctx<'_, '_> {
                 continue;
             }
             for (t, depth, c) in derived_types(r, &r.parts(owner), certain, cancel) {
-                let mut hits = vec![];
+                if cancel() {
+                    return out;
+                }
                 for p in r.parts(t) {
-                    for k in r.children(p) {
-                        // Un membro implementa quello dell'interfaccia più vicina che lo dichiara.
-                        let ok = if iface { same_member(r, k, s) && base_members(r, k, true).iter().any(|&(b, _, _)| b == s) } else { same_member(r, k, s) && r.decl(k).mods & m::OVERRIDE != 0 };
-                        if ok {
-                            hits.push(k);
+                    for k in r.children(p).filter(|&k| same_member(r, k, s)) {
+                        // Un membro implementa quello dell'interfaccia più vicina che lo dichiara; un `override` vale se
+                        // la sua catena arriva al membro di partenza.
+                        let hit = if iface { base_members(r, k, true).iter().find(|&&(b, _, _)| b == s).map(|&(_, _, sure)| sure) } else { overrides(r, k, s) };
+                        if let Some(sure) = hit {
+                            out.push((k, depth, c && sure));
                         }
                     }
                 }
-                out.extend(pick(r, hits, s, c).into_iter().map(|(k, c)| (k, depth, c)));
             }
         }
         out
     }
+}
+
+/// Se `k` sovrascrive `s`, direttamente o attraverso altri `override`: `Some` con la certezza di ogni passo. Ogni passo è
+/// il membro sovrascritto scelto con nome, numero e tipi dei parametri; un membro senza `override`, per esempio
+/// `new virtual`, interrompe la catena (REQ-572).
+fn overrides(r: &Resolver, k: D, s: D) -> Option<bool> {
+    let mut cur = k;
+    let mut sure = true;
+    for _ in 0..16 {
+        if r.decl(cur).mods & m::OVERRIDE == 0 {
+            return None;
+        }
+        let up: Vec<(D, bool)> = base_members(r, cur, true)
+            .into_iter()
+            .filter(|&(b, _, _)| r.decl((b.0, r.decl(b).parent)).kind != Kind::Interface)
+            .map(|(b, _, c)| (b, c))
+            .collect();
+        if let Some(&(_, c)) = up.iter().find(|&&(b, _)| b == s) {
+            return Some(sure && c);
+        }
+        let &[(next, c)] = up.as_slice() else { return None };
+        sure &= c;
+        cur = next;
+    }
+    None
 }
 
 /// Tra più membri di un tipo con lo stesso nome e numero di parametri vale quello con gli stessi tipi scritti;
@@ -149,6 +189,17 @@ fn base_members(r: &Resolver, s: D, certain: bool) -> Vec<(D, usize, bool)> {
     let x = r.decl(s);
     let owner = (s.0, x.parent);
     let mut out = vec![];
+    // Un'implementazione esplicita implementa solo il membro dell'interfaccia scritta davanti al nome.
+    if x.mods & m::EXPLICIT != 0 {
+        for (v, c) in r.base_types(s) {
+            let sure = certain && c && r.one_symbol(&v);
+            for b in v {
+                let hits: Vec<D> = r.parts(b).into_iter().flat_map(|p| r.children(p).collect::<Vec<_>>()).filter(|&k| same_member(r, k, s) && r.decl(k).mods & m::EXPLICIT == 0).collect();
+                out.extend(pick(r, hits, s, sure).into_iter().map(|(k, c)| (k, 1, c)));
+            }
+        }
+        return out;
+    }
     // In un'interfaccia solo un'implementazione esplicita implementa un membro di un'altra interfaccia.
     if r.decl(owner).kind == Kind::Interface && x.mods & m::EXPLICIT == 0 {
         return out;
@@ -193,13 +244,19 @@ fn base_members(r: &Resolver, s: D, certain: bool) -> Vec<(D, usize, bool)> {
 }
 
 /// Tipi che ereditano da uno dei tipi `syms`, direttamente o attraverso altri tipi del progetto (REQ-572, REQ-573).
-/// Si leggono solo i tipi che scrivono tra le basi il nome di un tipo cercato, poi si risolve la base.
+/// Si leggono solo i tipi che scrivono tra le basi il nome di un tipo cercato, o un alias che lo indica, poi si risolve
+/// la base.
 fn derived_types(r: &Resolver, syms: &[D], certain: bool, cancel: Cancel) -> Vec<(D, usize, bool)> {
     let mut out: Vec<(D, usize, bool)> = vec![];
     let mut seen: Vec<D> = syms.iter().flat_map(|&s| r.parts(s)).collect();
     let mut level: Vec<(D, bool)> = syms.iter().map(|&s| (s, certain)).collect();
+    // Alias di `using` dei file e dei progetti (anche `@using` Razor), con il nome semplice del tipo che indicano.
+    let usings = r.idx.files.iter().flat_map(|f| f.usings.iter()).chain(r.idx.projects.iter().flat_map(|p| p.usings.iter()));
+    let aliases: Vec<(String, String)> = usings.filter(|u| u.kind == UsingKind::Alias).map(|u| (r.s(u.alias).to_string(), simple_name(r.s(u.target)))).collect();
     for depth in 1..16 {
-        let names: Vec<&str> = level.iter().map(|&(t, _)| r.name(t)).collect();
+        let mut names: Vec<String> = level.iter().map(|&(t, _)| r.name(t).to_string()).collect();
+        let extra: Vec<String> = aliases.iter().filter(|(_, target)| names.contains(target)).map(|(alias, _)| alias.clone()).collect();
+        names.extend(extra);
         let mut next: Vec<(D, bool)> = vec![];
         for (fi, f) in r.idx.files.iter().enumerate() {
             if cancel() {
@@ -235,10 +292,20 @@ fn derived_types(r: &Resolver, syms: &[D], certain: bool, cancel: Cancel) -> Vec
     out
 }
 
-/// Nome semplice di un tipo scritto: senza namespace, `global::` e argomenti di tipo.
-fn simple_name(text: &str) -> &str {
-    let t = text.split('<').next().unwrap_or(text);
-    t.rsplit(['.', ':']).next().unwrap_or(t).trim()
+/// Nome semplice di un tipo scritto: senza namespace, `global::` e argomenti di tipo, anche delle parti prima del punto
+/// (`Esterno<int>.Base` dà `Base`).
+fn simple_name(text: &str) -> String {
+    let mut depth = 0usize;
+    let mut plain = String::new();
+    for c in text.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    plain.rsplit(['.', ':']).next().unwrap_or("").trim().to_string()
 }
 
 /// Messaggi della barra di stato senza risultati (REQ-571, REQ-572).
@@ -262,7 +329,9 @@ impl Resolver<'_> {
         for p in self.parts(t) {
             let x = self.decl(p);
             let f = &self.idx.files[p.0 as usize];
-            let scope = Scope { chain: self.scope_of(p).chain.into_iter().skip(1).collect(), ..self.scope_of(p) };
+            // Le basi di un tipo si risolvono fuori dal tipo; il qualificatore di un membro esplicito dentro il suo tipo.
+            let skip = usize::from(x.kind.is_type());
+            let scope = Scope { chain: self.scope_of(p).chain.into_iter().skip(skip).collect(), ..self.scope_of(p) };
             for &b in &f.bases[x.bases as usize..(x.bases + x.nbases as u32) as usize] {
                 let text = self.s(b).to_string();
                 let ty = self.resolve_text(&text, &scope);

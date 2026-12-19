@@ -58,6 +58,8 @@ pub use syntax::Kind;
 pub use usages::Usages;
 
 #[cfg(test)]
+mod tests_hierarchy;
+#[cfg(test)]
 mod tests_index;
 #[cfg(test)]
 mod tests_razor;

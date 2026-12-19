@@ -89,7 +89,7 @@ fn base_class_and_derived() {
     let empty = HashMap::new();
     let up = |path: &str, mark: &str| {
         let (l, c) = position(&p.dir, path, mark);
-        brief(&p.idx.bases(path, l, c, &empty))
+        brief(&p.idx.bases(path, l, c, &empty, &|| false))
     };
     let down = |path: &str, mark: &str| {
         let (l, c) = position(&p.dir, path, mark);
@@ -128,14 +128,14 @@ fn nested_interfaces() {
     );
     let empty = HashMap::new();
     let (l, c) = position(&p.dir, "Gestori.cs", "public void |Gestisci(int e)");
-    assert_eq!(brief(&p.idx.bases("Gestori.cs", l, c, &empty)), "certo Gestori.cs:5 Method");
+    assert_eq!(brief(&p.idx.bases("Gestori.cs", l, c, &empty, &|| false)), "certo Gestori.cs:5 Method");
     let (l, c) = position(&p.dir, "Gestori.cs", "void |Gestisci(T e)");
     assert_eq!(brief(&p.idx.derived("Gestori.cs", l, c, &empty, &|| false)), "certo Gestori.cs:8 Method");
     let (l, c) = position(&p.dir, "Gestori.cs", "public interface IGestore { void |Gestisci");
     assert_eq!(brief(&p.idx.derived("Gestori.cs", l, c, &empty, &|| false)), "certo Gestori.cs:6 Method");
     // Overload con lo stesso numero di parametri: decidono i tipi scritti.
     let (l, c) = position(&p.dir, "Gestori.cs", "public void Stampa(int n) { } public void |Stampa(string s)");
-    assert_eq!(brief(&p.idx.bases("Gestori.cs", l, c, &empty)), "certo Gestori.cs:9 Method");
+    assert_eq!(brief(&p.idx.bases("Gestori.cs", l, c, &empty, &|| false)), "certo Gestori.cs:9 Method");
     let (l, c) = position(&p.dir, "Gestori.cs", "void |Stampa(int n); void");
     let d = p.idx.derived("Gestori.cs", l, c, &empty, &|| false);
     assert_eq!(brief(&d), "certo Gestori.cs:10 Method");

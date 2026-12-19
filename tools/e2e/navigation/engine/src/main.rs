@@ -166,7 +166,7 @@ fn go(root: &Path, path: &str, line: u32, column: u32, what: &str) {
     let idx = nav::Index::build(root, &files::list(root), &|| false, &|_, _| {}).unwrap();
     let empty = std::collections::HashMap::new();
     let outcome = match what {
-        "bases" => serde_json::to_string_pretty(&idx.bases(path, line, column, &empty)),
+        "bases" => serde_json::to_string_pretty(&idx.bases(path, line, column, &empty, &|| false)),
         "derived" => serde_json::to_string_pretty(&idx.derived(path, line, column, &empty, &|| false)),
         "usages" => {
             // Tempi di REQ-591 sulla stderr: ricerca completa e prime righe.

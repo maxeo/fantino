@@ -4,7 +4,8 @@
 //! L'atteso è `certo percorso:riga, ...`, `possibile percorso:riga, ...`, `nessuno: messaggio` o `dichiarazione`.
 //! `utilizzi` al posto di `vai` prova gli utilizzi (Alt+F7): l'atteso è `certo percorso:riga, ...; possibile ...`,
 //! `nessuno: messaggio`, oppure `scelta ...` con le dichiarazioni da scegliere prima della ricerca.
-//! `madre` (Ctrl+U) e `derivate` (Ctrl+Alt+B) al posto di `vai` provano la gerarchia, con l'atteso come per `vai`.
+//! `madre` (Ctrl+U) e `derivate` (Ctrl+Alt+B) al posto di `vai` provano la gerarchia, con l'atteso come per `vai` ma
+//! con `percorso:riga:colonna`, perché più tipi possono stare sulla stessa riga.
 //! I file `*.unsaved` valgono come il testo non salvato di una scheda con il percorso senza `.unsaved` (REQ-515).
 use fantino_core::nav::{Index, Lookup, Usages};
 use std::collections::HashMap;
@@ -56,8 +57,8 @@ pub fn run(root: &Path) -> usize {
         let outcome = match c.mode {
             Mode::Usages => usages(&idx.usages(&c.path, c.line, c.column, &unsaved, &|| false, &|_| {})),
             Mode::Declaration => brief(&idx.declaration(&c.path, c.line, c.column, &unsaved)),
-            Mode::Bases => brief(&idx.bases(&c.path, c.line, c.column, &unsaved)),
-            Mode::Derived => brief(&idx.derived(&c.path, c.line, c.column, &unsaved, &|| false)),
+            Mode::Bases => brief_at(&idx.bases(&c.path, c.line, c.column, &unsaved, &|| false)),
+            Mode::Derived => brief_at(&idx.derived(&c.path, c.line, c.column, &unsaved, &|| false)),
         };
         if outcome != c.expected {
             wrong += 1;
@@ -122,6 +123,17 @@ fn brief(l: &Lookup) -> String {
         }
         Lookup::Declaration { .. } => "dichiarazione".into(),
         Lookup::None { message } => format!("nessuno: {message}"),
+    }
+}
+
+/// Come `brief`, con la colonna dei risultati.
+fn brief_at(l: &Lookup) -> String {
+    match l {
+        Lookup::Found { certain, targets, .. } => {
+            let t: Vec<String> = targets.iter().map(|t| format!("{}:{}:{}", t.path, t.line, t.column)).collect();
+            format!("{} {}", if *certain { "certo" } else { "possibile" }, t.join(", "))
+        }
+        other => brief(other),
     }
 }
 

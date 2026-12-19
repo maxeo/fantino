@@ -151,11 +151,14 @@ impl Parser<'_> {
             }
         }
         let mods = if k != te { mods | m::EXPLICIT } else { mods };
+        // L'interfaccia scritta davanti al nome resta tra le basi del membro, per Ctrl+U e Ctrl+Alt+B (REQ-571).
+        let qualifier: Vec<String> = if k != te { vec![text(&self.s.toks, te, k - 1)] } else { vec![] };
         if is(self, k, "this") && is(self, k + 1, "[") {
             let close = matching(&self.s.toks, k + 1);
             let (_, params) = self.params_in(k + 1, close);
             let mut d = self.decl(k, Kind::Indexer, parent, ns, mods, start);
             d.ty = ty;
+            d.bases = qualifier;
             d.params = params;
             let id = self.push_decl(d);
             let stop = self.property_end(close + 1, end);
@@ -169,6 +172,7 @@ impl Parser<'_> {
         let name = k;
         let mut d = self.decl(name, Kind::Field, parent, ns, mods, start);
         d.ty = ty.clone();
+        d.bases = qualifier;
         if is(self, name + 1, "(") || (is(self, name + 1, "<") && type_args(&self.s.toks, name + 1).is_some_and(|e| is(self, e, "("))) {
             d.kind = Kind::Method;
             let id = self.push_decl(d);

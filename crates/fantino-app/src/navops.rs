@@ -1,7 +1,7 @@
 //! L'indice e le richieste di navigazione vivono nello stesso thread di fondo. La ricerca degli utilizzi gira lì e manda
 //! le righe a pacchetti con l'evento `nav-usages`; si ferma dopo il file in corso quando arriva un altro comando, con
-//! Esc o cambiando progetto (REQ-531, REQ-570). Classe madre e derivate passano dalla stessa richiesta numerata e le
-//! derivate si fermano allo stesso modo (REQ-571, REQ-572).
+//! Esc o cambiando progetto (REQ-531, REQ-570). Classe madre e derivate passano dalla stessa richiesta numerata e si
+//! fermano allo stesso modo (REQ-571, REQ-572).
 use fantino_core::{files, nav::{self, Index, Lookup, Target, Throttle, Unsaved, Usages}};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -373,10 +373,10 @@ impl Project {
             Reply::Hierarchy(down, tx) => {
                 let stop = || latest.load(Relaxed) != id || current.load(Relaxed) != self.epoch;
                 let found = panic::catch_unwind(AssertUnwindSafe(|| {
-                    if down { index.derived(&at.path, at.line, at.column, &unsaved, &stop) } else { index.bases(&at.path, at.line, at.column, &unsaved) }
+                    if down { index.derived(&at.path, at.line, at.column, &unsaved, &stop) } else { index.bases(&at.path, at.line, at.column, &unsaved, &stop) }
                 }));
-                // Le derivate fermate a metà non valgono: l'interfaccia non mostra la risposta annullata.
-                let found = if down && stop() { Lookup::none(CANCELLED) } else { found.unwrap_or_else(|_| Lookup::none(FAILED)) };
+                // Una risposta fermata a metà non vale: l'interfaccia non mostra la risposta annullata.
+                let found = if stop() { Lookup::none(CANCELLED) } else { found.unwrap_or_else(|_| Lookup::none(FAILED)) };
                 let _ = tx.send(found);
             }
         }
