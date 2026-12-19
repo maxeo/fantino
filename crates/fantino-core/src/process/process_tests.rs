@@ -78,7 +78,8 @@ fn each_reader_has_its_own_deadline() {
         thread::sleep(Duration::from_millis(650));
         let _ = done.send(());
     });
-    finish_readers([first, second]);
+    let pipe = || Arc::new(Pipe { peek: None, state: AtomicU8::new(READING), produced: AtomicU64::new(0) });
+    finish_readers([first, second], &[pipe(), pipe()]);
     assert!(finished.try_recv().is_ok());
 }
 
@@ -263,6 +264,79 @@ fn stop_reaches_processes_left_after_the_command() {
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
     assert!(dead(), "il processo rimasto non è stato fermato");
+}
+
+/// Una copia di cmd con un nome solo suo, per riconoscerla tra i processi e fermarla alla fine della prova.
+#[cfg(windows)]
+fn own_cmd(dir: &std::path::Path, tag: &str) -> (String, std::path::PathBuf) {
+    let name = format!("fantino-{tag}-{}.exe", std::process::id());
+    let exe = dir.join(&name);
+    let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
+    std::fs::copy(system.join(r"System32\cmd.exe"), &exe).unwrap();
+    (name, exe)
+}
+
+#[cfg(windows)]
+fn kill_all(name: &str) {
+    for pid in alive(name) {
+        let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
+    }
+    thread::sleep(Duration::from_millis(300));
+}
+
+/// Un processo rimasto tiene aperti i canali senza scrivere: la lettura in corso si interrompe e la fine del comando
+/// arriva dopo il secondo senza dati, senza aspettare i lettori.
+#[cfg(windows)]
+#[test]
+fn a_silent_leftover_does_not_hold_the_end() {
+    let dir = crate::testgit::temp("muto");
+    let (name, exe) = own_cmd(&dir, "muto");
+    let mut c = Command::new("cmd");
+    {
+        use std::os::windows::process::CommandExt;
+        c.raw_arg(format!("/c start /b {} /c \"ping -n 30 127.0.0.1 >nul\"& echo fatto", exe.display()));
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut done = None;
+    let status = stream(c, &Cancel::default(), |_| {}, |l, _| if l.trim() == "fatto" { done = Some(Instant::now()) });
+    let after = done.map(|d| d.elapsed());
+    kill_all(&name);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.unwrap().success());
+    let after = after.expect("riga «fatto» non arrivata");
+    assert!(after < Duration::from_millis(1800), "fine arrivata {after:?} dopo l'ultima riga");
+}
+
+/// Passati i dieci secondi si raccoglie solo ciò che c'era alla fine del comando: un processo rimasto che continua a
+/// scrivere non tiene in corso il comando.
+#[test]
+fn a_chatty_leftover_does_not_extend_the_end() {
+    let dir = crate::testgit::temp("loquace");
+    let mut c;
+    #[cfg(windows)]
+    let (name, exe) = own_cmd(&dir, "loquace");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c = Command::new("cmd");
+        c.raw_arg(format!("/c start /b {} /c \"for /l %i in (1,1,3000000) do @echo riga %i\"& echo fatto", exe.display()));
+    }
+    #[cfg(unix)]
+    {
+        c = Command::new("sh");
+        c.args(["-c", "(i=0; while :; do i=$((i+1)); echo riga $i; done) & echo fatto"]);
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    LAST_WAIT.set(Duration::from_millis(200));
+    let started = Instant::now();
+    let status = stream(c, &Cancel::default(), |_| {}, |_, _| {});
+    let took = started.elapsed();
+    LAST_WAIT.set(Duration::from_secs(10));
+    #[cfg(windows)]
+    kill_all(&name);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.unwrap().success());
+    assert!(took < Duration::from_secs(3), "comando in corso per {took:?}");
 }
 
 /// Se il processo non può entrare nel job non parte: lo si termina mentre è sospeso e la compilazione fallisce.

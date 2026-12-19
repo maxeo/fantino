@@ -77,8 +77,9 @@ fn extension(path: &Path) -> String {
     path.extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
-/// Controlla cosa si compila e trova il programma per farlo, a ogni compilazione (REQ-311, REQ-314).
-pub fn prepare(root: &Path, target: &Path) -> Result<Plan, BuildError> {
+/// Controlla cosa si compila e trova il programma per farlo, a ogni compilazione (REQ-311, REQ-314). «Ferma» (`cancel`)
+/// interrompe anche la richiesta della versione del .NET SDK: chi chiama lo riconosce da `cancel`.
+pub fn prepare(root: &Path, target: &Path, cancel: &Cancel) -> Result<Plan, BuildError> {
     let fail = |message: &str| BuildError::Failed { message: message.into() };
     if !target.starts_with(root) || !TARGETS.contains(&extension(target).as_str()) {
         return Err(fail("Si compilano solo soluzioni e progetti .NET del progetto aperto"));
@@ -91,7 +92,7 @@ pub fn prepare(root: &Path, target: &Path) -> Result<Plan, BuildError> {
         return Ok(Plan { target: target.into(), tool, classic: false, framework: String::new() });
     }
     let exe = find_dotnet().ok_or(BuildError::NoSdk)?;
-    let version = sdk_version(&exe, target.parent().unwrap_or(root))?;
+    let version = sdk_version(&exe, target.parent().unwrap_or(root), cancel)?;
     Ok(Plan { target: target.into(), tool: Tool::Dotnet { exe, version }, classic, framework: String::new() })
 }
 
@@ -157,20 +158,23 @@ fn sdk_key(exe: &Path, dir: &Path) -> Option<SdkKey> {
 
 /// Versione del .NET SDK scelta in `dir`, rispettando il `global.json` (REQ-311, REQ-313). Si chiede a `dotnet` solo
 /// se da allora è cambiato qualcosa da cui dipende: risparmia circa 200 ms a ogni compilazione (REQ-416).
-fn sdk_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
-    let Some(key) = sdk_key(exe, dir) else { return ask_version(exe, dir) };
+fn sdk_version(exe: &Path, dir: &Path, cancel: &Cancel) -> Result<String, BuildError> {
+    let Some(key) = sdk_key(exe, dir) else { return ask_version(exe, dir, cancel) };
     if let Some(v) = SDKS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
         return Ok(v.clone());
     }
-    let version = ask_version(exe, dir)?;
+    let version = ask_version(exe, dir, cancel)?;
     SDKS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, version.clone());
     Ok(version)
 }
 
-fn ask_version(exe: &Path, dir: &Path) -> Result<String, BuildError> {
+fn ask_version(exe: &Path, dir: &Path, cancel: &Cancel) -> Result<String, BuildError> {
     let mut c = command(exe, dir);
     c.arg("--version");
-    let out = process::run(c, None, None, |_| {}).map_err(|_| BuildError::NoSdk)?;
+    let out = process::run(c, None, Some(cancel), |_| {}).map_err(|_| BuildError::NoSdk)?;
+    if cancel.cancelled() {
+        return Err(BuildError::Failed { message: "Compilazione fermata".into() });
+    }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let version = stdout.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default();
     if out.ok && version.starts_with(|c: char| c.is_ascii_digit()) {

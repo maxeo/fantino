@@ -117,9 +117,6 @@ pub fn stream(c: Command, cancel: &Cancel, mut started: impl FnMut(u32), mut lin
 
 /// Blocchi letti e non ancora passati a chi legge l'output.
 const QUEUE: usize = 64;
-/// Dati che possono essere già prodotti quando il comando finisce: la coda, il blocco in mano a ogni lettore e i canali
-/// del sistema, con un margine largo.
-const BACKLOG: usize = (QUEUE + 2) * 16384 + 2 * 1024 * 1024;
 
 #[cfg(test)]
 thread_local! {
@@ -190,19 +187,19 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
     let (tx, rx) = std::sync::mpsc::sync_channel(QUEUE);
     #[cfg(test)]
     let pause = READER_PAUSE.get();
-    let read = |pipe: std::fs::File, err| {
+    let read = |mut pipe: Box<dyn Read + Send>, peek: Option<std::fs::File>, err| {
         let tx = tx.clone();
-        let pipe = Arc::new(Pipe { file: pipe, state: AtomicU8::new(READING), reads: AtomicU64::new(0) });
-        let mine = pipe.clone();
+        let shared = Arc::new(Pipe { peek, state: AtomicU8::new(READING), produced: AtomicU64::new(0) });
+        let me = shared.clone();
         let handle = thread::spawn(move || {
             let mut buf = [0; 16384];
             loop {
-                pipe.state.store(READING, Ordering::SeqCst);
-                match (&pipe.file).read(&mut buf) {
+                me.state.store(READING, Ordering::SeqCst);
+                match pipe.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        pipe.state.store(HOLDING, Ordering::SeqCst);
-                        pipe.reads.fetch_add(1, Ordering::SeqCst);
+                        me.state.store(HOLDING, Ordering::SeqCst);
+                        me.produced.fetch_add(n as u64, Ordering::SeqCst);
                         #[cfg(test)]
                         thread::sleep(pause);
                         if tx.send(Event::Data(err, buf[..n].to_vec())).is_err() {
@@ -213,11 +210,14 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
                     Err(_) => break,
                 }
             }
-            pipe.state.store(DONE, Ordering::SeqCst);
+            me.state.store(DONE, Ordering::SeqCst);
         });
-        (handle, mine)
+        (handle, shared)
     };
-    let [(out, out_pipe), (err, err_pipe)] = [read(sys::pipe(child.stdout.take().unwrap()), false), read(sys::pipe(child.stderr.take().unwrap()), true)];
+    // Si legge con i lettori del processo; una copia della maniglia serve solo per guardare nel canale e interromperlo.
+    let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (out_peek, err_peek) = (sys::watch(&stdout), sys::watch(&stderr));
+    let [(out, out_pipe), (err, err_pipe)] = [read(Box::new(stdout), out_peek, false), read(Box::new(stderr), err_peek, true)];
     let (readers, pipes) = ([out, err], [out_pipe, err_pipe]);
     thread::spawn(move || {
         // Il guardiano dà l'esito e aspetta che Fantino lo accetti prima di uscire.
@@ -232,16 +232,20 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
         let _ = tx.send(Event::End(status));
     });
     // Dopo la fine del comando ci si ferma quando non arrivano dati e ogni lettore ha finito o aspetta un canale vuoto,
-    // cioè tenuto aperto da un processo rimasto che tace. Finché un lettore ha in mano dati o il suo canale ne contiene
-    // si continua a raccoglierli, anche oltre i dieci secondi e con chi li raccoglie lento. Passati i dieci secondi i
-    // dati nuovi di un processo rimasto contano al più `BACKLOG` byte.
+    // cioè tenuto aperto da un processo rimasto che tace; fino a dieci secondi si raccoglie anche ciò che quel processo
+    // scrive. Alla fine del comando si fissa quanto c'è già per ciascun canale, nel canale o in mano al lettore: passati i
+    // dieci secondi si raccoglie solo quello, anche con chi lo raccoglie lento, senza aspettare i dati nuovi.
     const QUIET: Duration = Duration::from_secs(1);
     const LATE: Duration = Duration::from_millis(20);
     let last = last_wait();
-    let mut backlog = BACKLOG;
+    let mut taken = [0u64; 2];
+    let mut owed: Option<[u64; 2]> = None;
     let mut end: Option<(std::io::Result<ExitStatus>, Instant)> = None;
     loop {
         let late = end.as_ref().is_some_and(|(_, at)| at.elapsed() >= last);
+        if late && owed.is_some_and(|o| (0..2).all(|i| taken[i] >= o[i] || pipes[i].idle())) {
+            break;
+        }
         let event = match &end {
             None => rx.recv().ok(),
             Some(_) => match rx.recv_timeout(if late { LATE } else { QUIET }) {
@@ -255,13 +259,11 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
                 if let Some(k) = cancel && let Some(t) = k.tree.lock().unwrap().as_ref() {
                     t.mark_finished();
                 }
+                owed = Some([pipes[0].owed(), pipes[1].owed()]);
                 end = Some((status, Instant::now()));
             }
-            Some(Event::Data(_, bytes)) if late && bytes.len() > backlog => break,
             Some(Event::Data(err, bytes)) => {
-                if late {
-                    backlog -= bytes.len();
-                }
+                taken[usize::from(err)] += bytes.len() as u64;
                 data(err, &bytes)
             }
             None => break,
@@ -274,7 +276,7 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
     if let Some(k) = cancel {
         *k.tree.lock().unwrap() = None;
     }
-    finish_readers(readers);
+    finish_readers(readers, &pipes);
     end.ok_or_else(|| std::io::Error::other("Attesa del comando interrotta"))?.0
 }
 
@@ -282,34 +284,48 @@ const READING: u8 = 0;
 const HOLDING: u8 = 1;
 const DONE: u8 = 2;
 
-/// Canale letto da un lettore: `state` dice se aspetta dati, ne ha in mano o ha finito; `reads` conta i blocchi letti.
+/// Canale letto da un lettore: `state` dice se aspetta dati, ne ha in mano o ha finito; `produced` conta i byte letti;
+/// `peek` è una copia della maniglia, per guardare nel canale.
 struct Pipe {
-    file: std::fs::File,
+    peek: Option<std::fs::File>,
     state: AtomicU8,
-    reads: AtomicU64,
+    produced: AtomicU64,
 }
 
 impl Pipe {
+    /// Byte nel canale, non ancora letti.
+    fn waiting(&self) -> u64 {
+        self.peek.as_ref().map_or(0, sys::available)
+    }
+
+    /// Byte prodotti finora: quelli già letti e quelli nel canale. Si guarda prima il canale: una lettura nel frattempo
+    /// può solo far contare qualche byte due volte, e allora vale `idle`.
+    fn owed(&self) -> u64 {
+        let waiting = self.waiting();
+        waiting + self.produced.load(Ordering::SeqCst)
+    }
+
     /// Il lettore ha finito, o aspetta su un canale vuoto senza avere in mano dati: da lui non arriva nulla di già
-    /// prodotto. Il conto dei blocchi letti esclude una lettura avvenuta mentre si guardava il canale.
+    /// prodotto. Il conto dei byte letti esclude una lettura avvenuta mentre si guardava il canale.
     fn idle(&self) -> bool {
-        let reads = self.reads.load(Ordering::SeqCst);
+        let produced = self.produced.load(Ordering::SeqCst);
         match self.state.load(Ordering::SeqCst) {
             DONE => true,
             HOLDING => false,
-            _ => !sys::available(&self.file) && self.state.load(Ordering::SeqCst) == READING && self.reads.load(Ordering::SeqCst) == reads,
+            _ => self.waiting() == 0 && self.state.load(Ordering::SeqCst) == READING && self.produced.load(Ordering::SeqCst) == produced,
         }
     }
 }
 
 /// Smette di leggere i canali ereditati da un processo rimasto: su Windows si interrompe la lettura in corso, su Linux
-/// i canali si chiudono quando terminano i processi che li tengono. Si attende ogni lettore per al massimo un secondo.
-fn finish_readers(readers: [JoinHandle<()>; 2]) {
+/// i canali si chiudono quando terminano i processi che li tengono. Si attende ogni lettore per al massimo un secondo; un
+/// lettore che non si interrompe resta indietro da solo e non trattiene la fine del comando.
+fn finish_readers(readers: [JoinHandle<()>; 2], pipes: &[Arc<Pipe>; 2]) {
     const WAIT: Duration = Duration::from_secs(1);
-    for r in readers {
+    for (r, pipe) in readers.into_iter().zip(pipes) {
         let until = Instant::now() + WAIT;
         while !r.is_finished() && Instant::now() < until {
-            sys::interrupt_read(&r);
+            sys::interrupt_read(&r, pipe.peek.as_ref());
             thread::sleep(Duration::from_millis(10));
         }
         if r.is_finished() {

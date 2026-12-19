@@ -87,17 +87,17 @@ impl Tree {
 }
 
 /// Su Linux le letture finiscono quando si chiudono i canali, cioè quando terminano i processi che li tengono.
-pub fn interrupt_read(_reader: &JoinHandle<()>) {}
+pub fn interrupt_read(_reader: &JoinHandle<()>, _pipe: Option<&std::fs::File>) {}
 
-/// Canale dell'output del comando come file, per leggerlo e guardarci dentro.
-pub fn pipe(p: impl Into<std::os::fd::OwnedFd>) -> std::fs::File {
-    p.into().into()
+/// Copia del descrittore del canale, per guardarci dentro; niente se il sistema la rifiuta.
+pub fn watch(p: &impl std::os::fd::AsFd) -> Option<std::fs::File> {
+    p.as_fd().try_clone_to_owned().ok().map(Into::into)
 }
 
-/// Nel canale ci sono dati da leggere.
-pub fn available(pipe: &std::fs::File) -> bool {
+/// Byte nel canale, non ancora letti.
+pub fn available(pipe: &std::fs::File) -> u64 {
     use std::os::fd::AsRawFd;
     let mut n: libc::c_int = 0;
     // SAFETY: descrittore valido finché esiste `pipe`; FIONREAD scrive solo il numero di byte disponibili.
-    unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut n) == 0 && n > 0 }
+    if unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut n) } == 0 { n.max(0) as u64 } else { 0 }
 }

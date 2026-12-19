@@ -141,7 +141,7 @@ pub fn framework(chosen: &str, project: Option<&ExeProject>) -> String {
 /// Chiede a MSBuild come si avvia il progetto .NET compilato in Debug e prepara il programma (REQ-353, REQ-364).
 pub fn resolve(root: &Path, data: &Path, config: &Config, project: &ExeProject, values: &HashMap<String, String>, cancel: &Cancel) -> Result<Program, String> {
     let file = root.join(&project.file);
-    let plan = build::prepare(root, &file).map_err(|e| match e {
+    let plan = build::prepare(root, &file, cancel).map_err(|e| match e {
         build::BuildError::NoSdk => ".NET SDK non trovato".to_string(),
         build::BuildError::GlobalJson { version, .. } => format!("manca il .NET SDK {version} chiesto da global.json"),
         build::BuildError::Failed { message } => message,

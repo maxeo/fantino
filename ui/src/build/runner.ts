@@ -244,7 +244,7 @@ function stop(): void {
   if (project && hooks.running(project)) void hooks.stop(project);
   if (!project || !run) return;
   run.stopped = true;
-  void buildStop(project, run.id);
+  void buildStop(project, run.id).catch((e) => on.status(String(e)));
 }
 
 /** Apertura chiesta ora nel progetto attivo: vera finché non cambiano progetto o richiesta. */
@@ -344,18 +344,31 @@ export async function runGuard(projects?: string[]): Promise<boolean> {
     ? await confirm({ title: items[0], ok: "Ferma e chiudi" })
     : await confirm({ title: "Compilazioni e app in corso", groups: [{ items }], ok: "Ferma e chiudi" });
   if (!ok) return false;
-  // Da qui non parte più nulla nei progetti da chiudere, finché la chiusura non finisce (`closed`). Si rivaluta ciò che
-  // è in corso: mentre la conferma era aperta un avvio può aver cominciato a compilare.
+  // Da qui non parte più nulla nei progetti da chiudere, finché la chiusura non finisce (`closingRuns`). Si rivaluta ciò
+  // che è in corso: mentre la conferma era aperta un avvio può aver cominciato a compilare. Gli arresti partono tutti
+  // insieme; se una compilazione o un'app non si ferma entro 5 secondi il progetto resta aperto, con il motivo nel
+  // riquadro di avviso (REQ-359).
   closing.push(projects);
-  const stopping = Promise.all(hooks.apps().filter((a) => mine(a.project)).map((a) => hooks.stop(a.project)));
-  for (const [project, r] of [...running].filter(([p]) => mine(p))) {
-    r.stopped = true;
-    void buildStop(project, r.id);
-    await r.done;
-  }
-  // Se un'app non si ferma il progetto resta aperto (REQ-359): il motivo è già nel riquadro di avviso.
-  return (await stopping).every(Boolean);
+  const builds = [...running].filter(([project]) => mine(project));
+  for (const [, r] of builds) r.stopped = true;
+  const stops = [
+    ...hooks.apps().filter((a) => mine(a.project)).map((a) => within(hooks.stop(a.project), STOP_WAIT + 1000, false)),
+    ...builds.map(async ([project, r]) => {
+      void buildStop(project, r.id).catch(() => {});
+      if (await within(r.done.then(() => true), STOP_WAIT, false)) return true;
+      showAlert(buildAlert(project), { title: `Impossibile fermare la compilazione del progetto ${r.name}: non è terminata dopo 5 secondi` });
+      return false;
+    }),
+  ];
+  return (await Promise.all(stops)).every(Boolean);
 }
+
+/** Attesa dell'arresto di compilazioni e app (REQ-359). */
+const STOP_WAIT = 5000;
+
+/** Il valore di `work`, o `late` se non arriva entro `ms` millisecondi o se `work` fallisce. */
+const within = <T>(work: Promise<T>, ms: number, late: T): Promise<T> =>
+  Promise.race([work.catch(() => late), new Promise<T>((done) => setTimeout(() => done(late), ms))]);
 
 /** Chiusura di progetti o della finestra che passa da `runGuard`: finché dura, dopo la conferma, nei progetti da
  * chiudere non partono compilazioni né app; alla fine, riuscita o no, si può di nuovo compilare e avviare. */

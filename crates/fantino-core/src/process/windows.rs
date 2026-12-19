@@ -174,21 +174,29 @@ fn resume(pid: u32) -> io::Result<()> {
     }
 }
 
-/// Interrompe la lettura bloccata nel thread `reader`, se ce n'è una.
-pub fn interrupt_read(reader: &JoinHandle<()>) {
-    // SAFETY: maniglia valida del thread, che esiste finché esiste il JoinHandle.
-    unsafe { windows_sys::Win32::System::IO::CancelSynchronousIo(reader.as_raw_handle()) };
+/// Interrompe la lettura bloccata nel thread `reader`, se ce n'è una. Rust apre i canali in modo asincrono e li legge
+/// aspettando il completamento: oltre alla lettura sincrona del thread si annullano le operazioni in corso sul canale,
+/// attraverso la copia della maniglia `pipe`.
+pub fn interrupt_read(reader: &JoinHandle<()>, pipe: Option<&std::fs::File>) {
+    use windows_sys::Win32::System::IO::{CancelIoEx, CancelSynchronousIo};
+    // SAFETY: maniglia valida del thread, che esiste finché esiste il JoinHandle; quella del canale finché esiste `pipe`.
+    unsafe {
+        CancelSynchronousIo(reader.as_raw_handle());
+        if let Some(pipe) = pipe {
+            CancelIoEx(pipe.as_raw_handle(), std::ptr::null());
+        }
+    }
 }
 
-/// Canale dell'output del comando come file, per leggerlo e guardarci dentro.
-pub fn pipe(p: impl Into<std::os::windows::io::OwnedHandle>) -> std::fs::File {
-    p.into().into()
+/// Copia della maniglia del canale, per guardarci dentro e interromperne la lettura; niente se il sistema la rifiuta.
+pub fn watch(p: &impl std::os::windows::io::AsHandle) -> Option<std::fs::File> {
+    p.as_handle().try_clone_to_owned().ok().map(Into::into)
 }
 
-/// Nel canale ci sono dati da leggere.
-pub fn available(pipe: &std::fs::File) -> bool {
+/// Byte nel canale, non ancora letti.
+pub fn available(pipe: &std::fs::File) -> u64 {
     let mut n = 0u32;
     // SAFETY: maniglia valida del canale finché esiste `pipe`; si chiede solo quanti byte contiene.
     let ok = unsafe { windows_sys::Win32::System::Pipes::PeekNamedPipe(pipe.as_raw_handle(), std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut n, std::ptr::null_mut()) };
-    ok != 0 && n > 0
+    if ok != 0 { n.into() } else { 0 }
 }

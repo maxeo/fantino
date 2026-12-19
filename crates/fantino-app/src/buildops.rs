@@ -157,7 +157,11 @@ fn run(handle: &AppHandle, path: &Path, root: &Path, state: &Arc<Mutex<Project>>
     if cancel.cancelled() {
         return stopped(false);
     }
-    let mut plan = build::prepare(root, target)?;
+    let mut plan = match build::prepare(root, target, cancel) {
+        // «Ferma» durante la richiesta della versione del .NET SDK.
+        Err(_) if cancel.cancelled() => return stopped(false),
+        plan => plan?,
+    };
     // I file sono già salvati: il framework si sceglie ora, una volta sola, e «Avvia» usa lo stesso.
     if let Some(framework) = framework {
         let project = projects::read(root, &target.to_string_lossy());

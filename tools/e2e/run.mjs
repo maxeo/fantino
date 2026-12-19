@@ -34,11 +34,11 @@ Console.WriteLine("cartella: " + Environment.CurrentDirectory);
 foreach (var n in new[] { "CHIAVE", "FISSA", "VUOTA", "WEBVIEW2_USER_DATA_FOLDER" }) Console.WriteLine(n + "=" + (Environment.GetEnvironmentVariable(n) ?? "(assente)"));
 Console.WriteLine("ingresso: [" + Console.In.ReadToEnd() + "]");
 Console.Error.WriteLine("errore di prova");
-if (args.Contains("molte"))
+if (args.Contains("molte") || args.Contains("ordine"))
 {
     var inizio = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     var w = new StreamWriter(Console.OpenStandardOutput());
-    for (var i = 1; i <= 100000; i++) w.WriteLine("riga " + i);
+    for (var i = 1; i <= (args.Contains("molte") ? 100000 : 30000); i++) w.WriteLine("riga " + i);
     w.Flush();
     var fine = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     Console.WriteLine("scritte in " + (fine - inizio) + " ms, fine: " + fine);
@@ -106,9 +106,10 @@ const helpers = `
   // Il browser non si apre davvero: la richiesta «open_url» non arriva al programma e si annota l'indirizzo.
   window.opened = [];
   const realFetch = window.fetch;
+  window.holdBegin = null;
   window.fetch = (input, init) => String(input).endsWith("/open_url")
     ? (opened.push(JSON.parse(init.body).url), Promise.resolve(new Response("null", { headers: { "Tauri-Response": "ok", "Content-Type": "application/json" } })))
-    : realFetch(input, init);
+    : String(input).endsWith("/run_begin") && holdBegin ? holdBegin.then(() => realFetch(input, init)) : realFetch(input, init);
   window.contextMenus = 0; addEventListener("contextmenu", () => contextMenus++);
   window.errors = []; addEventListener("error", (e) => errors.push(e.message)); addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
 `;
@@ -378,29 +379,6 @@ try {
       const timer = () => { const t = performance.now(); setTimeout(() => { busy.timers.push(Math.round(performance.now() - t - 50)); if (busy.on) timer(); }, 50); };
       timer();
     })()`);
-    // Ogni pacchetto di righe mandato alla finestra. Il programma numera le righe dall'inizio dell'output, comprese quelle
-    // che toglie perché oltre il massimo (REQ-330) prima di mandarle: la posizione di «riga N» dice quante righe sono
-    // arrivate prima, anche se non si vedono più. Dopo la prima riga del pannello ne vengono 7 dell'app e, prima o in
-    // mezzo alle righe numerate, quella dell'uscita degli errori: «riga N» sta quindi 7 o 8 posizioni dopo N, e se
-    // nessuna riga manca o è fuori ordine lo scarto non scende mai e la 100.000 arriva.
-    await js(`(() => {
-      window.received = { count: 0, base: -1, low: Infinity, high: -Infinity, back: 0, prev: 0, last: 0 };
-      const handler = window.__TAURI_INTERNALS__.transformCallback(({ payload: b }) => {
-        if (b.reset) Object.assign(received, { base: b.lines.start, prev: 0 });
-        b.lines.lines.forEach((t, i) => {
-          const m = /^riga (\\d+)$/.exec(t);
-          if (!m) return;
-          const n = Number(m[1]), shift = b.lines.start + i - received.base - n;
-          received.count++;
-          if (shift < received.prev) received.back++;
-          received.prev = shift;
-          received.low = Math.min(received.low, shift);
-          received.high = Math.max(received.high, shift);
-          received.last = n;
-        });
-      });
-      return window.__TAURI_INTERNALS__.invoke("plugin:event|listen", { event: "run-output", target: { kind: "Any" }, handler });
-    })()`);
     await js(`launchButton().click()`);
     pid = await started("Console con chiave");
     // L'ultima riga dice quando l'app ha finito di scrivere: si guarda quando compare.
@@ -411,8 +389,6 @@ try {
     const last = await js(end);
     const [written, at] = last.match(/\d+/g).map(Number);
     check(`REQ-414 100.000 righe scritte in ${written} ms, nel pannello ${seen - at} ms dopo`, written < 10000 && seen - at < 1000 && (await js(`runOut().includes("\\nriga 100000\\n")`)), last);
-    const all = await js(`received`);
-    check(`REQ-414 tutte le righe arrivate in ordine, prima di togliere quelle oltre il massimo (${all.count} mandate alla finestra)`, all.last === 100000 && all.low >= 7 && all.high <= 8 && all.back === 0, JSON.stringify(all));
     // Nel pannello restano le ultime 50.000 righe (REQ-330): l'ultima è la 100.000 e non ne manca nessuna.
     const order = await js(`(() => { const n = runLines().filter((l) => /^riga \\d+$/.test(l)).map((l) => Number(l.slice(5))); return { count: n.length, last: n.at(-1), gaps: n.filter((v, i) => i > 0 && v !== n[i - 1] + 1).length }; })()`);
     check(`REQ-330 righe conservate nel pannello in ordine (${order.count})`, order.last === 100000 && order.gaps === 0 && order.count >= 49990, JSON.stringify(order));
@@ -441,11 +417,42 @@ try {
     await wait(`runLines().at(-1) === "Processo fermato"`, 15000);
     check("REQ-358 fermata l'app delle 100.000 righe", !alive(pid));
 
+    // REQ-414, REQ-330: 30.000 righe, meno del massimo, arrivano alla finestra tutte, una volta sola e in ordine, in
+    // pacchetti consecutivi; si guardano i pacchetti mandati alla finestra e poi il pannello.
+    await js(`qs("#run-config").click()`);
+    await js(`byText("#run-list button", "Modifica configurazioni").click()`);
+    await until(`!!qs("dialog.run-configs[open]")`);
+    await js(`configItem("Console con chiave").click()`);
+    await js(`setField("Argomenti", "ordine"); qs(".run-configs .ok").click()`);
+    await until(`!qs("dialog.run-configs")`);
+    await js(`(() => {
+      window.received = { numbers: [], jumps: 0, end: -1 };
+      const handler = window.__TAURI_INTERNALS__.transformCallback(({ payload: b }) => {
+        if (b.reset) Object.assign(received, { numbers: [], end: b.lines.start });
+        if (b.lines.start !== received.end) received.jumps++;
+        received.end = b.lines.start + b.lines.lines.length;
+        for (const t of b.lines.lines) if (/^riga \\d+$/.test(t)) received.numbers.push(Number(t.slice(5)));
+      });
+      return window.__TAURI_INTERNALS__.invoke("plugin:event|listen", { event: "run-output", target: { kind: "Any" }, handler });
+    })()`);
+    await js(`launchButton().click()`);
+    pid = await started("Console con chiave");
+    await wait(`runLines().some((l) => l.startsWith("scritte in "))`, 30000);
+    const all = await js(`(() => { const n = received.numbers; return { count: n.length, wrong: n.filter((v, i) => v !== i + 1).length, jumps: received.jumps }; })()`);
+    check(`REQ-414 righe mandate alla finestra tutte e in ordine (${all.count})`, all.count === 30000 && all.wrong === 0 && all.jumps === 0, JSON.stringify(all));
+    check("REQ-330 righe del pannello tutte e in ordine", await js(`(() => { const n = runLines().filter((l) => /^riga \\d+$/.test(l)).map((l) => Number(l.slice(5))); return n.length === 30000 && n.every((v, i) => v === i + 1); })()`));
+    await ctrl("F2", 113);
+    await wait(`runLines().at(-1) === "Processo fermato"`, 15000);
+
     // REQ-319: un avvio chiesto subito prima della chiusura comincia a compilare mentre la conferma è aperta; «Ferma e
-    // chiudi» ferma anche quella compilazione prima di chiudere il progetto. La configurazione resta quella scelta.
+    // chiudi» ferma anche quella compilazione prima di chiudere il progetto. La registrazione dell'avvio aspetta
+    // (holdBegin nella pagina) che la conferma sia aperta, così la compilazione parte dopo. La configurazione resta.
+    await js(`void (window.holdBegin = new Promise((go) => (window.releaseBegin = go)))`);
     await js(`launchButton().click()`);
     await js(`[...document.querySelectorAll("#tabs .tab")].find((t) => t.textContent.includes("Officina")).querySelector("button").click()`);
     await until(`!!confirmTitle()`);
+    check("REQ-319 conferma aperta prima che la compilazione parta", (await js(`qs("#buildop").hidden`)) && (await js(`confirmTitle()`)) === "Nel progetto Officina è avviata Console con chiave", await js(`confirmTitle()`));
+    await js(`holdBegin = null; releaseBegin()`);
     await wait(`!qs("#buildop").hidden`, 30000);
     await js(`byText("dialog.confirm[open] .buttons button", "Ferma e chiudi").click()`);
     // Poi la conferma consueta della chiusura: a quel punto la compilazione è già fermata.
