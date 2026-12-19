@@ -50,6 +50,8 @@ write("Base.cs", [
 write("Home.razor", ['@page "/"', "@inherits PageBase", "@implements IMark", "<h1>Ciao</h1>"].join("\n"));
 write("Other.razor", "<Home />\n");
 write("README.md", "# Forme\n");
+write("Big.cs", "namespace Sample;\npublic class Big { }\n");
+write("Kid.cs", "namespace Sample;\npublic class Kid : Big { }\n");
 
 await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, async (app) => {
   const { js, cdp, key, until, click, shot } = app;
@@ -212,6 +214,34 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await up();
   await status("La navigazione vale solo per il codice C# e Razor");
   console.log("OK voci disattivate e messaggio fuori dal codice");
+
+  // REQ-531: con un solo risultato il salto resta in attesa fino all'attivazione della scheda. Esc dopo la risposta,
+  // nel momento in cui parte la lettura del file di arrivo (`read_doc`), lo annulla e la scheda non si apre. Le
+  // richieste a Rust passano da `fetch`, che qui si osserva.
+  await open("Kid.cs");
+  await at("Kid", 2);
+  await js(`(() => {
+    const original = window.fetch;
+    let answered = false;
+    window.fetch = (input, ...rest) => {
+      const url = String(input?.url ?? input);
+      if (answered && url.endsWith("/read_doc")) {
+        window.fetch = original;
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      }
+      const reply = original.call(window, input, ...rest);
+      if (url.endsWith("/nav_hierarchy")) reply.then(() => { answered = true; }, () => {});
+      return reply;
+    };
+  })()`);
+  await up();
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await js(`window.fetch.name`), "fetch", "lettura del file di arrivo mai partita: la prova non ha verificato nulla");
+  assert.equal(await js(`active()`), "Kid.cs", "salto annullato che apre lo stesso la scheda");
+  assert(!(await js(`[...document.querySelectorAll(".ftab .name")].some((n) => n.textContent === "Big.cs")`)), "scheda aggiunta da un salto annullato");
+  await up();
+  await landed("Big.cs", 2, "Big");
+  console.log("OK salto annullato durante la lettura del file di arrivo");
 
   // REQ-573: `@inherits` e `@implements` in Razor.
   await open("Base.cs");

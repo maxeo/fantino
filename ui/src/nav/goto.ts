@@ -114,6 +114,13 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     void invoke("nav_cancel", { id: ++serial });
   }
 
+  /** Ferma la richiesta `id` se è ancora quella in attesa, per esempio la ricerca la cui tabella si chiude. */
+  function stop(id: number) {
+    if (!pending || serial !== id) return;
+    done();
+    void invoke("nav_cancel", { id: ++serial });
+  }
+
   function hover(e: MouseEvent | undefined, ctrl = e?.ctrlKey) {
     const view = ctrl && e ? viewAt(e.target) : undefined;
     const name = view && e && view.state.facet(source) && mouseName(view, e);
@@ -172,18 +179,29 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     showResults(s.preview ?? document.body, s.view.coordsAtPos(s.name.from, 1) ?? s.view.contentDOM.getBoundingClientRect(), title,
       rows instanceof RowSet ? rows : RowSet.of(rows), pick, closed);
 
-  /** Salto con le posizioni visitate di partenza e di arrivo (REQ-516, REQ-574). */
+  /**
+   * Salto con le posizioni visitate di partenza e di arrivo (REQ-516, REQ-574). Il salto resta una richiesta in attesa
+   * finché la scheda di arrivo non è attiva: un altro comando, Esc o un clic nel testo durante la lettura del file lo
+   * annullano, e il file letto non apre più la sua scheda (REQ-531).
+   */
   async function jump(s: Start, target: Target, note?: string) {
-    const id = serial;
+    // Una ricerca degli utilizzi ancora in corso si ferma. Il salto ha un numero suo: la tabella che si chiude ferma
+    // solo la sua ricerca, non il salto.
+    stop(serial);
+    const id = ++serial;
+    const valid = () => id === serial;
+    pending = true;
     try {
       files.visited.record(s.path, s.view, s.at);
       if (s.preview) closeSearch();
-      await files.open(target.path, target, undefined, undefined, true);
-      if (id !== serial || files.active?.kind !== "file" || files.active.path !== target.path || !files.view) return;
+      await files.open(target.path, target, undefined, undefined, true, valid);
+      if (!valid() || files.active?.kind !== "file" || files.active.path !== target.path || !files.view) return;
       files.visited.record(target.path, files.view);
       if (note) status(note);
     } catch (e) {
-      if (id === serial) status(String(e));
+      if (valid()) status(String(e));
+    } finally {
+      if (valid()) pending = false;
     }
   }
 
@@ -249,7 +267,8 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     const rows: UsageRows = new UsageRows(id, name, (title, set) => !same(s) ? undefined : table(s, title, set, (t) => void jump(s, t), () => {
       if (usages !== rows) return;
       usages = undefined;
-      cancel();
+      // Chiusa con un clic fuori o con un salto: si ferma la ricerca, non il salto che intanto è partito.
+      stop(id);
     }), () => !same(s));
     usages?.close();
     usages = rows;

@@ -102,8 +102,8 @@ export class Files {
     void this.checkGone();
   }
 
-  /** Apre un file del progetto attivo, o ne attiva la scheda. */
-  async open(path: string, line?: number | TextPosition, endLine?: number, back?: Closed, replay = false): Promise<void> {
+  /** Apre un file del progetto attivo, o ne attiva la scheda; con `valid` falso dopo la lettura non apre nulla (REQ-531). */
+  async open(path: string, line?: number | TextPosition, endLine?: number, back?: Closed, replay = false, valid?: () => boolean): Promise<void> {
     const s = this.s;
     if (!s || this.missing) return;
     const visit = this.visit;
@@ -114,7 +114,7 @@ export class Files {
     if (!t) {
       // Il confronto può avere già il testo di questo file, anche non salvato.
       const n = this.opened(s.project.root, path) ?? newFile(s.project.root, path);
-      if (!n.loaded && !(await loadTab(n, this.on.status)) || visit !== this.visit) return;
+      if (!n.loaded && !(await loadTab(n, this.on.status)) || visit !== this.visit || valid?.() === false) return;
       t = find() ?? n;
       if (t === n) {
         s.tabs.splice(back?.at ?? s.tabs.length, 0, n);
@@ -129,7 +129,7 @@ export class Files {
         return;
       }
     }
-    await this.activate(t, line, endLine, false, replay);
+    if (valid?.() !== false) await this.activate(t, line, endLine, false, replay);
     if (this.s !== s || this.mounted !== t) return;
     this.on.status(`Aperto in ${Math.round(performance.now() - started)} ms`);
     this.editor.focus();
