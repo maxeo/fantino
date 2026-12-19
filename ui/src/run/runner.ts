@@ -3,7 +3,7 @@
 // web e conferme. Come la compilazione, un'app appartiene al progetto aperto con un certo percorso.
 import { listen } from "@tauri-apps/api/event";
 import { type Repo, el, fullPath, openUrl, span } from "../api";
-import { building, build, buildChanged, openLink, runItems, setAppHooks } from "../build/runner";
+import { building, build, buildChanged, holdBuild, openLink, runItems, setAppHooks } from "../build/runner";
 import { confirm } from "../dialogs/confirm";
 import type { Files } from "../files/session";
 import { buildAlert, showAlert } from "../git/alert";
@@ -95,7 +95,7 @@ export function setupRun(events: RunEvents): void {
   bar.prepend(selector.button);
   setAppHooks({
     running: (project) => launches.get(project)?.config,
-    apps: () => [...launches].map(([project, l]) => ({ project, name: l.name, config: l.config, building: l.stage === "build" })),
+    apps: () => [...launches].map(([project, l]) => ({ project, name: l.name, config: l.config, starting: l.stage !== "running" })),
     stop,
     chosen: (project) => chosen(project)?.project,
     paint,
@@ -167,16 +167,19 @@ function edit(): void {
   });
 }
 
-/** «Avvia» (REQ-353): con un'app già avviata chiede di fermarla (REQ-361), chiede i valori (REQ-351), compila e avvia. */
-async function launch(): Promise<void> {
-  const r = on.repo();
-  if (!r || launchBlock()) return;
-  const { path: project, root, name } = r.project;
-  const entry = chosen(project)!;
+/** Nel progetto è in corso una compilazione o un'operazione NuGet. */
+const busy = (project: string) => building(project) || nugetBusy(project);
+
+/** Prima di «Avvia»: con un'app già avviata chiede di fermarla e la ferma (REQ-361), poi chiede i valori (REQ-351).
+ * Niente se l'avvio non va avanti. */
+async function prepare(project: string, name: string, entry: Entry): Promise<Record<string, string> | undefined> {
   const before = launches.get(project);
   if (before) {
-    if (!(await confirm({ title: `${before.config} è già avviata`, ok: "Ferma e riavvia", primary: true }))) return;
-    if (!(await stop(project))) return;
+    if (!(await confirm({ title: `${before.config} è già avviata`, ok: "Ferma e riavvia", primary: true }))) return undefined;
+    // Si ricontrolla prima di fermare l'app: se ora non si può avviare l'app resta avviata.
+    if (busy(project)) return undefined;
+    const why = await stop(project);
+    if (why) return void showAlert(buildAlert(project), { title: why });
     if (launches.get(project) === before) {
       launches.delete(project);
       if (before.run) ended.set(project, before.run);
@@ -184,12 +187,29 @@ async function launch(): Promise<void> {
     }
   }
   const asked = entry.vars.filter((v) => v.ask).map((v) => v.name);
-  const values = asked.length ? await askValues(entry.name, asked) : {};
-  // Durante la richiesta dei valori può essere partita una compilazione o un'operazione NuGet (REQ-434).
-  if (!values || launches.has(project) || building(project) || nugetBusy(project)) return;
-  const me: Launch = { name, config: entry.name, stage: "build" };
-  launches.set(project, me);
-  buildChanged();
+  return asked.length ? await askValues(entry.name, asked) : {};
+}
+
+/** «Avvia» (REQ-353): con un'app già avviata chiede di fermarla (REQ-361), chiede i valori (REQ-351), compila e avvia. */
+async function launch(): Promise<void> {
+  const r = on.repo();
+  if (!r || launchBlock()) return;
+  const { path: project, root, name } = r.project;
+  const entry = chosen(project)!;
+  // Dalla conferma e dalla richiesta dei valori fino alla registrazione dell'avvio, che conta già come compilazione, non
+  // partono controlli NuGet: uno partito nel frattempo impedirebbe di riavviare dopo aver fermato l'app (REQ-434).
+  const release = holdBuild(project);
+  let me: Launch;
+  let values: Record<string, string> | undefined;
+  try {
+    values = await prepare(project, name, entry);
+    // Durante la richiesta dei valori può essere partita una compilazione (REQ-434).
+    if (!values || launches.has(project) || busy(project)) return;
+    me = { name, config: entry.name, stage: "build" };
+    launches.set(project, me);
+  } finally {
+    release();
+  }
   try {
     // Registrato prima di compilare: «Ferma», «Compila» o la chiusura del progetto lo annullano anche prima che parta.
     me.run = await runBegin(project, entry.name);
@@ -228,17 +248,12 @@ function exited(e: Exit): void {
   buildChanged();
 }
 
-/** «Ferma» sull'app (REQ-358, REQ-359), anche prima che parta: falso se dopo 5 secondi non è terminata. */
-async function stop(project: string): Promise<boolean> {
+/** «Ferma» sull'app (REQ-358, REQ-359), anche prima che parta: niente se si è fermata, altrimenti il motivo, per
+ * esempio se dopo 5 secondi non è terminata. */
+async function stop(project: string): Promise<string | undefined> {
   const l = launches.get(project);
   if (l) l.stopped = true;
-  try {
-    await runStop(project);
-    return true;
-  } catch (e) {
-    showAlert(buildAlert(project), { title: String(e) });
-    return false;
-  }
+  return runStop(project).then(() => undefined, (e) => String(e));
 }
 
 /** Il progetto aperto con `project` è stato chiuso. */

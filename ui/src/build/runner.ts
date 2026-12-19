@@ -28,17 +28,18 @@ export interface BuildEvents {
 export interface AppHooks {
   /** Configurazione dell'app avviata, o in avvio anche mentre compila, nel progetto aperto con il percorso `project`. */
   running: (project: string) => string | undefined;
-  /** Progetti con un'app avviata o in avvio, per la conferma alla chiusura; `building`: l'avvio sta ancora compilando. */
-  apps: () => { project: string; name: string; config: string; building: boolean }[];
-  /** Ferma l'app del progetto; falso se non si è fermata (REQ-359). */
-  stop: (project: string) => Promise<boolean>;
+  /** Progetti con un'app avviata o in avvio, per la conferma alla chiusura; `starting`: l'avvio sta ancora compilando o
+   * facendo partire l'app. */
+  apps: () => { project: string; name: string; config: string; starting: boolean }[];
+  /** Ferma l'app del progetto: niente se si è fermata, altrimenti il motivo, senza mostrarlo (REQ-359). */
+  stop: (project: string) => Promise<string | undefined>;
   /** File di progetto .NET della configurazione scelta, relativo alla cartella del progetto. */
   chosen: (project: string) => string | undefined;
   /** È cambiato lo stato della compilazione. */
   paint: () => void;
 }
 
-let hooks: AppHooks = { running: () => undefined, apps: () => [], stop: async () => true, chosen: () => undefined, paint: () => {} };
+let hooks: AppHooks = { running: () => undefined, apps: () => [], stop: async () => undefined, chosen: () => undefined, paint: () => {} };
 
 export function setAppHooks(h: AppHooks): void {
   hooks = h;
@@ -87,9 +88,35 @@ function compileBlock(): string | undefined {
   return target(r).why ?? (running.has(r.project.path) ? BUSY : nugetBusy(r.project.path) ? NUGET_BUSY : undefined);
 }
 
+/** Conferme aperte che fermano l'app per compilare o riavviare, per progetto: da lì finché la compilazione non parte
+ * nel progetto non partono controlli NuGet (REQ-341, REQ-361, REQ-434). */
+const holds = new Map<string, number>();
+
+/** Sospende i controlli NuGet nel progetto fino alla funzione restituita. */
+export function holdBuild(project: string): () => void {
+  holds.set(project, (holds.get(project) ?? 0) + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const n = (holds.get(project) ?? 1) - 1;
+    if (n) holds.set(project, n);
+    else holds.delete(project);
+    buildChanged();
+  };
+}
+
 /** Nel progetto aperto con `project` è in corso una compilazione, anche quella di un avvio, che si conta da quando è
- * chiesto (REQ-434). */
-export const buildBusy = (project: string): boolean => running.has(project) || hooks.apps().some((a) => a.project === project && a.building);
+ * chiesto finché l'app non è partita o l'avvio non è fallito, o sta per cominciare (REQ-434). */
+export const buildBusy = (project: string): boolean =>
+  running.has(project) || holds.has(project) || hooks.apps().some((a) => a.project === project && a.starting);
+
+/** Ferma l'app del progetto e, se non si ferma, mostra il motivo nel suo riquadro di avviso; vero se si è fermata. */
+async function stopApp(project: string): Promise<boolean> {
+  const why = await hooks.stop(project);
+  if (why) showAlert(buildAlert(project), { title: why });
+  return !why;
+}
 
 /** «Ferma» è attivo solo con una compilazione in corso nel progetto attivo (REQ-321), anche se nel frattempo il
  * progetto non è più .NET. */
@@ -176,13 +203,25 @@ export const building = (project: string): boolean => running.has(project);
 async function compile(): Promise<void> {
   const r = on.repo();
   if (!r || compileBlock()) return;
-  const app = hooks.running(r.project.path);
-  if (app) {
+  const project = r.project.path;
+  const app = hooks.running(project);
+  if (!app) return void (await build(r, target(r).path!));
+  // Dalla conferma alla partenza della compilazione non partono controlli NuGet: uno partito nel frattempo
+  // impedirebbe di compilare dopo aver fermato l'app.
+  const release = holdBuild(project);
+  try {
     if (!(await confirm({ title: `${app} è avviata: per compilare va fermata`, ok: "Ferma e compila", primary: true }))) return;
-    if (!(await hooks.stop(r.project.path))) return;
-    if (on.repo()?.project.path !== r.project.path || compileBlock()) return;
+    // Si ricontrolla prima di fermare l'app: se ora non si può compilare l'app resta avviata.
+    if (on.repo()?.project.path !== project || compileBlock()) return;
+    if (!(await stopApp(project))) return;
+    if (on.repo()?.project.path !== project || compileBlock()) return;
+    // `build` registra la compilazione prima di attendere: da qui il blocco non serve più.
+    const done = build(r, target(r).path!);
+    release();
+    await done;
+  } finally {
+    release();
   }
-  await build(r, target(r).path!);
 }
 
 /** Salva i file del progetto (REQ-317) e compila `path`: la soluzione, o il progetto .NET da avviare (REQ-353). Per
@@ -249,7 +288,7 @@ function stop(): void {
   const project = on.repo()?.project.path;
   const run = project ? running.get(project) : undefined;
   // Ferma anche un avvio ancora in compilazione o non ancora registrato: non partirà più.
-  if (project && hooks.running(project)) void hooks.stop(project);
+  if (project && hooks.running(project)) void stopApp(project);
   if (!project || !run) return;
   run.stopped = true;
   void buildStop(project, run.id).catch((e) => on.status(String(e)));
@@ -345,7 +384,7 @@ export async function runGuard(projects?: string[]): Promise<boolean> {
   // Un avvio che sta compilando è già nella riga della compilazione; prima che la compilazione parta ha la sua riga.
   const items = [
     ...list.map(([, r]) => `Nel progetto ${r.name} è in corso una compilazione`),
-    ...apps.filter((a) => !a.building || !running.has(a.project)).map((a) => `Nel progetto ${a.name} è avviata ${a.config}`),
+    ...apps.filter((a) => !a.starting || !running.has(a.project)).map((a) => `Nel progetto ${a.name} è avviata ${a.config}`),
     ...nuget.map((n) => n.title),
   ];
   if (!items.length) {
@@ -361,43 +400,57 @@ export async function runGuard(projects?: string[]): Promise<boolean> {
   // `closingNuget`). Si rivaluta ciò che è in corso: mentre la conferma era aperta un avvio può aver cominciato a
   // compilare, o un controllo dei feed in attesa della compilazione può essere partito. Gli arresti partono tutti
   // insieme; se una compilazione, un'app o un'operazione NuGet non si ferma entro 5 secondi, o non risponde, la chiusura
-  // si interrompe, con il motivo nel riquadro di avviso del suo progetto (REQ-359).
+  // si interrompe, con i motivi nel riquadro di avviso del loro progetto (REQ-359).
   closing.push(projects);
   const builds = [...running].filter(([project]) => mine(project));
   for (const [, r] of builds) r.stopped = true;
-  /** Arresto non riuscito: progetto e riga del riepilogo. */
-  type Failure = { project: string; line: string };
+  /** Arresto non riuscito: progetto, motivo e riga del riepilogo, con il nome del progetto. */
+  type Failure = { project: string; reason: string; line: string };
   const stops: Promise<Failure | undefined>[] = [
     ...hooks.apps().filter((a) => mine(a.project)).map(async (a) => {
-      const stopped = await within(hooks.stop(a.project), STOP_WAIT + 1000);
-      if (stopped) return undefined;
-      // Se l'arresto ha risposto con un errore il motivo è già nel riquadro del progetto.
-      if (stopped === null) showAlert(buildAlert(a.project), { title: `Impossibile fermare ${a.config}: nessuna risposta dopo 6 secondi` });
-      return { project: a.project, line: `Nel progetto ${a.name}: ${a.config} ${stopped === null ? "non risponde all'arresto" : "non si è fermata"}` };
+      const why = await within(hooks.stop(a.project), STOP_WAIT + 1000);
+      if (why === undefined) return undefined;
+      return {
+        project: a.project,
+        reason: why ?? `Impossibile fermare ${a.config}: nessuna risposta dopo 6 secondi`,
+        line: `Nel progetto ${a.name}: ${a.config} ${why === null ? "non risponde all'arresto" : "non si è fermata"}`,
+      };
     }),
     ...builds.map(async ([project, r]) => {
       void buildStop(project, r.id).catch(() => {});
       if (await within(r.done.then(() => true), STOP_WAIT)) return undefined;
-      showAlert(buildAlert(project), { title: `Impossibile fermare la compilazione del progetto ${r.name}: non è terminata dopo 5 secondi` });
-      return { project, line: `Nel progetto ${r.name}: la compilazione non si è fermata dopo 5 secondi` };
+      return {
+        project,
+        reason: `Impossibile fermare la compilazione del progetto ${r.name}: non è terminata dopo 5 secondi`,
+        line: `Nel progetto ${r.name}: la compilazione non si è fermata dopo 5 secondi`,
+      };
     }),
     ...nugetGuard(projects).map(async (n) => {
       if (await within(n.stop().then(() => true), STOP_WAIT)) return undefined;
-      showAlert(buildAlert(n.project), { title: `Impossibile interrompere l'operazione NuGet del progetto ${n.name}: non è terminata dopo 5 secondi` });
-      return { project: n.project, line: `Nel progetto ${n.name}: l'operazione NuGet non si è fermata dopo 5 secondi` };
+      return {
+        project: n.project,
+        reason: `Impossibile interrompere l'operazione NuGet del progetto ${n.name}: non è terminata dopo 5 secondi`,
+        line: `Nel progetto ${n.name}: l'operazione NuGet non si è fermata dopo 5 secondi`,
+      };
     }),
   ];
   const failed = (await Promise.all(stops)).filter((f) => !!f);
-  // Se qualcosa non si è fermato in un altro progetto, il progetto attivo dice perché la chiusura si è interrotta.
+  // Un solo riquadro per progetto con tutti i suoi motivi; il progetto attivo, se qualcosa non si è fermato altrove,
+  // dice anche perché la chiusura si è interrotta, con i suoi motivi e le righe degli altri progetti.
   const active = on.repo()?.project.path;
-  if (active && failed.some((f) => f.project !== active)) {
-    showAlert(buildAlert(active), { title: "Chiusura interrotta: alcune compilazioni, app o operazioni NuGet non si sono fermate", items: failed.map((f) => f.line) });
+  const elsewhere = !!active && failed.some((f) => f.project !== active);
+  for (const project of new Set(failed.map((f) => f.project))) {
+    const reasons = failed.filter((f) => f.project === project).map((f) => f.reason);
+    if (project === active && elsewhere) continue;
+    showAlert(buildAlert(project), reasons.length === 1 ? { title: reasons[0] } : { title: STOPPED, items: reasons });
   }
+  if (elsewhere) showAlert(buildAlert(active), { title: STOPPED, items: failed.map((f) => (f.project === active ? f.reason : f.line)) });
   return !failed.length;
 }
 
 /** Attesa dell'arresto di compilazioni, app e operazioni NuGet (REQ-359). */
 const STOP_WAIT = 5000;
+const STOPPED = "Chiusura interrotta: alcune compilazioni, app o operazioni NuGet non si sono fermate";
 
 /** Il valore di `work`, o `null` se non arriva entro `ms` millisecondi o se `work` fallisce. */
 const within = <T>(work: Promise<T>, ms: number): Promise<T | null> =>
