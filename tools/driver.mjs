@@ -113,12 +113,13 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
   }
 }
 
-/** Aspetta al massimo 5 s che escano i processi WebView2 della cartella `folder`, poi ferma quelli rimasti. */
+/** Aspetta al massimo 15 s che escano i processi WebView2 della cartella `folder`, poi ferma quelli rimasti: fermati mentre
+ * il browser esce, l'avvio dopo sulla stessa cartella può non caricare mai la pagina. */
 function webviewGone(folder) {
-  const ps = `$f = '${folder.replaceAll("'", "''")}'; $end = (Get-Date).AddSeconds(5)
+  const ps = `$f = '${folder.replaceAll("'", "''")}'; $end = (Get-Date).AddSeconds(15)
     do { $left = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($f) -and (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue) })
       if (-not $left.Count) { break }; Start-Sleep -Milliseconds 200 } while ((Get-Date) -lt $end)
     foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {} }; $left.Count`;
   const left = Number(execFileSync(POWERSHELL, ["-NoProfile", "-Command", ps], { encoding: "utf8" }).trim());
-  if (left) console.log(`NOTA: ${left} processi WebView2 ancora vivi 5 s dopo l'uscita, fermati`);
+  if (left) console.log(`NOTA: ${left} processi WebView2 ancora vivi 15 s dopo l'uscita, fermati`);
 }
