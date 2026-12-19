@@ -5,6 +5,45 @@ piccole correzioni senza aprire Rider. Disposizione, colori e scorciatoie sono q
 
 In questa guida Maiusc e Shift sono lo stesso tasto.
 
+## Installare Fantino
+
+Ogni versione è nella pagina «Releases» del progetto su GitHub. Fantino usa il .NET SDK e Git già installati e non li
+contiene; il debugger per «Avvia con debugger» (`netcoredbg`) invece è incluso in ogni pacchetto, nella cartella
+`netcoredbg`, e non va installato a parte.
+
+### Windows
+
+- Scarica `fantino-<versione>-windows-x64-installer.exe` e aprilo. Fantino si installa solo per il tuo utente, senza
+  chiedere i permessi di amministratore, con un collegamento nel menu Start.
+- I pacchetti di Fantino non sono firmati: Windows può mostrare «Windows ha protetto il PC». Premi «Ulteriori
+  informazioni» e poi «Esegui comunque».
+- Se mancano Microsoft Edge WebView2 o Git, il programma di installazione li elenca prima di installare, li scarica
+  mostrando l'avanzamento e li installa solo per il tuo utente. WebView2 serve per forza: se non si installa, Fantino
+  non si installa e il programma dice perché. Git si può togliere dall'elenco; senza Git Fantino funziona, ma senza le
+  funzioni Git.
+- Dopo l'installazione il comando `fantino` funziona nei terminali aperti dopo, e Fantino compare in «Apri con» sui file
+  `.sln` e `.slnx`, senza cambiare il programma predefinito.
+- Installando una versione nuova sopra la vecchia restano progetti recenti, schede, configurazioni e impostazioni. Se
+  Fantino è aperto, il programma di installazione ti chiede di chiuderlo: non lo chiude mai da solo.
+- Disinstalli Fantino da Impostazioni di Windows > App. Restano Git, WebView2 e i tuoi dati di Fantino.
+
+### Versione portatile
+
+- `fantino-<versione>-windows-x64-portatile.zip` e `fantino-<versione>-linux-x64-portatile.tar.gz` si estraggono in una
+  cartella qualsiasi. Tieni la cartella `netcoredbg` accanto all'eseguibile: senza, «Avvia con debugger» è disattivato.
+
+### Linux
+
+- Su Ubuntu e Debian: `sudo apt install ./fantino-<versione>-linux-x64.deb`; su Fedora e simili:
+  `sudo dnf install ./fantino-<versione>-linux-x64.rpm`. Il pacchetto chiede WebKitGTK 4.1 e Git, installa il comando
+  `fantino` e la voce nel menu delle applicazioni. Il debugger sta in `/usr/lib/Fantino/netcoredbg`.
+- Nella release c'è anche un file `.AppImage`, che non è provato.
+
+### Licenze
+
+Accanto a Fantino (su Linux in `/usr/lib/Fantino`) ci sono `LICENSE`, la licenza di Fantino, e
+`THIRD-PARTY-NOTICES.txt`, con le licenze di `netcoredbg` e dei componenti che contiene.
+
 ## Avviare Fantino e aprire un progetto
 
 ### Dalla finestra
@@ -606,8 +645,8 @@ come nel pannello Compilazione. Ogni avvio svuota il pannello.
 - Non ci sono ancora breakpoint, passo passo né variabili.
 - Con il debugger chi legge dalla console aspetta, invece di trovare subito la fine come con «Avvia».
 - «Avvia con debugger» è disattivato, e il suggerimento dice perché, per le app .NET Framework (usa «Avvia»), per le app
-  a 32 bit (`PlatformTarget` `x86`) e se il debugger manca, per esempio in una versione di sviluppo di Fantino: in quel
-  caso reinstalla Fantino.
+  a 32 bit (`PlatformTarget` `x86`) e se il debugger manca, per esempio in una versione di sviluppo di Fantino o se hai
+  spostato l'eseguibile della versione portatile senza la cartella `netcoredbg`: in quel caso reinstalla Fantino.
 - Se il debugger si chiude mentre l'app è avviata, Fantino ferma l'app e il riquadro di avviso dice «Avvio con debugger
   non riuscito» con il motivo.
 
@@ -786,6 +825,43 @@ L'agente può prepararti una visita guidata del codice: `fantino percorso giro.j
 - Il percorso resta mentre lavori e cambi progetto; si chiude con la ×, con un nuovo percorso nello stesso progetto o
   chiudendo il progetto.
 
+## Impostazioni e aggiornamenti
+
+«File > Impostazioni...» (**Ctrl+Alt+S**, come in Rider) apre la finestra «Impostazioni». A sinistra ci sono le sezioni,
+per ora solo «Aggiornamenti». Ogni scelta vale subito, per tutti i progetti, e resta anche dopo un aggiornamento. Esc o
+«Chiudi» chiudono la finestra.
+
+### La sezione Aggiornamenti
+
+- Mostra la versione installata e quando Fantino ha controllato l'ultima volta. «Cerca ora» controlla subito e scrive
+  accanto l'esito: «Fantino è aggiornato», la versione nuova o «Impossibile controllare» con il motivo.
+- «Controlla gli aggiornamenti»: «Ogni 24 ore» (all'inizio), «A ogni avvio», «Ogni settimana» o «Solo a mano». Con
+  «Solo a mano» Fantino non si collega mai a Internet da solo.
+- «Canale»: «Stabile» propone solo le versioni senza suffisso, «Alpha» anche le alpha. All'inizio vale il canale della
+  versione installata. Una versione stabile più recente si propone anche nel canale «Alpha».
+- «Quando c'è una versione nuova»: «Avvisa e chiedi» (all'inizio), «Scarica e chiedi prima di installare» o «Scarica e
+  installa alla chiusura di Fantino». Nella versione portatile e su Linux la scelta è disattivata: Fantino ti avvisa e
+  apre la pagina della release, l'aggiornamento lo installi tu.
+- «File > Cerca aggiornamenti» controlla subito e scrive l'esito nella barra di stato.
+
+### Quando c'è una versione nuova
+
+- Il controllo avviene in secondo piano, qualche secondo dopo l'apertura, e chiede a GitHub solo l'elenco delle
+  versioni. Senza connessione non dice nulla e riprova più tardi. È l'unico collegamento a Internet di Fantino.
+- Se c'è una versione nuova compare un'icona blu a destra nella riga in alto, prima dei pulsanti della finestra, con il
+  suggerimento «Fantino <versione> disponibile». Nient'altro interrompe il lavoro. Con «Scarica e chiedi» l'icona compare
+  a download finito; con «Scarica e installa alla chiusura» dice «Fantino <versione> si installerà alla chiusura».
+- Un clic sull'icona apre un riquadro con versione, data e note della release:
+  - «Installa e riavvia» scarica il programma di installazione mostrando l'avanzamento, ne controlla la firma, poi chiude
+    Fantino con le stesse domande del pulsante Chiudi (file non salvati, compilazioni e app in corso), installa e riapre
+    Fantino con i progetti e le schede di prima. Se rispondi «Annulla» a una domanda non cambia nulla.
+  - «Più tardi» nasconde l'icona fino alla prossima apertura di Fantino.
+  - «Salta questa versione» non la propone più. «Cerca ora» e «Cerca aggiornamenti» la mostrano lo stesso.
+  - Nella versione portatile e su Linux al posto di «Installa e riavvia» c'è «Apri la pagina della release».
+- Se il download o il controllo della firma non riescono, il riquadro dice «Aggiornamento non riuscito» con il motivo e
+  non cambia nulla. Fantino installa solo programmi firmati con la chiave dei suoi autori.
+- Durante l'aggiornamento Git non si installa, anche se manca: per installarlo usa il programma di installazione a mano.
+
 ## Aiuto e versione
 
 - Nel menu «Aiuto» trovi la guida, le novità di ogni versione e la pagina per segnalare un problema, che si aprono nel
@@ -804,6 +880,7 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+O | Apri un progetto, una cartella o un file |
 | Ctrl+Shift+O | Progetti recenti |
 | Ctrl+Shift+N | Cerca un file per nome |
+| Ctrl+Alt+S | Impostazioni |
 | Ctrl+clic, Ctrl+B | Vai alla dichiarazione del nome, nei file C# e Razor; sulla dichiarazione, trova gli utilizzi |
 | Alt+F7, Ctrl+Alt+F7 | Trova gli utilizzi del nome, nei file C# e Razor |
 | Ctrl+U | Vai alla classe madre o al membro sovrascritto, nei file C# e Razor |
@@ -868,6 +945,13 @@ Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 - Funzionare su Mac.
 
 ## Problemi frequenti
+
+### Dopo «Installa e riavvia» Fantino si è riaperto senza aggiornarsi
+
+Il programma di installazione aspetta fino a 30 secondi che Fantino sia chiuso. Se l'eseguibile è ancora in uso, per
+esempio da `fantino mcp` di un agente collegato, non installa nulla e riapre Fantino com'era. Chiudi l'agente, o la
+sessione che lo usa, e riprova. Il registro dell'ultimo tentativo è `installazione.log` nella cartella
+dei dati di Fantino (`%LOCALAPPDATA%\net.maxeo.fantino`).
 
 ### «Compilazione non riuscita: alcuni file di output sono usati da un altro programma»
 

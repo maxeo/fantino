@@ -298,3 +298,4 @@ runner, navigazione nei sorgenti dei pacchetti NuGet.
 | 2026-12-18 | REQ-309 | Anche una selezione di più parole evidenzia gli altri punti uguali | Revisione: comportamento già presente, non descritto |
 | 2026-12-18 | REQ-260, REQ-302 | Il pannello Git condivide lo spazio anche con il pannello «Avvio»; «Avvio» in «Visualizza» | Fase 3, blocco 2 «Avviare» |
 | 2026-12-18 | REQ-201, REQ-260, REQ-261, REQ-302 | La conferma per le compilazioni in corso viene prima di quelle delle operazioni Git; il pannello Git condivide lo spazio e l'altezza con il pannello «Compilazione»; menu «Esegui» dopo «Git» e «Compilazione» in «Visualizza» | Fase 3, blocco 1 «Compilare» |
+| 2026-12-19 | REQ-299 | La misura finale della memoria si fa insieme a quella di REQ-417 della fase 3, che aggiunge compilazioni, avvio con debugger e percorso a tappe | Fase 3, blocco 6 «Installazione» |
