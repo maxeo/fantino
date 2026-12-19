@@ -83,7 +83,8 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
   L'app incorpora `dist`, quindi `npm` va lanciato prima. Toolchain Rust GNU.
 - Strumento di navigazione: in `tools/e2e/navigation/engine`, `cargo run -- fixture` (204 casi: 93 aggiunti con il blocco 3 e le sue revisioni, 30 con il blocco 4 e le sue revisioni, di cui 23 di utilizzi; i file `*.unsaved` valgono come testo non salvato); le righe della tabella dei risultati si provano con `node tools/e2e/navigation/rows.mjs`; i nomi sottolineati con Ctrl, in C# e in Razor, si provano con `node tools/e2e/navigation/names.mjs`. I comandi sono `measure`, `cases`, `others`, `fixture` e `go`.
 - Test: `cargo test -p fantino-core` (281 test dopo l'unione di avvio e utilizzi; `cancel_inside_one_file` misura un tempo e con il PC molto carico va guardato, come le tre prove `*_grow_linearly`, che confrontano la durata con 4 volte le occorrenze). `document::tests::two_saves_on_the_same_version` è fallito una volta su molte, solo con il PC carico: da tenere d'occhio. Il 19/12, con il PC carico, è fallito una volta anche `process::tests::a_chatty_leftover_does_not_extend_the_end` (deve finire entro 3 s); da solo passa. `tools/e2e/goto.mjs` è fallita 2 volte su 5 il 19/12, a passi diversi (anteprima della ricerca, cambio di scheda): erano due gare della prova, ora aspetta l'anteprima stabile e la destinazione effettiva del salto; dopo la correzione 3 giri su 3. Typecheck: `npx tsc --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types vite/client ui/src/main.ts`.
-- Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente.
+- Prove sul programma avviato: `tools/e2e/*.mjs`, pilotate da `tools/driver.mjs` (`launchApp`). Impostare sempre `FANTINO_EXE` e una `FANTINO_DATA` temporanea nella stessa shell; altrimenti le prove usano un eseguibile vecchio o finiscono nella finestra dell'utente. Dal 19/12 il driver chiude Fantino con WM_CLOSE, dopo aver chiuso la connessione CDP, e ferma i processi WebView2 della cartella di prova rimasti dopo 15 s.
+- Avvio: `FANTINO_EXE=<exe> node tools/bench/startup.mjs <progetto> 5 nuova|riusata|subito` misura finestra, tempo con la finestra nera, navigazione, DOMContentLoaded, albero, chiusura normale e processi WebView2 rimasti. Numeri in `docs/piano.md` (capitolo 5). Controllare prima il carico del PC: con altre compilazioni e l'antivirus l'avvio passa da 1 s a decine di secondi.
 - Ubuntu in WSL con `tools/ubuntu/build.sh`. Controllare che stampi i test e la data dell'eseguibile.
 - Prove su Ubuntu: si usa la build della CI (`fantino-linux`, versione portatile) e un driver diverso da `tools/driver.mjs`, basato su WebKitWebDriver; la sua copia stabile è `~/fantino-tools/driver-linux.mjs` in WSL. Non sovrascriverlo con quello del repository, che usa CDP e vale solo per Windows. Le prove `file`, `discard` e `search` usano `powershell` o `cmd` e non girano su Linux.
 - Flusso per blocco, con autorizzazione permanente a commit e push:
@@ -107,6 +108,7 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 - Numerare le alpha con il numero dell'esecuzione dava «alpha.15»: ora si contano le alpha già pubblicate.
 - Lo stop sulla conversazione principale ferma anche gli agenti delegati.
 - Le emoji come icone mancano su Ubuntu: si usano SVG.
+- Chiudere Fantino con kill nelle prove: renderer e crashpad di WebView2 restano orfani anche per minuti, e fermandoli a forza mentre il browser esce l'avvio successivo sulla stessa cartella può non caricare mai la pagina. Una connessione CDP aperta trattiene il browser WebView2 dopo l'uscita.
 
 ## Prossimi passi
 
@@ -135,6 +137,8 @@ L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senz
 - trascinando in fretta la barra della cronologia, in circa un fotogramma su tre il testo non è ancora arrivato: al suo posto c'è una traccia grigia;
 - su Ubuntu in WSL, pilotato dalle prove e senza accelerazione grafica, la memoria arriva a 500-600 MB: va misurata su un Linux vero, dal desktop;
 - il rpm non è provato;
+- avvio: a volte resta un lampo #121212 di 50-90 ms, mentre WebView2 crea il controllo e prima che `reveal.rs` lo nasconda; toglierlo richiederebbe di nascondere la finestra durante la creazione, che con il PC carico dura secondi;
+- prove già rosse su `main`, non legate all'avvio: in `closing.mjs` «ridotto a icona, la finestra principale per Windows è un'altra» (anche con l'alpha.14), in `column.mjs` REQ-72, che non conta il pulsante «Compilazione» della striscia;
 - avviso del linker di Windows sui manifest multipli;
 - su Linux, senza `RENAME_NOREPLACE`, rinominare e spostare danno errore;
 - su Linux con XFCE il desktop intercetta Alt+trascinamento e Ctrl+F4.
@@ -142,6 +146,7 @@ L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senz
 - utilizzi: nei file Razor l'annullamento non si controlla nel lexer dei valori degli attributi, nella lettura della sintassi dopo lo scanner e negli indici dei tag;
 - strumento di navigazione: conta come tag anche `Get <Foo>()` e `x <Limite`, con lo spazio prima del `<`.
 - prova `usages.mjs`: il 19/12, sul codice unito con l'avvio, il passo «Ricerca fermata: risultati parziali» (Esc durante una ricerca lunga) è fallito una volta su tre; gli altri due giri sono passati.
+- prova `run.mjs`: il 19/12, sul codice unito con la correzione della finestra nera, si è fermata una volta aspettando la prima riga «Console con chiave · …» dopo la prova delle 100.000 righe (il pannello mostrava «Righe precedenti tolte»); al giro dopo è passata.
 
 ## Regole di lavoro
 

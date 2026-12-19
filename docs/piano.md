@@ -133,6 +133,23 @@ Dopo l'ottimizzazione, nelle stesse prove: memoria privata tra 105 e 150 MB, cam
 
 Dal 17/12/2026 su Windows se ne usano due, in `tauri.conf.json`: `--disable-gpu-compositing` (la pagina si compone senza scheda grafica) e `--js-flags=--optimize-for-size`. Dopo file, ricerche e cronologia di 130.000 commit scorsa tutta, il picco passa da 243 a 164 MB; con una pagina grande come uno schermo 4K da circa 270 a 191 MB. Scorrimento e CPU restano uguali. Se una versione futura di WebView2 le ignorasse, cambierebbe solo la memoria.
 
+### Avvio, misure del 19/12/2026
+
+Segnalazione: aprendo un progetto la finestra restava nera per alcuni secondi. Misure con `tools/bench/startup.mjs` sul repository di Fantino (356 file), alpha.14 contro la versione corretta, entrambe con LTO; mediane di 5 avvii, tempi dal lancio. «Nero» è il tempo in cui il centro della finestra è #121212. Il carico, dato da altre compilazioni e dall'antivirus, cambiava da una misura all'altra: i confronti al 100% sono indicativi.
+
+| Situazione | alpha.14: albero, nero | Corretta: albero, nero |
+|---|---|---|
+| PC poco carico, dati nuovi | 0,83 s, 46 ms | 1,0 s, 0 ms |
+| PC poco carico, dati riusati | - | 0,87 s, 0 ms |
+| PC poco carico, riaperto appena chiuso | 0,92 s, 0-82 ms | 0,90 s, 0-47 ms |
+| PC al 100%, dati riusati | 14-23 s, 5-9 s | 1,5-20 s, 0 ms |
+| PC al 100%, dati nuovi | 1,4 s, 97 ms (fino a 316) | 2,3 s, 0 ms (fino a 84) |
+
+- La finestra compare a 0,2-0,3 s con il colore del tema. WebView2 si crea in circa 0,5 s; finché la pagina non arriva copre la finestra con un riquadro #121212 che non segue il colore di sfondo, e con il PC carico il riquadro restava per secondi. Ora la WebView resta nascosta fino al caricamento della pagina (`reveal.rs`). Resta talvolta un lampo di 50-90 ms, mentre WebView2 crea il controllo prima che Fantino possa nasconderlo.
+- Il resto del tempo dipende dal carico: WebView2 avvia 5-6 processi, che con il PC carico partono lenti; Fantino prima della WebView impiega circa 20 ms e apre il progetto in 100-150 ms.
+- Riaprendo subito dopo la chiusura, il browser WebView2 precedente può essere ancora in uscita: Fantino ora aspetta che lasci la cartella dei dati, al massimo 10 s (`profile_lock.rs`).
+- La chiusura normale dura 45-125 ms. Con il PC poco carico i processi WebView2 escono entro un secondo; al 100% alcuni restano per decine di secondi. Chiuso con kill, renderer e crashpad restano orfani anche per minuti: il driver delle prove ora chiude con WM_CLOSE.
+
 ## 6. Rischi
 
 | Rischio | Come lo gestiamo |

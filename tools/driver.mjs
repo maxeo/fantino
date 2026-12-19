@@ -8,6 +8,8 @@ const PORT = Number(process.env.FANTINO_PORT ?? 9377);
 /** Limite di memoria in MB, sommando tutti i processi (REQ-173). */
 const LIMIT = 200;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Percorso completo: alcune prove tolgono dal PATH tutto tranne System32. */
+const POWERSHELL = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
 export const exe = () => resolve(process.env.FANTINO_EXE ?? "target/release/fantino.exe");
 
@@ -54,6 +56,7 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
     // Mentre Windows recupera memoria la pagina può risultare quasi vuota: quella misura non vale.
     return { ok: page > 10 && total < LIMIT, text: `${total} MB (limite ${LIMIT}), pagina ${page} ${JSON.stringify(all)}` };
   };
+  let ws;
   try {
     let page;
     for (let i = 0; i < 300 && !page; i++) {
@@ -61,7 +64,7 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
       if (!page) await sleep(50);
     }
     if (!page) throw new Error("WebView non raggiungibile");
-    const ws = new WebSocket(page.webSocketDebuggerUrl);
+    ws = new WebSocket(page.webSocketDebuggerUrl);
     await new Promise((r) => (ws.onopen = r));
     let id = 0;
     const waiting = new Map();
@@ -96,8 +99,27 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
     await steps({ js, until, shot, text, click, ram, memory, cpu, cdp, key, type, closes, listen, pid: app.pid });
   } finally {
     closing = true;
-    app.kill();
+    // Si chiude come l'utente, con WM_CLOSE: dopo un kill i processi WebView2 figli restano orfani anche per minuti e
+    // rallentano gli avvii successivi. Se la finestra non si chiude, per esempio per una conferma aperta, resta il kill.
+    // Una connessione CDP aperta può trattenere il processo principale di WebView2 dopo l'uscita di Fantino.
+    ws?.close();
+    if (app.exitCode === null && app.signalCode === null) {
+      execFileSync(POWERSHELL, ["-NoProfile", "-Command", `$p = Get-Process -Id ${app.pid} -ErrorAction SilentlyContinue; if ($p) { [void]$p.CloseMainWindow() }`], { stdio: "ignore" });
+      if (!(await Promise.race([exited.then(() => true), sleep(3000).then(() => false)]))) app.kill();
+    }
     // La prova successiva con gli stessi dati deve trovare libero il posto del primo Fantino.
     await Promise.race([exited, sleep(5000)]);
+    webviewGone(join(data, "webview"));
   }
+}
+
+/** Aspetta al massimo 15 s che escano i processi WebView2 della cartella `folder`, poi ferma quelli rimasti: fermati mentre
+ * il browser esce, l'avvio dopo sulla stessa cartella può non caricare mai la pagina. */
+function webviewGone(folder) {
+  const ps = `$f = '${folder.replaceAll("'", "''")}'; $end = (Get-Date).AddSeconds(15)
+    do { $left = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($f) -and (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue) })
+      if (-not $left.Count) { break }; Start-Sleep -Milliseconds 200 } while ((Get-Date) -lt $end)
+    foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {} }; $left.Count`;
+  const left = Number(execFileSync(POWERSHELL, ["-NoProfile", "-Command", ps], { encoding: "utf8" }).trim());
+  if (left) console.log(`NOTA: ${left} processi WebView2 ancora vivi 15 s dopo l'uscita, fermati`);
 }
