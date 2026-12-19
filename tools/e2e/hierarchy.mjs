@@ -50,8 +50,8 @@ write("Base.cs", [
 write("Home.razor", ['@page "/"', "@inherits PageBase", "@implements IMark", "<h1>Ciao</h1>"].join("\n"));
 write("Other.razor", "<Home />\n");
 write("README.md", "# Forme\n");
-write("Big.cs", "namespace Sample;\npublic class Big { }\n");
-write("Kid.cs", "namespace Sample;\npublic class Kid : Big { }\n");
+write("Big.cs", "namespace Sample;\npublic class Big { }\n" + "// riga\n".repeat(10));
+write("Kid.cs", "namespace Sample; public class Kid2 : Big { }\n" + "// riga\n".repeat(28) + "public class Kid : Big { }\n");
 
 await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, async (app) => {
   const { js, cdp, key, until, click, shot } = app;
@@ -64,8 +64,8 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
     window.rows = () => q("#nav-results:popover-open")?.querySelectorAll(".nav-results-list button").length ?? -1;
     window.title = () => q("#nav-results:popover-open strong")?.textContent;
     window.listed = () => [...q("#nav-results").querySelectorAll(".nav-results-list button .nav-location")].map((b) => b.textContent);
-    window.point = (word, row) => {
-      const line = document.querySelectorAll("#editor .cm-line")[row - 1];
+    window.point = (word, row, host = "#editor") => {
+      const line = document.querySelectorAll(host + " .cm-line")[row - 1];
       if (!line) throw Error("Riga assente: " + row);
       const index = line.textContent.indexOf(word);
       if (index < 0) throw Error("Nome assente: " + word);
@@ -215,17 +215,15 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await status("La navigazione vale solo per il codice C# e Razor");
   console.log("OK voci disattivate e messaggio fuori dal codice");
 
-  // REQ-531: con un solo risultato il salto resta in attesa fino all'attivazione della scheda. Esc dopo la risposta,
-  // nel momento in cui parte la lettura del file di arrivo (`read_doc`), lo annulla e la scheda non si apre. Le
-  // richieste a Rust passano da `fetch`, che qui si osserva.
-  await open("Kid.cs");
-  await at("Kid", 2);
-  await js(`(() => {
+  // REQ-531: con un solo risultato il salto resta in attesa fino all'attivazione della scheda e al posizionamento. Esc
+  // dopo la risposta, nel momento in cui parte una richiesta del salto (`read_doc` per un file da leggere, `file_version`
+  // per una scheda già aperta), lo annulla. Le richieste a Rust passano da `fetch`, che qui si osserva.
+  const escAt = (command) => js(`(() => {
     const original = window.fetch;
     let answered = false;
     window.fetch = (input, ...rest) => {
       const url = String(input?.url ?? input);
-      if (answered && url.endsWith("/read_doc")) {
+      if (answered && url.endsWith("/${command}")) {
         window.fetch = original;
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       }
@@ -234,14 +232,67 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
       return reply;
     };
   })()`);
-  await up();
-  await new Promise((r) => setTimeout(r, 1500));
-  assert.equal(await js(`window.fetch.name`), "fetch", "lettura del file di arrivo mai partita: la prova non ha verificato nulla");
-  assert.equal(await js(`active()`), "Kid.cs", "salto annullato che apre lo stesso la scheda");
-  assert(!(await js(`[...document.querySelectorAll(".ftab .name")].some((n) => n.textContent === "Big.cs")`)), "scheda aggiunta da un salto annullato");
+  const settled = async () => {
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(await js(`window.fetch.name`), "fetch", "richiesta del salto mai partita: la prova non ha verificato nulla");
+  };
+  const closeTab = (name) => js(`[...document.querySelectorAll(".ftab")].find((t) => t.querySelector(".name")?.textContent === ${JSON.stringify(name)})?.querySelector(".x")?.click()`);
+  const hasTab = (name) => js(`[...document.querySelectorAll(".ftab .name")].some((n) => n.textContent === ${JSON.stringify(name)})`);
+  // Cronologia con una posizione «Avanti»: da Kid (riga 30) a Big, poi indietro; la scheda di Big si chiude.
+  await open("Kid.cs");
+  await at("Kid", 30);
   await up();
   await landed("Big.cs", 2, "Big");
-  console.log("OK salto annullato durante la lettura del file di arrivo");
+  await key("ArrowLeft", { ctrl: true, alt: true });
+  await until(`active() === "Kid.cs" && line() === "30"`);
+  await closeTab("Big.cs");
+  await until(`![...document.querySelectorAll(".ftab .name")].some((n) => n.textContent === "Big.cs")`);
+  // Salto annullato da un'altra riga, a più di 20 righe: la scheda non si apre e «Avanti» resta (REQ-575).
+  await at("Kid2", 1);
+  await escAt("read_doc");
+  await up();
+  await settled();
+  assert.equal(await js(`active()`), "Kid.cs", "salto annullato che apre lo stesso la scheda");
+  assert(!(await hasTab("Big.cs")), "scheda aggiunta da un salto annullato");
+  await key("ArrowRight", { ctrl: true, alt: true });
+  await until(`active() === "Big.cs" && line() === "2"`)
+    .catch(async (e) => { throw new Error(`${e.message}\n«Avanti» perso dopo un salto annullato: ${await js(`JSON.stringify([active(), line()])`)}`); });
+  // Scheda già aperta con il cursore altrove: il salto annullato durante il controllo del file non sposta il cursore.
+  await at("riga", 8);
+  await key("ArrowLeft", { ctrl: true, alt: true });
+  await until(`active() === "Kid.cs"`);
+  await at("Kid", 30);
+  await escAt("file_version");
+  await up();
+  await settled();
+  assert(!(await js(`active() === "Big.cs" && line() === "2"`)), "salto annullato che sposta il cursore");
+  await open("Kid.cs");
+  await at("Kid", 30);
+  await up();
+  await landed("Big.cs", 2, "Big");
+  // Dall'anteprima della ricerca: un salto annullato lascia aperta la ricerca.
+  await closeTab("Big.cs");
+  await open("Kid.cs");
+  await key("f", { ctrl: true, shift: true });
+  await until(`q("#search").open`);
+  await js(`q("#q").value = "class Kid2"; q("#q").dispatchEvent(new Event("input", { bubbles: true }))`);
+  await until(`!!q("#hits .hit")`);
+  await click("#hits .hit", "class Kid2");
+  await until(`q("#preview .cm-content")?.textContent.includes("class Kid2")`);
+  for (let stable = false; !stable;) {
+    await js(`q("#preview .cm-line").dataset.probe = "1"`);
+    await new Promise((r) => setTimeout(r, 250));
+    stable = await js(`q("#preview .cm-line")?.dataset.probe === "1"`);
+  }
+  await mouse(await js(`point("Kid2", 1, "#preview")`));
+  await escAt("read_doc");
+  await up();
+  await settled();
+  assert(await js(`q("#search").open`), "ricerca chiusa da un salto annullato");
+  assert(!(await hasTab("Big.cs")), "scheda aggiunta da un salto annullato dall'anteprima");
+  await up();
+  await until(`active() === "Big.cs" && line() === "2" && !q("#search").open`);
+  console.log("OK salto annullato: nessuna scheda, cursore fermo, «Avanti» e ricerca conservati");
 
   // REQ-573: `@inherits` e `@implements` in Razor.
   await open("Base.cs");

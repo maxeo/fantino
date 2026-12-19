@@ -191,11 +191,17 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     const id = ++serial;
     const valid = () => id === serial;
     pending = true;
+    // La partenza si prende subito, ma si ricorda, e l'anteprima della ricerca si chiude, solo a salto avvenuto: un
+    // salto annullato non tocca le posizioni «Avanti» né la ricerca (REQ-575).
+    const from = files.visited.place(s.path, s.view, s.at);
     try {
-      files.visited.record(s.path, s.view, s.at);
-      if (s.preview) closeSearch();
       await files.open(target.path, target, undefined, undefined, true, valid);
       if (!valid() || files.active?.kind !== "file" || files.active.path !== target.path || !files.view) return;
+      if (s.preview) {
+        closeSearch();
+        files.view.focus();
+      }
+      files.visited.add(from);
       files.visited.record(target.path, files.view);
       if (note) status(note);
     } catch (e) {
