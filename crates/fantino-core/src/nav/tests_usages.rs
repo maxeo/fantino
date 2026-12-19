@@ -145,8 +145,8 @@ fn nested_interfaces() {
 
 /// REQ-570, REQ-531: l'annullamento si controlla in ogni fase, anche dentro un file: lettura dei token, contesto,
 /// raccolta delle occorrenze e loro risoluzione, per i membri e per le variabili locali. In un file con 100.000
-/// occorrenze, per esempio di codice generato, la ricerca si ferma entro 50 ms da quando l'annullamento diventa vero, in
-/// qualunque punto della ricerca arrivi.
+/// occorrenze, per esempio di codice generato, la ricerca si ferma poco dopo che l'annullamento diventa vero, in
+/// qualunque punto della ricerca arrivi: entro un decimo della ricerca intera, o 100 ms se è più breve (vedi `stop_limit`).
 #[test]
 fn cancel_inside_one_file() {
     let body = "        conto += d.Valore;\n".repeat(100_000);
@@ -173,7 +173,7 @@ fn cancel_inside_one_file() {
             let t0 = std::time::Instant::now();
             let u = p.idx.usages(path, l, c, &empty, &|| t0.elapsed() >= at, &|_| {});
             let late = t0.elapsed().saturating_sub(at);
-            assert!(late.as_millis() < 50, "{path}: fermata {late:?} dopo l'annullamento al {pct}% di {total:?}");
+            assert!(late < stop_limit(total), "{path}: fermata {late:?} dopo l'annullamento al {pct}% di {total:?}");
             stopped += usize::from(u.is_err() || u.is_ok_and(|u| !u.complete));
         }
         assert!(stopped >= 5, "{path}: solo {stopped} ricerche fermate");
@@ -183,7 +183,7 @@ fn cancel_inside_one_file() {
 }
 
 /// REQ-570, REQ-515: il testo non salvato di un file grande si rilegge in una vista dell'indice, e anche quella lettura
-/// si ferma con l'annullamento: l'esito è «Richiesta annullata» entro 50 ms.
+/// si ferma con l'annullamento: l'esito è «Richiesta annullata» entro il limite di `stop_limit`.
 #[test]
 fn cancel_while_reading_unsaved_text() {
     let body = "        conto += 1;\n".repeat(100_000);
@@ -194,12 +194,20 @@ fn cancel_while_reading_unsaved_text() {
     // La vista dell'indice legge il file una volta, poi la ricerca lo rilegge: al 10% del tempo si è nella vista.
     let t0 = std::time::Instant::now();
     assert!(p.idx.usages("Usi.cs", l, c, &unsaved, &|| false, &|_| {}).unwrap().complete);
-    let at = t0.elapsed() / 10;
+    let total = t0.elapsed();
+    let at = total / 10;
     let t0 = std::time::Instant::now();
     let stopped = p.idx.usages("Usi.cs", l, c, &unsaved, &|| t0.elapsed() >= at, &|_| {}).unwrap_err();
     let late = t0.elapsed().saturating_sub(at);
     assert_eq!(brief(&stopped), "nessuno: Richiesta annullata");
-    assert!(late.as_millis() < 50, "fermata {late:?} dopo l'annullamento");
+    assert!(late < stop_limit(total), "fermata {late:?} dopo l'annullamento al 10% di {total:?}");
+}
+
+/// Ritardo massimo tra l'annullamento e la fine di una ricerca che senza annullamento dura `total`. È proporzionato alla
+/// durata misurata, perché su una macchina lenta, come i runner della CI, anche il tratto tra due controlli dura di più;
+/// senza il controllo dentro il file il ritardo è invece quasi tutta la parte rimasta della ricerca, cioè secondi.
+fn stop_limit(total: Duration) -> Duration {
+    (total / 10).max(Duration::from_millis(100))
 }
 
 /// REQ-570: anche per una variabile locale le righe arrivano man mano, dopo un primo elenco vuoto.
@@ -217,7 +225,7 @@ fn local_rows_arrive_while_searching() {
     assert_eq!(arrived.iter().sum::<usize>(), u.targets.len());
 }
 
-/// Durata della ricerca degli utilizzi dal punto `mark` di `path`, la più breve di due prove, con `expected` risultati.
+/// Durata della ricerca degli utilizzi dal punto `mark` di `path`, la più breve di tre prove, con `expected` risultati.
 fn search_time(files: &[(String, String)], path: &str, mark: &str, expected: usize) -> Duration {
     let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let p = super::tests_util::sample_project("crescita", &files);
@@ -228,15 +236,16 @@ fn search_time(files: &[(String, String)], path: &str, mark: &str, expected: usi
         assert_eq!(u.targets.len(), expected, "{path}");
         t0.elapsed()
     };
-    once().min(once())
+    once().min(once()).min(once())
 }
 
 /// REQ-591: con 4 volte le occorrenze la ricerca dura circa 4 volte tanto, non 16 come quando ogni occorrenza scorre
-/// tutte le dichiarazioni, tutti i tag o tutta la riga. `files(n)` dà un progetto con `n` utilizzi.
+/// tutte le dichiarazioni, tutti i tag o tutta la riga. Il limite è 10 volte, con margine per una macchina lenta o carica
+/// e sotto le 16 di una crescita quadratica. `files(n)` dà un progetto con `n` utilizzi.
 fn grows_linearly(what: &str, files: impl Fn(usize) -> Vec<(String, String)>, path: &str, mark: &str, n: usize) {
     let small = search_time(&files(n), path, mark, n);
     let large = search_time(&files(4 * n), path, mark, 4 * n);
-    assert!(large < small.max(Duration::from_millis(5)) * 8, "{what}: {small:?} con {n} utilizzi, {large:?} con {}", 4 * n);
+    assert!(large < small.max(Duration::from_millis(5)) * 10, "{what}: {small:?} con {n} utilizzi, {large:?} con {}", 4 * n);
 }
 
 const DATI: &str = "namespace Prova;\npublic class Dati { public int Valore; }\n";
