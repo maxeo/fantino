@@ -180,6 +180,36 @@ fn a_late_reader_is_waited_for_after_the_limit() {
     assert_eq!(seen, N);
 }
 
+/// Con chi raccoglie lento la fine del comando arriva prima degli ultimi blocchi in coda, e il lettore finisce mentre
+/// sono ancora lì: passato il limite di attesa quei blocchi arrivano comunque, prima di smettere.
+#[test]
+fn blocks_queued_after_the_end_are_not_lost() {
+    const N: usize = 40000;
+    let dir = crate::testgit::temp("dopo-fine");
+    let file = dir.join("righe.txt");
+    std::fs::write(&file, (1..=N).map(|i| format!("riga {i}\n")).collect::<String>()).unwrap();
+    let mut c = if cfg!(windows) { Command::new("cmd") } else { Command::new("cat") };
+    if cfg!(windows) {
+        c.arg("/c").arg("type").arg(&file);
+    } else {
+        c.arg(&file);
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    LAST_WAIT.set(Duration::ZERO);
+    let mut seen = 0;
+    let status = stream(c, &Cancel::default(), |_| {}, |l, _| {
+        seen += 1;
+        assert_eq!(l.trim(), format!("riga {seen}"));
+        if seen % 200 == 0 {
+            thread::sleep(Duration::from_millis(5));
+        }
+    });
+    LAST_WAIT.set(Duration::from_secs(10));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.unwrap().success());
+    assert_eq!(seen, N);
+}
+
 #[cfg(windows)]
 fn alive(name: &str) -> Vec<u32> {
     let out = Command::new("tasklist").args(["/FI", &format!("IMAGENAME eq {name}"), "/FO", "CSV", "/NH"]).output().unwrap();

@@ -243,14 +243,17 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
     let mut end: Option<(std::io::Result<ExitStatus>, Instant)> = None;
     loop {
         let late = end.as_ref().is_some_and(|(_, at)| at.elapsed() >= last);
-        if late && owed.is_some_and(|o| (0..2).all(|i| taken[i] >= o[i] || pipes[i].idle())) {
+        // Un lettore inattivo non ha altro da dare solo se tutto ciò che ha letto è già stato raccolto: i suoi ultimi
+        // blocchi possono essere ancora in coda anche dopo che ha finito.
+        let drained = |i: usize| taken[i] >= pipes[i].produced.load(Ordering::SeqCst) && pipes[i].idle();
+        if late && owed.is_some_and(|o| (0..2).all(|i| taken[i] >= o[i] || drained(i))) {
             break;
         }
         let event = match &end {
             None => rx.recv().ok(),
             Some(_) => match rx.recv_timeout(if late { LATE } else { QUIET }) {
                 Ok(event) => Some(event),
-                Err(_) if pipes.iter().all(|p| p.idle()) => None,
+                Err(_) if (0..2).all(drained) => None,
                 Err(_) => continue,
             },
         };
