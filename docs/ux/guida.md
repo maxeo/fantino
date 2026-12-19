@@ -664,6 +664,8 @@ schede e non fanno commit.
   web può dare comandi.
 - Prima di mandare un comando, `fantino` controlla che il canale sia di un Fantino del tuo utente; se non lo è dice «Il
   canale di Fantino è occupato da un programma di un altro utente» e non manda nulla.
+- Gli agenti vedono solo i file dei progetti: un percorso che, attraverso un collegamento o una junction, porta fuori
+  dal progetto viene rifiutato con «... porta fuori dal progetto».
 - Ogni comando ricevuto si vede nella barra di stato, per esempio «Agente: aperto Ordini.cs:42».
 
 ### I comandi
@@ -685,10 +687,12 @@ schede e non fanno commit.
 - `stato`: progetto attivo e branch, file della scheda attiva e se ha testo non salvato, cursore, selezioni, schede
   aperte e percorso a tappe.
 - `leggi <file> [--da <riga>] [--a <riga>]`: il testo come lo vedi tu, anche non salvato, con l'indicazione «testo non
-  salvato». Un file oltre 10 MB si legge solo indicando le righe.
+  salvato». Un file oltre 10 MB si legge solo indicando le righe, e ogni lettura restituisce al massimo 8 MB di testo:
+  oltre, la risposta chiede un intervallo più piccolo.
 - Se Fantino è chiuso, `apri`, `evidenzia`, `diff`, `percorso` e `cerca --mostra` lo aprono; gli altri rispondono
   «Fantino non è aperto». Se Fantino aspetta una tua risposta in una conferma, i comandi che mostrano qualcosa
-  rispondono «Fantino sta aspettando una risposta dell'utente» e non cambiano nulla.
+  rispondono subito «Fantino sta aspettando una risposta dell'utente» e non cambiano nulla; `stato`, `leggi` e `cerca`
+  rispondono lo stesso.
 - I comandi valgono per i file dei progetti aperti o recenti. Il progetto di un file è quello che lo contiene, il più
   interno se sono uno dentro l'altro.
 
