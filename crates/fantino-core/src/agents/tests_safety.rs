@@ -163,8 +163,19 @@ fn private_channel_folder() {
     // Qualcuno ascolta: non si toglie.
     assert!(peer::bind(&name).is_err());
     drop(first);
-    // Nessuno ascolta più: il socket rimasto si toglie e si ascolta di nuovo.
-    let again = peer::bind(&name).unwrap();
+    // Nessuno ascolta più: il socket rimasto si toglie e si ascolta di nuovo. Un processo appena nato da un altro
+    // test può tenere il socket finché non fa `exec`: si riprova per poco.
+    let mut tries = 0;
+    let again = loop {
+        match peer::bind(&name) {
+            Ok(l) => break l,
+            Err(_) if tries < 50 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
     // Chi si collega e chiude si riconosce senza aspettare.
     let client = std::os::unix::net::UnixStream::connect(&name).unwrap();
     let (server, _) = again.accept().unwrap();
