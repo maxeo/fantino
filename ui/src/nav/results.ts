@@ -60,6 +60,9 @@ export function showResults(
   host.append(popup);
 
   let shown: Target[] = [], buttons: HTMLButtonElement[] = [], selected = 0, frame = 0;
+  /** Riga premuta: si apre al rilascio anche se intanto la lista si è ridisegnata con le righe nuove, perché WebKitGTK
+   * non manda il `click` quando l'elemento premuto non c'è più. Un rilascio su un'altra riga ancora presente non apre. */
+  let pressed: { row: HTMLButtonElement; t: Target } | undefined;
   const select = (i: number) => {
     buttons[selected]?.classList.remove("sel");
     selected = Math.max(0, Math.min(i, buttons.length - 1));
@@ -68,7 +71,7 @@ export function showResults(
     buttons[selected]?.scrollIntoView({ block: "nearest" });
   };
   const accept = (target: Target | undefined) => {
-    if (!target) return;
+    if (!target || !popup.matches(":popover-open")) return;
     popup.hidePopover();
     jump(target);
   };
@@ -90,7 +93,10 @@ export function showResults(
     } else code.textContent = t.text;
     row.title = [kind, t.path, t.reason].filter(Boolean).join(" · ");
     row.append(icon, where, code, span("nav-container", [t.project, t.container].filter(Boolean).join(" · ")));
-    row.onmousedown = (e) => e.preventDefault();
+    row.onmousedown = (e) => {
+      e.preventDefault();
+      pressed = { row, t };
+    };
     row.onclick = () => accept(t);
     return row;
   };
@@ -124,6 +130,12 @@ export function showResults(
     list.scrollTop = keep ? scroll : 0;
     if (!keep) buttons[selected]?.scrollIntoView({ block: "nearest" });
     place();
+  };
+  list.onmouseup = (e) => {
+    const p = pressed;
+    pressed = undefined;
+    const over = e.target instanceof Element ? e.target.closest("button") : null;
+    if (p && e.button === 0 && (over === p.row || !p.row.isConnected)) accept(p.t);
   };
   filter.oninput = () => {
     rows.filter(filter.value);

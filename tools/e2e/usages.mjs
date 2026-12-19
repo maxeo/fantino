@@ -150,7 +150,20 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   await table("Utilizzi di Count: 2 + 1 possibili", 3);
   await key("Escape");
   await closed();
-  console.log("OK Alt+F7, Ctrl+Alt+F7 (anche come arriva su X11), filtro, menu Vai e menu del clic destro");
+  // Riga della tabella premuta, lista ridisegnata prima del rilascio e nessun `click`, come con WebKitGTK quando arrivano
+  // righe nuove: si apre la riga premuta.
+  await mouse(await point("Count", 5));
+  await key("F7", { alt: true });
+  await table("Utilizzi di Count: 2 + 1 possibili", 3);
+  await js(`(() => {
+    const first = () => q("#nav-results .nav-results-list button");
+    const init = { bubbles: true, cancelable: true, button: 0 };
+    first().dispatchEvent(new MouseEvent("mousedown", init));
+    q("#nav-results input").dispatchEvent(new Event("input", { bubbles: true }));
+    first().dispatchEvent(new MouseEvent("mouseup", init));
+  })()`);
+  await until(`active() === "Use.cs" && line() === "4" && q(".cm-nav-target")?.textContent === "Count" && rows() === -1`);
+  console.log("OK Alt+F7, Ctrl+Alt+F7 (anche come arriva su X11), filtro, menu Vai, menu del clic destro e riga premuta mentre la tabella si ridisegna");
 
   // REQ-569: un solo utilizzo certo salta subito; nessun utilizzo lo dice la barra di stato.
   await open("Target.cs");
