@@ -3,6 +3,8 @@ import { type MenuItem, addMenu } from "../menu/context";
 import { avatar } from "./menu";
 
 const KEY = "schede";
+/** Insetto sulla scheda di un progetto con l'app avviata con il debugger (REQ-318). */
+const BUG_SMALL = '<svg width="10" height="10" viewBox="0 0 10 10"><ellipse cx="5" cy="6" rx="2.4" ry="3" fill="currentColor"/><path d="M3.3 2.6 2.2 1.5M6.7 2.6l1.1-1.1M2.6 5H1M7.4 5H9M2.6 7.5H1.2M7.4 7.5h1.4" stroke="currentColor" stroke-width="1"/></svg>';
 
 export interface TabsEvents {
   open: (path: string) => Promise<void>;
@@ -38,8 +40,8 @@ export class Tabs {
   private building = new Set<string>();
   /** Progetti con un'operazione NuGet in corso, per percorso (REQ-433). */
   private nuget = new Set<string>();
-  /** Progetti con un'app avviata, con il suggerimento (REQ-318). */
-  private apps = new Map<string, string>();
+  /** Progetti con un'app avviata, con il suggerimento e se è avviata con il debugger (REQ-318). */
+  private apps = new Map<string, { title: string; debug: boolean }>();
   private listeners: (() => void)[] = [];
   private tabOf = new WeakMap<Element, Recent>();
 
@@ -100,7 +102,7 @@ export class Tabs {
   }
 
   /** Progetti con un'app avviata, per percorso, con il suggerimento del segno. */
-  setRunning(apps: Map<string, string>): void {
+  setRunning(apps: Map<string, { title: string; debug: boolean }>): void {
     this.apps = apps;
     this.draw();
   }
@@ -189,8 +191,8 @@ export class Tabs {
       const app = this.apps.get(t.path);
       if (app) {
         const mark = span("app", "");
-        mark.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 1v8l7-4z" fill="currentColor"/></svg>';
-        mark.title = app;
+        mark.innerHTML = app.debug ? BUG_SMALL : '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 1v8l7-4z" fill="currentColor"/></svg>';
+        mark.title = app.title;
         tab.append(mark);
       }
       if (this.list.length > 1) {

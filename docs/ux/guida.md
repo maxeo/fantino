@@ -523,8 +523,8 @@ viceversa. L'altezza è la stessa per tutti e due. Esc torna al file senza chiud
 
 ## Avviare
 
-Nella barra di esecuzione, prima di «Compila», c'è il selettore con il nome della configurazione da avviare; dopo c'è
-«Avvia» (il triangolo verde).
+Nella barra di esecuzione, prima di «Compila», c'è il selettore con il nome della configurazione da avviare; dopo ci
+sono «Avvia» (il triangolo verde) e «Avvia con debugger» (l'insetto verde).
 
 ### Le configurazioni
 
@@ -570,6 +570,30 @@ Si apre con **Alt+4**, con l'icona «Avvio» nella striscia di sinistra o con «
 configurazione, l'ora e il PID; seguono le righe dell'app, quelle dell'uscita degli errori in rosso. Alla fine compare
 «Processo terminato con codice <n>» o «Processo fermato». Collegamenti, ricerca, «Pulisci» e «Vai in fondo» funzionano
 come nel pannello Compilazione. Ogni avvio svuota il pannello.
+
+### Avvia con debugger
+
+- **Maiusc+F9** o «Avvia con debugger» fa come «Avvia», ma l'app parte sotto il debugger incluso in Fantino
+  (`netcoredbg`): nel programma `Debugger.IsAttached` vale `true` fin dall'inizio. **Alt+Maiusc+F9** apre l'elenco delle
+  configurazioni: Invio avvia con il debugger.
+- La prima riga del pannello finisce con «con debugger» e la scheda del progetto ha un insetto verde.
+- I messaggi che l'app scrive per il debugger, per esempio con `Debug.WriteLine`, compaiono in grigio.
+- Se nell'app c'è un'eccezione che nessuno gestisce, l'app si ferma, Fantino viene in primo piano e in cima al pannello
+  «Avvio» compare una barra rossa con il tipo e il messaggio dell'eccezione e l'elenco delle chiamate, con i file del
+  progetto come collegamenti. Nell'output c'è il testo completo, con le eccezioni interne.
+  - «Apri riga» apre la prima chiamata in un file del progetto, con la riga in rosso finché non sposti il cursore.
+  - «Continua» lascia proseguire l'app, che di solito termina come farebbe senza debugger. Con il debugger incluso il
+    codice d'uscita in quel caso è 0.
+  - «Ferma» chiude l'app e il debugger, come Ctrl+F2.
+- `Debugger.Break()` ferma l'app nello stesso modo: la barra dice «L'app è ferma nel debugger: Debugger.Break()», con
+  «Continua» e «Ferma». Le eccezioni che l'app gestisce da sola non la fermano.
+- Non ci sono ancora breakpoint, passo passo né variabili.
+- Con il debugger chi legge dalla console aspetta, invece di trovare subito la fine come con «Avvia».
+- «Avvia con debugger» è disattivato, e il suggerimento dice perché, per le app .NET Framework (usa «Avvia»), per le app
+  a 32 bit (`PlatformTarget` `x86`) e se il debugger manca, per esempio in una versione di sviluppo di Fantino: in quel
+  caso reinstalla Fantino.
+- Se il debugger si chiude mentre l'app è avviata, Fantino ferma l'app e il riquadro di avviso dice «Avvio con debugger
+  non riuscito» con il motivo.
 
 ## Pacchetti NuGet
 
@@ -685,6 +709,8 @@ i comandi e la loro scorciatoia. Passa il mouse da un nome all'altro per cambiar
 | Ctrl+F2 | Ferma la compilazione o l'app avviata |
 | Maiusc+F10 | Avvia la configurazione scelta |
 | Alt+Maiusc+F10 | Scegli la configurazione e avviala |
+| Maiusc+F9 | Avvia la configurazione scelta con il debugger |
+| Alt+Maiusc+F9 | Scegli la configurazione e avviala con il debugger |
 | Alt+4 | Apri il pannello Avvio o torna al file |
 | Alt+trascinamento | Selezione a rettangolo |
 | Alt+Maiusc+frecce | Selezione a rettangolo da tastiera |
@@ -704,7 +730,7 @@ Ctrl+G non fa nulla: in Rider ha una funzione che Fantino non ha ancora.
 - Risolvere i conflitti di un merge.
 - Scartare solo alcune righe di un file, o più file insieme.
 - Sostituire testo in più file insieme.
-- Avviare le app con il debugger.
+- Breakpoint, passo passo, stack delle chiamate e variabili nel debugger.
 - Cercare, installare, aggiornare e rimuovere pacchetti NuGet, anche su più repository.
 - Trovare la classe madre e le derivate, completamento oltre le parole chiave, errori mentre scrivi, formattazione automatica.
 - Trascinare o affiancare le schede.

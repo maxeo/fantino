@@ -101,3 +101,37 @@ pub fn available(pipe: &std::fs::File) -> u64 {
     // SAFETY: descrittore valido finché esiste `pipe`; FIONREAD scrive solo il numero di byte disponibili.
     if unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut n) } == 0 { n.max(0) as u64 } else { 0 }
 }
+
+/// Processo avviato da un altro, per esempio l'app avviata dal debugger (REQ-371). Con un pidfd aperto subito il numero
+/// non può essere riusato.
+pub struct Watched {
+    pid: i32,
+    fd: Option<std::os::fd::OwnedFd>,
+}
+
+impl Watched {
+    pub fn open(pid: u32) -> Option<Watched> {
+        use std::os::fd::FromRawFd;
+        #[cfg(target_os = "linux")]
+        // SAFETY: chiamata di sistema senza puntatori; il descrittore restituito è nostro.
+        let fd = unsafe {
+            let fd = libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) as i32;
+            (fd >= 0).then(|| std::os::fd::OwnedFd::from_raw_fd(fd))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let fd = None;
+        Some(Watched { pid: pid as i32, fd })
+    }
+
+    pub fn kill(&self) {
+        use std::os::fd::AsRawFd;
+        // SAFETY: segnale al processo aperto; senza pidfd al numero letto poco prima.
+        unsafe {
+            #[cfg(target_os = "linux")]
+            if let Some(fd) = &self.fd && libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), KILL, std::ptr::null::<libc::siginfo_t>(), 0) == 0 {
+                return;
+            }
+            libc::kill(self.pid, KILL);
+        }
+    }
+}

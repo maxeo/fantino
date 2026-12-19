@@ -157,7 +157,7 @@ Segnalazione: aprendo un progetto la finestra restava nera per alcuni secondi. M
 | WebView2 consuma troppo | Misurato nella fase 0, vedi capitolo 5. La logica è separata, quindi l'interfaccia si può cambiare |
 | Colorazione Razor imprecisa | Risolto nella fase 0 con un colorante scritto da noi. Il parser pronto (`tree-sitter-razor`) falliva sul 79% dei file |
 | Utilizzi imprecisi per metodi con lo stesso nome | L'indice leggero riconosce i nomi, non i tipi: i casi dubbi sono segnalati come "possibili". Se non basta, si valuta Roslyn da accendere a richiesta |
-| `netcoredbg` non compatibile con la versione di .NET in uso | Provato su una piccola app .NET 10: breakpoint con condizione, passo, variabili ed espressioni funzionano. Da riprovare con un'app grande |
+| `netcoredbg` non compatibile con la versione di .NET in uso | Provato su una piccola app .NET 10: breakpoint con condizione, passo, variabili ed espressioni funzionano. Nella fase 3 (blocco 3) eccezioni non gestite, `Debugger.Break()` e `Debug.WriteLine` arrivano bene con il protocollo DAP; dopo un'eccezione non gestita l'app esce con il codice 0 e l'ingresso della console resta aperto. Da riprovare con un'app grande |
 | Differenze su Linux e Mac | Su Ubuntu (WSL, desktop XFCE) il prototipo funziona: schede, ricerca, recenti, pulsanti della finestra, finestra di scelta cartella. Avvio 0,35-0,38 s, circa 410 MB in totale (PSS). Le icone vanno disegnate in SVG, perché le emoji possono mancare. Mac non provato. Le app WinForms si avviano solo su Windows |
 | Il progetto cresce fino a diventare un altro Rider | Ciò che è fuori dal capitolo 3 richiede una decisione esplicita |
 

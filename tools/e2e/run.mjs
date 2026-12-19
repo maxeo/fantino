@@ -162,12 +162,12 @@ try {
     check("REQ-322 la prima configurazione è scelta e segnata", (await js(`chosen()`)) === "Officina.Classica" && (await js(`qs("#run-list button.on")?.dataset.name`)) === "Officina.Classica");
     await shot("avvio-selettore");
     await key("Escape");
-    check("REQ-321 selettore, «Compila», «Avvia» e «Ferma» nella barra", (await js(`[...qs("#runbar").querySelectorAll("button")].map((b) => b.ariaLabel || b.id).join()`)) === "run-config,Compila,Avvia,Ferma");
+    check("REQ-321 selettore, «Compila», «Avvia», «Avvia con debugger» e «Ferma» nella barra", (await js(`[...qs("#runbar").querySelectorAll("button")].map((b) => b.ariaLabel || b.id).join()`)) === "run-config,Compila,Avvia,Avvia con debugger,Ferma");
     check("REQ-321 suggerimento di «Avvia» con la configurazione", (await js(`launchButton().parentElement.title`)) === "Avvia Officina.Classica (Maiusc+F10)", await js(`launchButton().parentElement.title`));
     await js(`qs("#btn-menu").click()`);
     await js(`byText("#menubar button", "Esegui").click()`);
     const menu = await js(`names("#menu button").join("|")`);
-    check("REQ-325 menu «Esegui»", menu === "CompilaCtrl+F9|AvviaMaiusc+F10|FermaCtrl+F2|Avvia...Alt+Maiusc+F10|Modifica configurazioni...", menu);
+    check("REQ-325 menu «Esegui»", menu === "CompilaCtrl+F9|AvviaMaiusc+F10|Avvia con debuggerMaiusc+F9|FermaCtrl+F2|Avvia...Alt+Maiusc+F10|Avvia con debugger...Alt+Maiusc+F9|Modifica configurazioni...", menu);
     await js(`byText("#menubar button", "Visualizza").click()`);
     check("REQ-325 «Avvio» (Alt+4) in «Visualizza»", (await js(`names("#menu button").join("|")`)).includes("Compilazione|AvvioAlt+4"));
     await key("Escape");

@@ -138,8 +138,10 @@ pub fn framework(chosen: &str, project: Option<&ExeProject>) -> String {
     if chosen.is_empty() { project.and_then(|p| p.frameworks.first().cloned()).unwrap_or_default() } else { chosen.to_string() }
 }
 
-/// Chiede a MSBuild come si avvia il progetto .NET compilato in Debug e prepara il programma (REQ-353, REQ-364).
-pub fn resolve(root: &Path, data: &Path, config: &Config, project: &ExeProject, values: &HashMap<String, String>, cancel: &Cancel) -> Result<Program, String> {
+/// Chiede a MSBuild come si avvia il progetto .NET compilato in Debug e prepara il programma (REQ-353, REQ-364). Con
+/// `debug` il programma è l'host `dotnet` con la DLL prodotta, come lo vuole il debugger (REQ-365): sotto `netcoredbg`
+/// l'eseguibile di avvio dell'app non parte.
+pub fn resolve(root: &Path, data: &Path, config: &Config, project: &ExeProject, values: &HashMap<String, String>, cancel: &Cancel, debug: bool) -> Result<Program, String> {
     let file = root.join(&project.file);
     let plan = build::prepare(root, &file, cancel).map_err(|e| match e {
         build::BuildError::NoSdk => ".NET SDK non trovato".to_string(),
@@ -169,7 +171,19 @@ pub fn resolve(root: &Path, data: &Path, config: &Config, project: &ExeProject, 
     })?;
     let get = |k: &str| props.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let target = get("TargetPath");
+    let host = match &plan.tool {
+        Tool::Dotnet { exe, .. } => Some(exe.clone()),
+        Tool::MsBuild { .. } => None,
+    };
     let (program, mut args) = match get("RunCommand") {
+        _ if debug => {
+            let dll = target.clone().filter(|t| t.to_ascii_lowercase().ends_with(".dll"));
+            let (Some(host), Some(dll)) = (host, dll) else { return Err("il debugger incluso non supporta questo progetto".into()) };
+            if !Path::new(&dll).is_file() {
+                return Err(format!("file del programma non trovato: {dll}"));
+            }
+            (host, vec![dll])
+        }
         Some(command) => (PathBuf::from(command), split_args(&get("RunArguments").unwrap_or_default())),
         // Per i progetti classici si esegue direttamente il programma prodotto.
         None => (PathBuf::from(target.clone().ok_or("MSBuild non indica il programma da avviare")?), Vec::new()),

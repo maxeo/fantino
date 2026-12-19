@@ -1,6 +1,7 @@
 //! Configurazioni di avvio e avvio delle app .NET (REQ-342 - REQ-364): configurazioni create dai progetti .NET
 //! eseguibili e dai loro `launchSettings.json`, configurazioni dell'utente salvate nei dati di Fantino, programma da
 //! avviare chiesto a MSBuild dopo la compilazione.
+pub mod debug;
 pub mod launch;
 pub mod projects;
 pub mod start;
@@ -47,6 +48,8 @@ pub struct Entry {
     pub source: Option<String>,
     /// Perché non si può avviare (REQ-350, REQ-363, REQ-364).
     pub blocked: Option<String>,
+    /// Perché non si può avviare con il debugger, oltre a `blocked` (REQ-364, REQ-370).
+    pub debug_blocked: Option<String>,
 }
 
 /// Configurazioni di un progetto di Fantino.
@@ -119,6 +122,16 @@ fn blocked(config: &Config, projects: &[ExeProject]) -> Option<String> {
     if cfg!(windows) { None } else { projects::linux_block(p, &config.framework).map(String::from) }
 }
 
+/// Perché la configurazione non si avvia con il debugger incluso (REQ-364, REQ-370).
+fn debug_blocked(config: &Config, projects: &[ExeProject]) -> Option<String> {
+    let p = projects.iter().find(|p| p.file == config.project)?;
+    projects::debug_block(p, &config.framework).map(String::from)
+}
+
+fn entry(config: Config, source: Option<String>, projects: &[ExeProject]) -> Entry {
+    Entry { blocked: blocked(&config, projects), debug_blocked: debug_blocked(&config, projects), config, source }
+}
+
 fn sorted(mut entries: Vec<Entry>) -> Vec<Entry> {
     entries.sort_by_cached_key(|e| (e.config.name.to_lowercase(), e.config.name.clone()));
     entries
@@ -133,9 +146,9 @@ pub fn load(root: &Path, files: &[String], saved: &store::Saved) -> Configs {
     for p in &projects {
         let (configs, warning) = automatic(root, p);
         warnings.extend(warning);
-        auto.extend(configs.into_iter().map(|(config, source)| Entry { blocked: blocked(&config, &projects), config, source: Some(source) }));
+        auto.extend(configs.into_iter().map(|(config, source)| entry(config, Some(source), &projects)));
     }
-    let mine = saved.mine.iter().map(|c| Entry { config: c.clone(), source: None, blocked: blocked(c, &projects) }).collect();
+    let mine = saved.mine.iter().map(|c| entry(c.clone(), None, &projects)).collect();
     let (auto, mine) = (sorted(auto), sorted(mine));
     let exists = |name: &str| auto.iter().chain(&mine).any(|e: &Entry| e.config.name == name);
     let selected = saved.selected.clone().filter(|s| exists(s)).or_else(|| auto.iter().chain(&mine).next().map(|e| e.config.name.clone()));

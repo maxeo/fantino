@@ -4,9 +4,10 @@ use std::collections::VecDeque;
 
 /// Righe tenute per pannello e progetto.
 pub const MAX_LINES: usize = 50_000;
-/// Aspetto di una riga: testo normale, errore in rosso (REQ-354, REQ-360).
+/// Aspetto di una riga: testo normale, errore in rosso (REQ-354, REQ-360), messaggio per il debugger in grigio (REQ-366).
 pub const NORMAL: u8 = 0;
 pub const ERROR: u8 = 1;
+pub const DEBUG: u8 = 2;
 
 pub struct Output {
     lines: VecDeque<String>,

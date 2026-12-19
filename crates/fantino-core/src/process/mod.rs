@@ -22,6 +22,7 @@ mod sys;
 mod sys;
 
 pub use lines::{LONG_LINE, Splitter};
+pub use sys::Watched;
 #[cfg(all(test, windows))]
 pub(crate) use sys::REFUSE_JOB;
 
@@ -89,7 +90,7 @@ impl Cancel {
 pub fn run(c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, mut line: impl FnMut(&str)) -> std::io::Result<Output> {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let mut start = 0;
-    let status = drive(c, input, cancel, false, &mut |_| {}, |err, bytes| {
+    let status = drive(c, input.map_or(Input::None, Input::Bytes), cancel, false, &mut |_| {}, |err, bytes| {
         if !err {
             return stdout.extend(bytes);
         }
@@ -108,11 +109,27 @@ pub fn run(c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, mut line: 
 /// troppo lunga arriva a pezzi (`Splitter`).
 pub fn stream(c: Command, cancel: &Cancel, mut started: impl FnMut(u32), mut line: impl FnMut(&str, bool)) -> std::io::Result<ExitStatus> {
     let mut parts = [Splitter::default(), Splitter::default()];
-    let status = drive(c, None, Some(cancel), true, &mut started, |err, bytes| parts[usize::from(err)].push(bytes, |l| line(l, err)))?;
+    let status = drive(c, Input::None, Some(cancel), true, &mut started, |err, bytes| parts[usize::from(err)].push(bytes, |l| line(l, err)))?;
     for (i, part) in parts.iter_mut().enumerate() {
         part.finish(|l| line(l, i == 1));
     }
     Ok(status)
+}
+
+/// Come `stream`, ma con lo stdin del comando aperto, per parlargli mentre lavora (il debugger, REQ-365): `input` riceve
+/// il canale per scrivergli appena il comando parte, prima di `started`; `data` riceve i byte di stdout (`false`) e di
+/// stderr (`true`) appena arrivano.
+pub fn session(c: Command, cancel: &Cancel, input: impl FnOnce(Box<dyn Write + Send>), mut started: impl FnMut(u32), data: impl FnMut(bool, &[u8])) -> std::io::Result<ExitStatus> {
+    let mut input = Some(input);
+    let mut give = |w: Box<dyn Write + Send>| if let Some(f) = input.take() { f(w) };
+    drive(c, Input::Pipe(&mut give), Some(cancel), true, &mut started, data)
+}
+
+/// Ingresso del comando: niente, byte scritti tutti insieme, o un canale aperto lasciato a chi avvia il comando.
+enum Input<'a> {
+    None,
+    Bytes(&'a [u8]),
+    Pipe(&'a mut dyn FnMut(Box<dyn Write + Send>)),
 }
 
 /// Blocchi letti e non ancora passati a chi legge l'output.
@@ -136,8 +153,8 @@ fn last_wait() -> Duration {
 
 /// Avvia il comando e passa a `data` i byte di stdout (`false`) e di stderr (`true`) appena arrivano. `bound`: il
 /// comando termina con Fantino. `started` riceve il numero del processo del comando, anche dietro il guardiano.
-fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: bool, started: &mut dyn FnMut(u32), mut data: impl FnMut(bool, &[u8])) -> std::io::Result<ExitStatus> {
-    if input.is_some() {
+fn drive(mut c: Command, mut input: Input, cancel: Option<&Cancel>, bound: bool, started: &mut dyn FnMut(u32), mut data: impl FnMut(bool, &[u8])) -> std::io::Result<ExitStatus> {
+    if !matches!(input, Input::None) {
         c.stdin(Stdio::piped());
     }
     if cancel.is_some_and(Cancel::cancelled) {
@@ -145,7 +162,12 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
     }
     // Nei test unitari manca l'eseguibile di Fantino, quindi si usa il comando diretto anche su Linux.
     #[cfg(target_os = "linux")]
-    let link = (bound && !cfg!(test)).then(|| guard::wrap(&mut c)).transpose()?;
+    let (link, mut pipe) = match (bound && !cfg!(test)).then(|| guard::wrap(&mut c, matches!(input, Input::Pipe(_)))).transpose()? {
+        Some((link, pipe)) => (Some(link), pipe.map(|p| Box::new(p) as Box<dyn Write + Send>)),
+        None => (None, None),
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut pipe: Option<Box<dyn Write + Send>> = None;
     #[cfg(target_os = "linux")]
     let guarded = link.is_some();
     #[cfg(not(target_os = "linux"))]
@@ -171,11 +193,23 @@ fn drive(mut c: Command, input: Option<&[u8]>, cancel: Option<&Cancel>, bound: b
             k.tree.lock().unwrap().as_ref().unwrap().kill();
         }
     }
-    started(pid);
-    // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
-    if let (Some(bytes), Some(mut stdin)) = (input.map(<[u8]>::to_vec), child.stdin.take()) {
-        thread::spawn(move || { let _ = stdin.write_all(&bytes); });
+    match &mut input {
+        Input::Pipe(give) => {
+            if pipe.is_none() {
+                pipe = child.stdin.take().map(|s| Box::new(s) as Box<dyn Write + Send>);
+            }
+            if let Some(p) = pipe.take() {
+                give(p);
+            }
+        }
+        // Si scrive in un altro thread: con molto testo git risponde prima di aver letto tutto.
+        Input::Bytes(bytes) => if let Some(mut stdin) = child.stdin.take() {
+            let bytes = bytes.to_vec();
+            thread::spawn(move || { let _ = stdin.write_all(&bytes); });
+        },
+        Input::None => {}
     }
+    started(pid);
     // Un processo lasciato in esecuzione da un hook, o un server della compilazione, può ereditare i canali del comando.
     // Attendiamo il comando, poi solo i dati già in transito, senza aspettare quel processo.
     enum Event {

@@ -1,15 +1,19 @@
-// Pannello «Avvio» in basso (REQ-326 - REQ-332, REQ-354): l'output dell'app del progetto attivo, con le righe degli
-// errori in rosso. Altezza e bordo come gli altri pannelli in basso; ne è aperto uno alla volta.
+// Pannello «Avvio» in basso (REQ-326 - REQ-332, REQ-354, REQ-366, REQ-367): l'output dell'app del progetto attivo, con
+// le righe degli errori in rosso e i messaggi per il debugger in grigio, e la barra dell'app ferma nel debugger. Altezza e
+// bordo come gli altri pannelli in basso; ne è aperto uno alla volta.
 import { el } from "../api";
 import { claimBottom, releaseBottom } from "../build/bottom";
 import { type Link, OutputView } from "../build/output";
 import { START, clamp, edge } from "../history/layout";
-import { type Batch, runClear, runState } from "./api";
+import { type Batch, type HaltEvent, runClear, runState } from "./api";
+import { HaltBar, type HaltEvents } from "./halt";
 
 export interface RunPanelEvents {
   link: (l: Link) => void;
   /** Riporta lo stato attivo nel file. */
   back: () => void;
+  /** «Apri riga», «Continua» e «Ferma» della barra dell'app ferma nel debugger. */
+  halt: Pick<HaltEvents, "open" | "resume" | "stop">;
 }
 
 const OPEN = "avvio-aperto";
@@ -20,6 +24,7 @@ export class RunPanel {
   private strip = document.createElement("button");
   private none = document.createElement("div");
   private output: OutputView;
+  private haltBar: HaltBar;
   private project?: string;
   private root?: string;
   /** Numero dell'avvio mostrato e della riga dopo l'ultima mostrata. */
@@ -40,7 +45,8 @@ export class RunPanel {
     this.none.className = "none";
     this.none.textContent = "Nessuna app avviata in questo progetto";
     const out = p.querySelector<HTMLElement>(".output")!;
-    out.append(this.none);
+    this.haltBar = new HaltBar({ root: () => this.root, link: (l) => this.on.link(l), ...this.on.halt });
+    out.append(this.haltBar.bar, this.none);
     this.output = new OutputView(out, { root: () => this.root, link: (l) => this.on.link(l), clear: () => this.clear() });
     const work = () => p.parentElement!.getBoundingClientRect();
     edge(p.parentElement!, p.querySelector(".edge-top")!, "altezza", START, (e) => clamp(work().bottom - e.clientY, 120, work().height - 150));
@@ -111,6 +117,7 @@ export class RunPanel {
     this.run = this.end = 0;
     this.started = false;
     this.output.set([], 0);
+    this.haltBar.show(null);
     this.paint();
     if (!project) return void (this.queue = undefined);
     this.queue = [];
@@ -118,6 +125,7 @@ export class RunPanel {
     if (asked !== this.asked) return;
     const started = !!s && (!!s.app || s.run > 0);
     const run = s?.run;
+    if (s?.halt) this.haltBar.show(s.halt);
     while (s && asked === this.asked && s.run === run) {
       this.apply({ project, run: s.run, lines: s.lines, reset: false });
       if (!s.more) break;
@@ -137,11 +145,22 @@ export class RunPanel {
     else this.apply(b);
   }
 
+  /** L'app si è fermata nel debugger o è ripartita (REQ-367, REQ-369). */
+  halt(e: HaltEvent): void {
+    if (e.project === this.project && e.run >= this.run) this.haltBar.show(e.halt);
+  }
+
+  /** L'app del progetto è terminata: la barra sparisce. */
+  ended(project: string): void {
+    if (project === this.project) this.haltBar.show(null);
+  }
+
   private apply(b: Batch): void {
     if (b.run < this.run) return;
     this.started = true;
     if (b.run > this.run) {
       this.run = b.run;
+      this.haltBar.show(null);
       this.output.set([], 0);
       this.end = b.lines.start;
     }

@@ -17,6 +17,8 @@ pub struct ExeProject {
     pub windows: bool,
     /// Progetto classico per .NET Framework, con `TargetFrameworkVersion` (REQ-364).
     pub classic: bool,
+    /// `PlatformTarget` è `x86`: il debugger incluso non lo avvia (REQ-370).
+    pub x86: bool,
 }
 
 /// Il progetto in `file`, relativo a `root`, se è eseguibile e si legge.
@@ -62,12 +64,26 @@ pub fn parse(file: &str, text: &str) -> Option<ExeProject> {
         frameworks: frameworks.split(';').map(str::trim).filter(|f| !f.is_empty()).map(String::from).collect(),
         windows: is_true(property(&doc, "UseWindowsForms")) || is_true(property(&doc, "UseWPF")),
         classic,
+        x86: property(&doc, "PlatformTarget").is_some_and(|t| t.eq_ignore_ascii_case("x86")),
     })
 }
 
 /// Framework di destinazione di .NET Framework, come `net48` (REQ-364).
 pub fn is_net_framework(framework: &str) -> bool {
     framework.strip_prefix("net").is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Perché il progetto non si avvia con il debugger incluso, con il framework `framework` o il primo se vuoto (REQ-364,
+/// REQ-370); i motivi di `linux_block` valgono prima.
+pub fn debug_block(p: &ExeProject, framework: &str) -> Option<&'static str> {
+    let framework = if framework.is_empty() { p.frameworks.first().map_or("", String::as_str) } else { framework };
+    if p.classic || is_net_framework(framework) {
+        Some("Il debugger incluso non supporta .NET Framework: usa Avvia")
+    } else if p.x86 {
+        Some("Il debugger incluso funziona solo con app a 64 bit")
+    } else {
+        None
+    }
 }
 
 /// Perché su Linux il progetto non si avvia con il framework `framework`, o il primo se vuoto (REQ-363, REQ-364).

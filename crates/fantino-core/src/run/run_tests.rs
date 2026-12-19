@@ -38,7 +38,7 @@ fn recognizes_executable_projects() {
 /// REQ-363, REQ-364: cosa non parte su Linux.
 #[test]
 fn windows_only_apps_on_linux() {
-    let p = |frameworks: &[&str], windows, classic| ExeProject { name: "A".into(), file: "A.csproj".into(), frameworks: frameworks.iter().map(|s| s.to_string()).collect(), windows, classic };
+    let p = |frameworks: &[&str], windows, classic| ExeProject { name: "A".into(), file: "A.csproj".into(), frameworks: frameworks.iter().map(|s| s.to_string()).collect(), windows, classic, x86: false };
     assert_eq!(projects::linux_block(&p(&["net10.0"], false, false), ""), None);
     assert_eq!(projects::linux_block(&p(&["net10.0-windows"], false, false), ""), Some("Questa app funziona solo su Windows"));
     assert_eq!(projects::linux_block(&p(&["net10.0"], true, false), ""), Some("Questa app funziona solo su Windows"));

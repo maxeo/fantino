@@ -18,8 +18,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Primo argomento del Fantino avviato come guardiano, seguito dal numero del processo di Fantino e dal comando.
+/// Primo argomento del Fantino avviato come guardiano, seguito dal numero del processo di Fantino, da `INPUT` se il
+/// comando ha un ingresso e dal comando.
 const FLAG: &str = "--build-guard";
+/// Il comando legge dal canale che il guardiano riceve come `INPUT_FD`, per esempio il debugger (REQ-365).
+const INPUT: &str = "--input";
+const INPUT_FD: i32 = 3;
 /// Tempo lasciato ai processi del gruppo per fermarsi da soli.
 const GRACE: Duration = Duration::from_secs(2);
 /// Ogni quanto il guardiano controlla se ha ricevuto un segnale di arresto.
@@ -38,8 +42,13 @@ pub fn init() -> Option<i32> {
         return None;
     }
     let parent = args.next().and_then(|p| p.to_str().and_then(|p| p.parse().ok()));
-    let (Some(parent), Some(program)) = (parent, args.next()) else { return Some(2) };
-    Some(guard(parent, program, args.collect()))
+    let mut program = args.next();
+    let input = program.as_ref().is_some_and(|p| p == INPUT);
+    if input {
+        program = args.next();
+    }
+    let (Some(parent), Some(program)) = (parent, program) else { return Some(2) };
+    Some(guard(parent, program, args.collect(), input))
 }
 
 /// Lato di Fantino del canale con il guardiano. La scelta fra fine normale e arresto si fa una volta sola, qui: lo stato
@@ -68,11 +77,19 @@ impl Link {
 }
 
 /// Lo stdin del guardiano è un canale a due vie. Fantino chiude la scrittura per fermarlo e legge il codice del
-/// comando separatamente dall'output e dallo stato del guardiano.
-pub(super) fn wrap(c: &mut Command) -> io::Result<Arc<Link>> {
+/// comando separatamente dall'output e dallo stato del guardiano. Con `input` il comando legge da un canale a parte, di
+/// cui Fantino riceve il lato per scrivere.
+pub(super) fn wrap(c: &mut Command, input: bool) -> io::Result<(Arc<Link>, Option<UnixStream>)> {
     let (link, stdin) = UnixStream::pair()?;
     let mut g = Command::new(std::env::current_exe()?);
-    g.arg(FLAG).arg(std::process::id().to_string()).arg(c.get_program()).args(c.get_args());
+    g.arg(FLAG).arg(std::process::id().to_string());
+    let writer = if input {
+        g.arg(INPUT);
+        Some(pass_input(&mut g)?)
+    } else {
+        None
+    };
+    g.arg(c.get_program()).args(c.get_args());
     if let Some(dir) = c.get_current_dir() {
         g.current_dir(dir);
     }
@@ -84,7 +101,24 @@ pub(super) fn wrap(c: &mut Command) -> io::Result<Arc<Link>> {
     }
     g.stdin(std::os::fd::OwnedFd::from(stdin)).stdout(Stdio::piped()).stderr(Stdio::piped());
     *c = g;
-    Ok(Arc::new(Link::new(link)))
+    Ok((Arc::new(Link::new(link)), writer))
+}
+
+/// Il guardiano `g` riceve come `INPUT_FD` il lato per leggere di un canale nuovo; si restituisce il lato per scrivere.
+fn pass_input(g: &mut Command) -> io::Result<UnixStream> {
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    let (writer, reader) = UnixStream::pair()?;
+    let fd = reader.as_raw_fd();
+    // SAFETY: tra fork ed exec si chiamano solo dup2, fcntl e la lettura di errno, che non allocano. Il lato per leggere
+    // resta aperto nel comando finché il guardiano parte, poi si chiude con lui.
+    unsafe {
+        g.pre_exec(move || {
+            let _keep = &reader;
+            let ok = if fd == INPUT_FD { libc::fcntl(fd, libc::F_SETFD, 0) } else { libc::dup2(fd, INPUT_FD) };
+            if ok < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+        });
+    }
+    Ok(writer)
 }
 
 /// Numero del processo del comando, che il guardiano scrive appena lo avvia; niente se non è partito.
@@ -120,7 +154,7 @@ enum Event {
 }
 
 /// Il gruppo deve essere nostro prima di poterlo fermare.
-fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
+fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>, input: bool) -> i32 {
     // SAFETY: nessun puntatore. Il gestore del segnale scrive solo un valore atomico.
     unsafe {
         if libc::setpgid(0, 0) != 0
@@ -139,7 +173,14 @@ fn guard(parent: libc::pid_t, program: OsString, args: Vec<OsString>) -> i32 {
     let Ok(fd) = io::stdin().as_fd().try_clone_to_owned() else { return 1 };
     let mut link = UnixStream::from(fd);
     let mut c = Command::new(program);
-    c.args(args).stdin(Stdio::null());
+    c.args(args);
+    if input {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        // SAFETY: il canale dell'ingresso è stato messo qui da Fantino (`wrap`) e appartiene solo al guardiano.
+        c.stdin(unsafe { OwnedFd::from_raw_fd(INPUT_FD) });
+    } else {
+        c.stdin(Stdio::null());
+    }
     // Se il guardiano stesso viene ucciso, il comando non resta senza controllo.
     super::sys::die_with_parent(&mut c);
     let child = match c.spawn() {
@@ -344,7 +385,7 @@ fn normal_exit_and_external_sigterm() {
         };
         // SAFETY: nessun parametro.
         let parent = unsafe { libc::getppid() };
-        std::process::exit(guard(parent, "sh".into(), vec!["-c".into(), script.into()]));
+        std::process::exit(guard(parent, "sh".into(), vec!["-c".into(), script.into()], false));
     }
 
     for mode in ["exit", "late-stop", "term", "setsid"] {
@@ -381,6 +422,35 @@ fn normal_exit_and_external_sigterm() {
             assert_eq!(lines.next().unwrap().unwrap(), "vivo");
         }
     }
+}
+
+/// Con l'ingresso il comando legge ciò che Fantino scrive mentre lavora, fino alla chiusura del canale (il debugger).
+#[test]
+fn the_command_reads_the_input() {
+    use std::io::{BufRead, BufReader};
+    const MODE: &str = "FANTINO_GUARD_INPUT";
+    if std::env::var_os(MODE).is_some() {
+        // SAFETY: nessun parametro.
+        let parent = unsafe { libc::getppid() };
+        let script = "while read l; do echo \"letto $l\" >&2; done; echo fine >&2";
+        std::process::exit(guard(parent, "sh".into(), vec!["-c".into(), script.into()], true));
+    }
+    let (link, stdin) = UnixStream::pair().unwrap();
+    let link = Link::new(link);
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", "process::guard::the_command_reads_the_input"]).env(MODE, "1");
+    let mut writer = pass_input(&mut c).unwrap();
+    let mut child = c.stdin(std::os::fd::OwnedFd::from(stdin)).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    assert!(started(&link).is_some());
+    writer.write_all(b"uno\n").unwrap();
+    assert_eq!(lines.next().unwrap().unwrap(), "letto uno");
+    writer.write_all(b"due\n").unwrap();
+    assert_eq!(lines.next().unwrap().unwrap(), "letto due");
+    drop(writer);
+    assert_eq!(lines.next().unwrap().unwrap(), "fine");
+    assert_eq!(outcome(&link).unwrap().code(), Some(0));
+    assert_eq!(child.wait().unwrap().code(), Some(0));
 }
 
 /// La scelta fra fine normale e arresto si fa una volta sola: «Ferma» prima di accettare l'esito chiude lo stdin del

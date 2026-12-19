@@ -1,7 +1,7 @@
 //! App avviate da Fantino (REQ-342 - REQ-364): configurazioni, al massimo un'app per progetto (REQ-315), avviata come
 //! la compilazione, legata a Fantino e fermata con tutti i suoi processi (REQ-320, REQ-358). L'output resta per progetto
 //! (REQ-330) e va alla finestra a pacchetti (REQ-414). Un progetto si riconosce dal percorso con cui è aperto.
-use crate::App;
+use crate::{App, debugops};
 use fantino_core::{
     build::output::{ERROR, Lines, NORMAL, Output},
     process::{self, Cancel},
@@ -25,26 +25,30 @@ const BATCH_BYTES: usize = 256 * 1024;
 const STOP_WAIT: Duration = Duration::from_secs(5);
 
 /// Avvio registrato da «Avvia» prima della compilazione (`run_begin`), poi preso in carico da `run_start` (`taken`) e
-/// avviato quando `pid` non è zero. Da subito «Ferma» lo raggiunge.
-struct Running {
+/// avviato quando `pid` non è zero. Da subito «Ferma» lo raggiunge. Con il debugger `pid` è quello dell'app, `session`
+/// il canale con il debugger e `halt` il motivo per cui l'app è ferma nel debugger (REQ-367, REQ-369).
+pub(crate) struct Running {
     id: u64,
-    config: String,
-    pid: u32,
+    pub(crate) config: String,
+    pub(crate) pid: u32,
     cancel: Arc<Cancel>,
     taken: bool,
+    pub(crate) debug: bool,
+    pub(crate) session: Option<Arc<debugops::Session>>,
+    pub(crate) halt: Option<debugops::Halt>,
 }
 
 #[derive(Default)]
-struct Project {
-    output: Output,
+pub(crate) struct Project {
+    pub(crate) output: Output,
     /// Numero dell'avvio, unico in tutta la sessione: la finestra scarta i pacchetti e le fini di quelli precedenti,
     /// anche dopo la chiusura e la riapertura del progetto.
-    run: u64,
+    pub(crate) run: u64,
     /// Righe già mandate alla finestra.
     sent: usize,
     /// È iniziato un nuovo avvio: la finestra svuota il pannello (REQ-354).
     reset: bool,
-    app: Option<Running>,
+    pub(crate) app: Option<Running>,
 }
 
 pub struct Runs {
@@ -60,34 +64,36 @@ impl Runs {
         Runs { data, projects: Mutex::default(), last: AtomicU64::new(0) }
     }
 
-    fn project(&self, path: &Path) -> Arc<Mutex<Project>> {
+    pub(crate) fn project(&self, path: &Path) -> Arc<Mutex<Project>> {
         self.projects.lock().unwrap().entry(path.to_path_buf()).or_default().clone()
     }
 }
 
 #[derive(Clone, Serialize)]
-struct Batch {
+pub(crate) struct Batch {
     project: PathBuf,
-    run: u64,
+    pub(crate) run: u64,
     lines: Lines,
     reset: bool,
 }
 
-/// Fine dell'app: `failed` se non è riuscita a partire (REQ-362), con il motivo.
+/// Fine dell'app: `failed` se non è riuscita a partire (REQ-362), con il motivo; `debugger` se il debugger si è chiuso
+/// mentre l'app era avviata (REQ-371).
 #[derive(Clone, Serialize)]
-struct Exit {
-    project: PathBuf,
-    run: u64,
-    config: String,
-    code: Option<i32>,
-    stopped: bool,
-    failed: Option<String>,
+pub(crate) struct Exit {
+    pub(crate) project: PathBuf,
+    pub(crate) run: u64,
+    pub(crate) config: String,
+    pub(crate) code: Option<i32>,
+    pub(crate) stopped: bool,
+    pub(crate) failed: Option<String>,
+    pub(crate) debugger: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
-struct Browser {
-    project: PathBuf,
-    url: String,
+pub(crate) struct Browser {
+    pub(crate) project: PathBuf,
+    pub(crate) url: String,
 }
 
 /// App del progetto, per la scheda e la barra di esecuzione.
@@ -95,22 +101,26 @@ struct Browser {
 pub struct AppInfo {
     config: String,
     pid: u32,
+    debug: bool,
 }
 
 /// Stato di un progetto per il pannello «Avvio», a pagine: `more` dice che ci sono altre righe.
 #[derive(Serialize)]
 pub struct Snapshot {
     app: Option<AppInfo>,
-    run: u64,
+    halt: Option<debugops::Halt>,
+    pub(crate) run: u64,
     lines: Lines,
     more: bool,
 }
 
-/// Esito di «Avvia»: senza `pid` l'avvio è stato fermato prima di partire; `run` è il numero dell'avvio.
+/// Esito di «Avvia»: senza `pid` l'avvio è stato fermato prima di partire, o con `debugger` il debugger non è partito
+/// (REQ-371); `run` è il numero dell'avvio.
 #[derive(Serialize)]
 pub struct Started {
     pid: Option<u32>,
-    run: u64,
+    pub(crate) run: u64,
+    debugger: Option<String>,
 }
 
 fn page(p: &Project, from: usize, project: Option<&Path>) -> Lines {
@@ -119,7 +129,7 @@ fn page(p: &Project, from: usize, project: Option<&Path>) -> Lines {
 }
 
 /// Manda alla finestra le righe che non ha ancora ricevuto, sotto il lucchetto, così i pacchetti arrivano in ordine.
-fn flush(handle: &AppHandle, path: &Path, p: &mut Project) {
+pub(crate) fn flush(handle: &AppHandle, path: &Path, p: &mut Project) {
     while p.sent < p.output.end() || p.reset {
         let lines = page(p, p.sent, Some(path));
         if !p.reset && lines.start == p.sent && lines.lines.is_empty() {
@@ -130,12 +140,20 @@ fn flush(handle: &AppHandle, path: &Path, p: &mut Project) {
     }
 }
 
+/// Configurazioni con, in `debugger`, se c'è il debugger incluso (REQ-371).
+#[derive(Serialize)]
+pub struct Found {
+    #[serde(flatten)]
+    configs: Configs,
+    debugger: bool,
+}
+
 /// Configurazioni del progetto aperto con il percorso `project` nella cartella `root`, con i file di progetto .NET
 /// `files` (REQ-342 - REQ-350).
 #[tauri::command(async)]
-pub fn run_configs(app: State<App>, runs: State<Runs>, project: PathBuf, root: PathBuf, files: Vec<String>) -> Result<Configs, String> {
+pub fn run_configs(app: State<App>, runs: State<Runs>, project: PathBuf, root: PathBuf, files: Vec<String>) -> Result<Found, String> {
     let root = app.known(&root)?;
-    Ok(run::load(&root, &files, &store::read(&runs.data, &project)))
+    Ok(Found { configs: run::load(&root, &files, &store::read(&runs.data, &project)), debugger: debugops::find().is_some() })
 }
 
 /// Salva le mie configurazioni e la scelta (REQ-322, REQ-350).
@@ -154,7 +172,7 @@ pub fn run_begin(runs: State<Runs>, project: PathBuf, config: String) -> Result<
         return Err(format!("{} è già avviata", r.config));
     }
     let id = runs.last.fetch_add(1, Ordering::SeqCst) + 1;
-    p.app = Some(Running { id, config, pid: 0, cancel: Arc::new(Cancel::default()), taken: false });
+    p.app = Some(Running { id, config, pid: 0, cancel: Arc::new(Cancel::default()), taken: false, debug: false, session: None, halt: None });
     Ok(id)
 }
 
@@ -168,24 +186,25 @@ pub fn run_release(runs: State<Runs>, project: PathBuf, id: u64) {
     }
 }
 
-/// «Avvia» dopo la compilazione (REQ-353, REQ-354): avvia l'avvio `id` registrato da `run_begin` e risponde quando
-/// l'app è partita, o senza `pid` se nel frattempo è stato fermato. `values`: i valori chiesti all'utente, solo per
-/// questo avvio (REQ-352); `time`: ora di avvio, scritta nella prima riga.
+/// «Avvia» e «Avvia con debugger» (`debug`) dopo la compilazione (REQ-353, REQ-354, REQ-365): avvia l'avvio `id`
+/// registrato da `run_begin` e risponde quando l'app è partita, o senza `pid` se nel frattempo è stato fermato.
+/// `values`: i valori chiesti all'utente, solo per questo avvio (REQ-352); `time`: ora di avvio, scritta nella prima riga.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-pub fn run_start(handle: AppHandle, app: State<App>, runs: State<Runs>, project: PathBuf, id: u64, root: PathBuf, config: Config, values: HashMap<String, String>, time: String) -> Result<Started, String> {
+pub fn run_start(handle: AppHandle, app: State<App>, runs: State<Runs>, project: PathBuf, id: u64, root: PathBuf, config: Config, values: HashMap<String, String>, time: String, debug: bool) -> Result<Started, String> {
     let root = app.known(&root)?;
     let state = runs.project(&project);
     let (cancel, run) = {
         let mut p = state.lock().unwrap();
         let Some(r) = p.app.as_mut().filter(|r| r.id == id && !r.taken) else {
-            return Ok(Started { pid: None, run: id });
+            return Ok(Started { pid: None, run: id, debugger: None });
         };
         if r.cancel.cancelled() {
             p.app = None;
-            return Ok(Started { pid: None, run: id });
+            return Ok(Started { pid: None, run: id, debugger: None });
         }
         r.taken = true;
+        r.debug = debug;
         let cancel = r.cancel.clone();
         // Un nuovo avvio svuota il pannello (REQ-354).
         let end = p.output.end();
@@ -205,7 +224,7 @@ pub fn run_start(handle: AppHandle, app: State<App>, runs: State<Runs>, project:
             p.output.push_styled(message.clone(), ERROR);
         }
         flush(&handle, &project, &mut p);
-        if cancel.cancelled() { Ok(Started { pid: None, run }) } else { Err(message) }
+        if cancel.cancelled() { Ok(Started { pid: None, run, debugger: None }) } else { Err(message) }
     };
     let exe = match projects::read(&root, &config.project) {
         Some(exe) => exe,
@@ -217,7 +236,12 @@ pub fn run_start(handle: AppHandle, app: State<App>, runs: State<Runs>, project:
     if cancel.cancelled() {
         return failed(String::new());
     }
-    let program = match start::resolve(&root, &runs.data, &config, &exe, &values, &cancel) {
+    // Il debugger si cerca a ogni avvio, accanto all'eseguibile di Fantino (REQ-365, REQ-371).
+    let debugger = match debug.then(debugops::find) {
+        Some(None) => return failed("Debugger non trovato: reinstalla Fantino".into()),
+        found => found.flatten(),
+    };
+    let program = match start::resolve(&root, &runs.data, &config, &exe, &values, &cancel, debug) {
         Ok(program) => program,
         Err(message) => return failed(message),
     };
@@ -226,26 +250,34 @@ pub fn run_start(handle: AppHandle, app: State<App>, runs: State<Runs>, project:
     }
     let (tx, rx) = mpsc::channel::<Result<Option<u32>, String>>();
     let thread_state = state.clone();
-    thread::spawn(move || watch(handle, project, thread_state, config, program, cancel, time, tx));
+    match debugger {
+        Some(debugger) => thread::spawn(move || debugops::watch(handle, project, thread_state, config, program, debugger, cancel, time, tx)),
+        None => thread::spawn(move || watch(handle, project, thread_state, config, program, cancel, time, tx)),
+    };
     match rx.recv() {
-        Ok(Ok(pid)) => Ok(Started { pid, run }),
+        Ok(Ok(pid)) => Ok(Started { pid, run, debugger: None }),
+        Ok(Err(message)) if debug => Ok(Started { pid: None, run, debugger: Some(message) }),
         Ok(Err(message)) => Err(message),
         Err(_) => Err("l'avvio si è interrotto".into()),
     }
 }
 
+/// Manda le righe nuove alla finestra ogni `BATCH` finché non si chiude il canale restituito.
+pub(crate) fn flusher(handle: &AppHandle, path: &Path, state: &Arc<Mutex<Project>>) -> (mpsc::Sender<()>, thread::JoinHandle<()>) {
+    let (done, wake) = mpsc::channel::<()>();
+    let (handle, path, state) = (handle.clone(), path.to_path_buf(), state.clone());
+    let sender = thread::spawn(move || {
+        while wake.recv_timeout(BATCH) == Err(mpsc::RecvTimeoutError::Timeout) {
+            flush(&handle, &path, &mut state.lock().unwrap());
+        }
+    });
+    (done, sender)
+}
+
 /// Fa partire l'app, raccoglie le righe e alla fine lo dice alla finestra (REQ-354, REQ-355, REQ-360, REQ-362).
 #[allow(clippy::too_many_arguments)]
 fn watch(handle: AppHandle, path: PathBuf, state: Arc<Mutex<Project>>, config: Config, program: start::Program, cancel: Arc<Cancel>, time: String, started: mpsc::Sender<Result<Option<u32>, String>>) {
-    let (done, wake) = mpsc::channel::<()>();
-    let sender = {
-        let (handle, path, state) = (handle.clone(), path.clone(), state.clone());
-        thread::spawn(move || {
-            while wake.recv_timeout(BATCH) == Err(mpsc::RecvTimeoutError::Timeout) {
-                flush(&handle, &path, &mut state.lock().unwrap());
-            }
-        })
-    };
+    let (done, sender) = flusher(&handle, &path, &state);
     let mut browser = config.browser;
     let mut first_error: Option<String> = None;
     let mut pid = None;
@@ -301,7 +333,7 @@ fn watch(handle: AppHandle, path: PathBuf, state: Arc<Mutex<Project>>, config: C
     // Se il programma non è partito, «Avvia» ha già avuto la risposta.
     if pid.is_some() {
         let run = p.run;
-        let _ = handle.emit("run-exit", Exit { project: path, run, config: config.name, code, stopped, failed });
+        let _ = handle.emit("run-exit", Exit { project: path, run, config: config.name, code, stopped, failed, debugger: None });
     }
 }
 
@@ -347,8 +379,9 @@ pub fn run_state(runs: State<Runs>, project: PathBuf, line: usize) -> Snapshot {
     let p = state.lock().unwrap();
     let lines = page(&p, line, None);
     let more = lines.start + lines.lines.len() < p.output.end();
-    let app = p.app.as_ref().filter(|r| r.taken).map(|r| AppInfo { config: r.config.clone(), pid: r.pid });
-    Snapshot { app, run: p.run, lines, more }
+    let app = p.app.as_ref().filter(|r| r.taken).map(|r| AppInfo { config: r.config.clone(), pid: r.pid, debug: r.debug });
+    let halt = p.app.as_ref().and_then(|r| r.halt.clone());
+    Snapshot { app, halt, run: p.run, lines, more }
 }
 
 /// Il progetto è stato chiuso: il suo output non serve più.

@@ -387,3 +387,23 @@ fn a_build_outside_the_job_does_not_start() {
     assert!(!marker.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_session_keeps_the_input_open() {
+    // Il comando legge l'ingresso finché resta aperto: si scrive dopo la partenza, poi si chiude (REQ-365).
+    let mut c = if cfg!(windows) { Command::new("findstr") } else { Command::new("cat") };
+    if cfg!(windows) {
+        c.arg("^");
+    }
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let cancel = Cancel::default();
+    let mut out = Vec::new();
+    let status = session(c, &cancel, |mut w| {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            w.write_all(b"b\na\n").unwrap();
+        });
+    }, |_| {}, |err, bytes| if !err { out.extend_from_slice(bytes) });
+    assert!(status.unwrap().success());
+    assert_eq!(String::from_utf8_lossy(&out).split_whitespace().collect::<Vec<_>>(), ["b", "a"]);
+}
