@@ -329,7 +329,7 @@ await launchApp({ repo: workshop, data, recent: [workshop, warehouse], out: base
   check("REQ-377 `leggi` oltre una junction è rifiutato", r.code === 1 && r.err.endsWith("porta fuori dal progetto"), JSON.stringify(r));
 
   // REQ-375: un comando o un parametro sconosciuto non si esegue.
-  let raw1 = await raw({ versione: "9.0.0", comando: "compila", argomenti: {} });
+  let raw1 = await raw({ versione: "9.0.0", comando: "pubblica", argomenti: {} });
   check("REQ-375 comando sconosciuto: versioni nel messaggio", !raw1.ok && /^Il Fantino aperto \(versione .+\) non è compatibile con questo comando \(versione 9\.0\.0\): chiudilo e riaprilo$/.test(raw1.testo), JSON.stringify(raw1));
   raw1 = await raw({ versione: "9.0.0", comando: "apri", argomenti: { file: join(workshop, "src", "Righe.cs"), futuro: 1 } });
   check("REQ-375 parametro sconosciuto: il comando non si esegue", !raw1.ok && raw1.testo.includes("non è compatibile") && (await js("tab()")) === "Ordini.cs", JSON.stringify(raw1));
@@ -339,7 +339,7 @@ await launchApp({ repo: workshop, data, recent: [workshop, warehouse], out: base
   mcp.notify("notifications/initialized");
   check("REQ-384 MCP: inizializzazione e versione", init.result?.protocolVersion === "2025-06-18" && init.result.serverInfo.name === "fantino");
   const list = await mcp.call("tools/list", {});
-  check("REQ-372 MCP: strumenti con i nomi dei comandi", list.result.tools.map((t) => t.name).join() === "apri,evidenzia,diff,cerca,stato,leggi,percorso");
+  check("REQ-372 MCP: strumenti con i nomi dei comandi", list.result.tools.map((t) => t.name).join() === "apri,evidenzia,diff,cerca,stato,leggi,percorso,compila,avvia,output");
   let t = await mcp.tool("apri", { file: "src/Righe.cs", riga: 1 });
   await until(`tab() === "Righe.cs"`);
   check("REQ-372 MCP: `apri` con un percorso relativo", t.isError === false && t.content[0].text === "Aperto src/Righe.cs:1", JSON.stringify(t));

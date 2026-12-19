@@ -22,6 +22,9 @@ export interface Snapshot { running: boolean; build: number; lines: Lines; diagn
 export interface Batch { project: string; build: number; lines: Lines; diagnostics: Diagnostic[]; from: number; reset: boolean }
 /** Collegamento in una riga dell'output, in unità UTF-16: un sito o un file del progetto con la posizione. */
 export interface Span { from: number; to: number; url: string | null; path: string | null; line: number | null; column: number | null }
+/** Errori e avvisi dell'ultima compilazione per gli agenti (REQ-399): tutti gli errori, i primi 200 avvisi, i totali e
+ * le loro righe in `testo`. */
+export interface Problems { errori: unknown[]; avvisi: unknown[]; totale_errori: number; totale_avvisi: number; testo: string }
 export type BuildError = { kind: "noSdk" } | { kind: "globalJson"; version: string; details: string } | { kind: "failed"; message: string };
 
 // Un progetto si riconosce dal percorso con cui è aperto (`project`); `root` è la sua cartella, per i file.
@@ -30,5 +33,6 @@ export const buildRun = (project: string, root: string, target: string, time: st
 export const buildStop = (project: string, id: number) => invoke<void>("build_stop", { project, id });
 export const buildClear = (project: string) => invoke<void>("build_clear", { project });
 export const buildState = (project: string, line: number, from: number) => invoke<Snapshot>("build_state", { project, line, from });
+export const buildProblems = (project: string) => invoke<Problems>("build_problems", { project });
 export const buildForget = (project: string) => invoke<void>("build_forget", { project });
 export const buildLinks = (root: string, lines: string[]) => invoke<Span[][]>("build_links", { root, lines });

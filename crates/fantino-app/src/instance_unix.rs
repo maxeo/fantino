@@ -104,7 +104,7 @@ pub fn send(name: &Name, message: &[u8]) -> io::Result<()> {
 }
 
 /// Manda una richiesta di un agente e ne legge la risposta, solo se chi ascolta è un Fantino dello stesso utente (REQ-374).
-pub fn exchange(name: &Name, request: &[u8], cancel: &super::Cancel) -> Asked {
+pub fn exchange(name: &Name, request: &[u8], wait: Duration, cancel: &super::Cancel) -> Asked {
     let s = match peer::connect(name) {
         Ok(s) => s,
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Asked::OtherUser,
@@ -115,7 +115,7 @@ pub fn exchange(name: &Name, request: &[u8], cancel: &super::Cancel) -> Asked {
             let _ = other.shutdown(std::net::Shutdown::Both);
         }));
     }
-    let mut t = Timed { s, at: Instant::now() + super::CLIENT_WAIT, _ticket: None };
+    let mut t = Timed { s, at: Instant::now() + wait, _ticket: None };
     if let Err(e) = t.write_all(request) {
         return if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) { Asked::Late } else { Asked::Old };
     }

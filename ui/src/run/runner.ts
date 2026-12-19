@@ -3,7 +3,7 @@
 // browser per le app web, conferme e app ferma nel debugger. Come la compilazione, un'app appartiene al progetto aperto con un certo percorso.
 import { listen } from "@tauri-apps/api/event";
 import { type Repo, el, fullPath, openUrl, span } from "../api";
-import { building, build, buildChanged, holdBuild, openLink, runItems, setAppHooks } from "../build/runner";
+import { type Built, building, buildChanged, compileFor, holdBuild, openLink, runItems, setAppHooks } from "../build/runner";
 import { confirm } from "../dialogs/confirm";
 import type { Files } from "../files/session";
 import { buildAlert, showAlert } from "../git/alert";
@@ -11,6 +11,7 @@ import type { MenuItem } from "../menu/context";
 import { NUGET_BUSY, nugetBusy } from "../nuget/ops";
 import type { Tabs } from "../projects/tabs";
 import { type Batch, type Browser, type Configs, type Entry, type Exit, type HaltEvent, plain, runBegin, runConfigs, runContinue, runForget, runRelease, runSave, runStart, runStop } from "./api";
+export type { Entry } from "./api";
 import { askValues } from "./ask";
 import { editConfigs } from "./configs";
 import { markLine } from "./halt";
@@ -28,7 +29,11 @@ export interface RunEvents {
 /** Avvio chiesto: prima si compila (`build`), poi parte il programma (`start`) e resta avviato (`running`). `run`: il
  * numero dell'avvio, unico nella sessione, registrato nel programma prima della compilazione; `stopped`: «Ferma» è
  * arrivato prima della partenza; `debug`: con il debugger (REQ-365). */
-interface Launch { name: string; config: string; stage: "build" | "start" | "running"; debug: boolean; run?: number; stopped?: boolean }
+interface Launch { name: string; config: string; stage: "build" | "start" | "running"; debug: boolean; run?: number; stopped?: boolean; pid?: number }
+
+/** Esito di un avvio per gli agenti (REQ-401): `pid` se l'app è partita, `built` l'esito della compilazione, `reason`
+ * perché non è partita, `stopped` se l'ha fermato «Ferma». */
+export interface Launched { pid?: number; built?: Built; reason?: string; stopped?: boolean }
 
 const NOT_NET = "Il progetto non contiene progetti .NET";
 const NONE = "Nessun progetto da avviare: crea una configurazione";
@@ -218,7 +223,7 @@ async function prepare(project: string, name: string, entry: Entry): Promise<Rec
 async function launch(debug = false): Promise<void> {
   const r = on.repo();
   if (!r || launchBlock(debug)) return;
-  const { path: project, root, name } = r.project;
+  const { path: project, name } = r.project;
   const entry = chosen(project)!;
   // Dalla conferma e dalla richiesta dei valori fino alla registrazione dell'avvio, che conta già come compilazione, non
   // partono controlli NuGet: uno partito nel frattempo impedirebbe di riavviare dopo aver fermato l'app (REQ-434).
@@ -234,36 +239,99 @@ async function launch(debug = false): Promise<void> {
   } finally {
     release();
   }
+  await go(r, me, entry, values);
+}
+
+/** Compila e avvia l'avvio `me`, già registrato (REQ-353, REQ-365); `agent`: chiesto da un agente (REQ-401). */
+async function go(r: Repo, me: Launch, entry: Entry, values: Record<string, string>, agent = false): Promise<Launched> {
+  const { path: project, root, name } = r.project;
   try {
     // Registrato prima di compilare: «Ferma», «Compila» o la chiusura del progetto lo annullano anche prima che parta.
     me.run = await runBegin(project, entry.name);
-    if (me.stopped || launches.get(project) !== me) return;
+    if (me.stopped || launches.get(project) !== me) return { stopped: true };
     // Il framework si sceglie una volta sola, dopo il salvataggio: la compilazione e l'avvio usano lo stesso.
-    const framework = await build(r, fullPath(root, entry.project), entry.framework);
-    if (framework === undefined || launches.get(project) !== me) return;
-    if (me.stopped) return say(project, name, `${entry.name} fermata`);
+    const built = await compileFor(r, fullPath(root, entry.project), entry.framework, agent);
+    const framework = built.framework;
+    if (framework === undefined || launches.get(project) !== me) return { built, stopped: me.stopped || built.stopped };
+    if (me.stopped) return (say(project, name, `${entry.name} fermata`), { stopped: true });
     me.stage = "start";
     buildChanged();
-    const started = await runStart(project, me.run, root, { ...plain(entry), framework }, values, new Date().toLocaleTimeString("it-IT"), debug);
-    if (launches.get(project) !== me) return;
+    const started = await runStart(project, me.run, root, { ...plain(entry), framework }, values, new Date().toLocaleTimeString("it-IT"), me.debug);
+    // Un'app che termina subito è già uscita dall'elenco: è partita lo stesso.
+    if (launches.get(project) !== me) return started.pid !== null ? { pid: started.pid } : { stopped: true };
     if (started.debugger !== null) {
       // Il debugger non è partito o non ha avviato l'app (REQ-371).
       showAlert(buildAlert(project), { title: `Avvio con debugger non riuscito: ${started.debugger}` });
       say(project, name, `${entry.name} non avviata: ${started.debugger}`);
       if (on.repo()?.project.path === project) panel.show(false);
-      return;
+      return { reason: `Avvio con debugger non riuscito: ${started.debugger}` };
     }
-    if (started.pid === null) return say(project, name, `${entry.name} fermata`);
+    if (started.pid === null) return (say(project, name, `${entry.name} fermata`), { stopped: true });
     me.stage = "running";
+    me.pid = started.pid;
     if (on.repo()?.project.path === project) panel.show(false);
+    return { pid: started.pid };
   } catch (e) {
     say(project, name, `${entry.name} non avviata: ${e}`);
     if (on.repo()?.project.path === project) panel.show(false);
+    return { reason: `${entry.name} non avviata: ${e}` };
   } finally {
     if (me.stage !== "running" && me.run !== undefined) void runRelease(project, me.run).catch(() => {});
     if (launches.get(project) === me && me.stage !== "running") launches.delete(project);
     buildChanged();
   }
+}
+
+/** Configurazioni del progetto `r`, anche non attivo, lette ora (REQ-401); niente senza progetti .NET. */
+export async function configsOf(r: Repo): Promise<Configs | undefined> {
+  const files = projectFiles(r);
+  const c = files.length ? await runConfigs(r.project.path, r.project.root, files).catch(() => undefined) : undefined;
+  if (c) configs.set(r.project.path, c);
+  return c;
+}
+
+/** App del progetto, avviata o in avvio: `stage` dice a che punto è. */
+export function appOf(project: string): { config: string; pid?: number; stage: Launch["stage"] } | undefined {
+  const l = launches.get(project);
+  return l && { config: l.config, pid: l.pid, stage: l.stage };
+}
+
+/** Perché ora un agente non può avviare `entry` nel progetto `r`, senza fermare nulla (REQ-400, REQ-401, REQ-434). */
+export function agentBlock(r: Repo, entry: Entry, debug: boolean): string | undefined {
+  const { path: project, name } = r.project;
+  const l = launches.get(project);
+  if (building(project) || l?.stage === "build") return `È in corso una compilazione nel progetto ${name}`;
+  if (nugetBusy(project)) return NUGET_BUSY;
+  if (l?.stage === "running") return `${l.config} è aperto (PID ${l.pid}): chiudilo e riprova`;
+  if (l) return `È in corso l'avvio di ${l.config} nel progetto ${name}`;
+  if (entry.blocked || !debug) return entry.blocked ?? undefined;
+  return entry.debug_blocked ?? (configs.get(project)?.debugger ? undefined : NO_DEBUGGER);
+}
+
+/** «Avvia» chiesto da un agente (REQ-401, REQ-402): i valori li scrive l'utente, con Fantino in primo piano (`front`);
+ * poi si ricontrolla, anche con `check` (REQ-400), e si compila e avvia. */
+export async function agentLaunch(r: Repo, entry: Entry, debug: boolean, front: () => void, check: () => Promise<string | undefined>): Promise<Launched> {
+  const { path: project, name } = r.project;
+  const release = holdBuild(project);
+  let me: Launch;
+  let values: Record<string, string> | undefined = {};
+  try {
+    const asked = entry.vars.filter((v) => v.ask).map((v) => v.name);
+    if (asked.length) {
+      front();
+      values = await askValues(entry.name, asked);
+      if (!values) return { reason: "Avvio annullato dall'utente" };
+      const late = await check();
+      if (late) return { reason: late };
+    }
+    const why = agentBlock(r, entry, debug);
+    if (why) return { reason: why };
+    me = { name, config: entry.name, stage: "build", debug };
+    launches.set(project, me);
+  } finally {
+    release();
+  }
+  return go(r, me, entry, values, true);
 }
 
 /** L'app è terminata, da sola o con «Ferma» (REQ-358, REQ-360, REQ-362). */

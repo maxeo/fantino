@@ -2,8 +2,9 @@
 //! l'output tenuto per progetto (REQ-330, REQ-338) e mandato alla finestra a pacchetti, per non intasarla (REQ-413).
 //! Un progetto si riconosce dal percorso con cui è aperto, la soluzione o la cartella: due soluzioni nella stessa
 //! cartella sono due progetti. La cartella serve solo a trovare i file.
-use crate::{App, nugetops::{Nugets, Work}};
+use crate::{App, agentrun::Tail, nugetops::{Nugets, Work}};
 use fantino_core::{
+    agents::outcome::{Problems, problems},
     build::{self, BuildError, Outcome, diagnostic::Diagnostic, links::{self, Span}, output::{Lines, Output}},
     process::Cancel,
     run::{projects, start},
@@ -51,6 +52,8 @@ struct Project {
     /// È iniziata una nuova compilazione: la finestra svuota elenco e output.
     reset: bool,
     finished: bool,
+    /// Esito dell'ultima compilazione finita, per `output` degli agenti (REQ-403).
+    last: Option<Finished>,
 }
 
 #[derive(Default)]
@@ -150,7 +153,10 @@ pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, nuge
     let mut p = state.lock().unwrap();
     p.running = None;
     flush(&handle, &project, &mut p);
-    if result.is_ok() { p.finished = true; }
+    if let Ok(f) = &result {
+        p.finished = true;
+        p.last = Some(f.clone());
+    }
     result
 }
 
@@ -235,6 +241,31 @@ pub fn build_state(builds: State<Builds>, project: PathBuf, line: usize, from: u
     let (lines, diagnostics) = page(&p, line, from, None);
     let more = lines.start + lines.lines.len() < p.output.end() || from + diagnostics.len() < p.diagnostics.len();
     Snapshot { running: p.running.is_some(), build: p.build, lines, diagnostics, from, more, finished: p.finished }
+}
+
+/// Errori e avvisi dell'ultima compilazione del progetto, per la risposta di `compila` e `avvia` (REQ-399).
+#[tauri::command]
+pub fn build_problems(builds: State<Builds>, project: PathBuf) -> Problems {
+    let state = builds.projects.lock().unwrap().get(&project).cloned();
+    state.map_or_else(|| problems(&[]), |s| problems(&s.lock().unwrap().diagnostics))
+}
+
+/// Ultime `n` righe del pannello «Compilazione» e stato, per `output` (REQ-403), senza cambiare nulla.
+pub(crate) fn tail(builds: &Builds, project: &Path, n: usize) -> Tail {
+    let Some(state) = builds.projects.lock().unwrap().get(project).cloned() else { return Tail::new("nessuna", "Nessuna compilazione") };
+    let p = state.lock().unwrap();
+    let mut tail = match &p.last {
+        _ if p.running.is_some() => Tail::new("in_corso", "Compilazione in corso"),
+        None => Tail::new("nessuna", "Nessuna compilazione"),
+        Some(f) if f.outcome.stopped => Tail::new("fermata", "Compilazione fermata"),
+        Some(f) => {
+            let (e, w) = (f.outcome.errors, f.outcome.warnings);
+            let counts = format!("{e} {}, {w} {}", if e == 1 { "errore" } else { "errori" }, if w == 1 { "avviso" } else { "avvisi" });
+            if f.outcome.ok { Tail::new("riuscita", &format!("Compilazione riuscita: {counts}")) } else { Tail::new("non_riuscita", &format!("Compilazione non riuscita: {counts}")) }
+        }
+    };
+    tail.lines(&p.output, n);
+    tail
 }
 
 /// Il progetto è stato chiuso: il suo output non serve più.

@@ -24,12 +24,10 @@ mod channel;
 const PATIENCE: Duration = Duration::from_secs(3);
 /// Tempo per ricevere il testo di una richiesta di un agente, dopo l'intestazione.
 const BODY: Duration = Duration::from_secs(30);
-/// Tempo massimo per la risposta dell'interfaccia, che può aspettare una conferma dell'utente (REQ-104).
-pub(crate) const ANSWER: Duration = Duration::from_secs(600);
 /// Tempo per scrivere la risposta a chi l'ha chiesta.
 const REPLY: Duration = Duration::from_secs(30);
-/// Chi manda un comando aspetta la risposta al massimo per questo tempo.
-pub(crate) const CLIENT_WAIT: Duration = Duration::from_secs(660);
+/// Chi manda un comando aspetta la risposta al massimo per il tempo dell'interfaccia (`args::answer_time`) più questo.
+const CLIENT_MARGIN: Duration = Duration::from_secs(60);
 /// Collegamenti che stanno ancora mandando la richiesta, al massimo: oltre, chi manda un comando riceve subito
 /// «Fantino è occupato». Il posto si libera appena la richiesta è letta, prima di aspettare l'interfaccia.
 const MAX_CONNECTIONS: usize = 8;
@@ -207,7 +205,8 @@ fn receive(mut stream: impl Conn, tx: &mpsc::Sender<Message>, crowded: bool) {
                 Err(e) => e,
                 Ok(()) => {
                     let (rtx, rrx) = mpsc::channel();
-                    let until = Instant::now() + ANSWER;
+                    // Tempo massimo per la risposta dell'interfaccia: più lungo per `compila` e `avvia`.
+                    let until = Instant::now() + args::answer_time(&r.comando);
                     let alive = Arc::new(AtomicBool::new(true));
                     let _ = tx.send(Message::Agent(r, rtx, until, alive.clone()));
                     // Alla scadenza il comando esce dalla coda dell'interfaccia; se chi aspetta chiude, anche prima.
@@ -273,7 +272,8 @@ pub fn ask(data: &Path, request: &Request, cancel: &Cancel) -> Asked {
     if cancel.cancelled() {
         return Asked::Cancelled;
     }
-    let asked = channel::exchange(&channel_name(data), &wire::encode_request(request), cancel);
+    let wait = args::answer_time(&request.comando) + CLIENT_MARGIN;
+    let asked = channel::exchange(&channel_name(data), &wire::encode_request(request), wait, cancel);
     cancel.disarm();
     if cancel.cancelled() { Asked::Cancelled } else { asked }
 }

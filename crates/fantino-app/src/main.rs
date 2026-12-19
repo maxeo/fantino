@@ -2,6 +2,7 @@
 
 mod agentcli;
 mod agentops;
+mod agentrun;
 mod askpass;
 mod browseops;
 mod browser;
@@ -393,12 +394,13 @@ fn main() {
             gitops::git_cancel, gitops::git_answer,
             entryops::entry_create, entryops::entry_relocate, entryops::entry_count, entryops::entry_remove,
             infoops::file_info, infoops::file_picture, infoops::file_stamp, infoops::open_with_default,
-            buildops::build_run, buildops::build_stop, buildops::build_clear, buildops::build_state, buildops::build_forget,
+            buildops::build_run, buildops::build_stop, buildops::build_clear, buildops::build_state, buildops::build_forget, buildops::build_problems,
             buildops::build_links, nugetops::nuget_read, nugetops::nuget_run, nugetops::nuget_cancel, nugetops::nuget_feeds,
             runops::run_configs, runops::run_save, runops::run_begin, runops::run_release, runops::run_start,
             runops::run_stop, runops::run_clear, runops::run_state, runops::run_forget, debugops::run_continue,
             agentops::agent_take, agentops::agent_answer, agentops::agent_front, agentops::agent_exe, agentops::agent_locate,
-            agentops::agent_check, agentops::agent_read, agentops::agent_search, agentops::agent_tour, agentops::agent_diff
+            agentops::agent_check, agentops::agent_read, agentops::agent_search, agentops::agent_tour, agentops::agent_diff,
+            agentrun::agent_project, agentrun::agent_holder, agentrun::agent_output
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

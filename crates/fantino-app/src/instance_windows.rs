@@ -346,7 +346,7 @@ fn open(name: &Name, access: u32) -> Result<Handle, u32> {
 }
 
 /// Manda una richiesta di un agente e ne legge la risposta, solo se la pipe è di un Fantino dello stesso utente (REQ-374).
-pub fn exchange(name: &Name, request: &[u8], cancel: &super::Cancel) -> Asked {
+pub fn exchange(name: &Name, request: &[u8], wait: Duration, cancel: &super::Cancel) -> Asked {
     let pipe = match open(name, GENERIC_READ | GENERIC_WRITE) {
         Ok(h) => h,
         // Una pipe solo in ingresso è di un Fantino che non conosce i comandi degli agenti.
@@ -363,7 +363,7 @@ pub fn exchange(name: &Name, request: &[u8], cancel: &super::Cancel) -> Asked {
     unsafe { AllowSetForegroundWindow(pid) };
     let mut pipe = Pipe(pipe);
     // Chi chiede non aspetta per sempre: alla scadenza letture e scritture si interrompono.
-    let watchdog = Watchdog::new(Instant::now() + super::CLIENT_WAIT);
+    let watchdog = Watchdog::new(Instant::now() + wait);
     cancel.arm(watchdog.trigger());
     if io::Write::write_all(&mut pipe, request).is_err() {
         return if watchdog.fired() { Asked::Late } else { Asked::Old };

@@ -9,7 +9,7 @@ import type { Files } from "../files/session";
 import { type Alert, buildAlert, clearAlert, showAlert } from "../git/alert";
 import type { MenuItem } from "../menu/context";
 import type { Tabs } from "../projects/tabs";
-import { type Batch, type BuildError, type Diagnostic, type Finished, buildForget, buildRun, buildStop } from "./api";
+import { type Batch, type BuildError, type Diagnostic, type Finished, type Problems, buildForget, buildProblems, buildRun, buildStop } from "./api";
 import "./build.css";
 import type { Link } from "./output";
 import { BuildPanel } from "./panel";
@@ -71,7 +71,7 @@ let timer = 0;
 
 /** Cosa compila «Compila» (REQ-333): la soluzione, o il progetto .NET della configurazione scelta, o l'unico della
  * cartella; altrimenti il motivo. */
-function target(r: Repo): { path?: string; why?: string } {
+export function target(r: Repo): { path?: string; why?: string } {
   if (/\.slnx?$/i.test(r.project.path)) return { path: r.project.path };
   const projects = r.files.filter((f) => /\.(cs|fs|vb)proj$/i.test(f));
   if (!projects.length) return { why: NOT_NET };
@@ -224,13 +224,22 @@ async function compile(): Promise<void> {
   }
 }
 
+/** Esito di `compileFor`: `framework` se è riuscita, vuoto per «Compila»; `finished` se è arrivata alla fine;
+ * `stopped` se l'ha fermata «Ferma»; `reason` perché non è partita; `problems` errori e avvisi per gli agenti. */
+export interface Built { framework?: string; finished?: Finished; stopped?: boolean; reason?: string; problems?: Problems }
+
+/** Come `compileFor`, con il solo framework compilato. */
+export const build = async (r: Repo, path: string, framework?: string): Promise<string | undefined> => (await compileFor(r, path, framework)).framework;
+
 /** Salva i file del progetto (REQ-317) e compila `path`: la soluzione, o il progetto .NET da avviare (REQ-353). Per
- * l'avvio `framework` è quello della configurazione, vuoto per il primo del progetto, scelto dopo il salvataggio. Se la
- * compilazione è riuscita dà il framework compilato, vuoto per «Compila»; altrimenti niente. */
-export async function build(r: Repo, path: string, framework?: string): Promise<string | undefined> {
+ * l'avvio `framework` è quello della configurazione, vuoto per il primo del progetto, scelto dopo il salvataggio.
+ * `agent`: chiesta da un agente, che lo vede nella prima riga e riceve errori e avvisi (REQ-399). */
+export async function compileFor(r: Repo, path: string, framework?: string, agent = false): Promise<Built> {
   const { root, name, path: project } = r.project;
   // REQ-434: mai durante un'operazione NuGet, anche per «Avvia».
-  if (running.has(project) || isClosing(project) || nugetBusy(project)) return undefined;
+  if (running.has(project)) return { reason: `${BUSY} nel progetto ${name}` };
+  if (isClosing(project)) return { reason: `Il progetto ${name} si sta chiudendo` };
+  if (nugetBusy(project)) return { reason: NUGET_BUSY };
   let end = () => {};
   const run: Run = { name, root, started: Date.now(), done: new Promise((ok) => (end = ok)), id: ++requests, stopped: false };
   running.set(project, run);
@@ -242,18 +251,21 @@ export async function build(r: Repo, path: string, framework?: string): Promise<
     // «Ferma» durante il salvataggio: la compilazione non parte.
     if (run.stopped) {
       say("Compilazione fermata");
-      return undefined;
+      return { stopped: true };
     }
     if (saved.failed.length) {
-      showAlert(buildAlert(project), { title: "Compilazione non avviata: alcuni file non sono stati salvati", items: saved.failed });
-      return undefined;
+      const title = "Compilazione non avviata: alcuni file non sono stati salvati";
+      showAlert(buildAlert(project), { title, items: saved.failed });
+      return { reason: `${title}: ${saved.failed.join(", ")}` };
     }
-    const f = await buildRun(project, root, path, new Date().toLocaleTimeString("it-IT"), run.id, framework);
+    const time = new Date().toLocaleTimeString("it-IT") + (agent ? " · chiesta da un agente" : "");
+    const f = await buildRun(project, root, path, time, run.id, framework);
     report(project, f, say);
-    return f.ok && !f.stopped ? f.framework : undefined;
+    // Errori e avvisi si leggono prima che un'altra compilazione possa partire nel progetto.
+    const problems = agent && !f.stopped ? await buildProblems(project).catch(() => undefined) : undefined;
+    return { framework: f.ok && !f.stopped ? f.framework : undefined, finished: f, stopped: f.stopped, problems };
   } catch (e) {
-    failed(project, e as BuildError, say);
-    return undefined;
+    return { reason: failed(project, e as BuildError, say) };
   } finally {
     running.delete(project);
     end();
@@ -273,13 +285,15 @@ function report(project: string, f: Finished, say: (text: string) => void): void
   if (alert) showAlert(buildAlert(project), alert);
 }
 
-/** La compilazione non è partita (REQ-312, REQ-313). */
-function failed(project: string, e: BuildError, say: (text: string) => void): void {
+/** La compilazione non è partita (REQ-312, REQ-313): il riquadro di avviso, e il motivo. */
+function failed(project: string, e: BuildError, say: (text: string) => void): string {
   const download = { label: "Scarica .NET SDK", run: () => void openUrl(DOWNLOAD).catch((x) => say(String(x))) };
   const key = buildAlert(project);
-  if (e?.kind === "noSdk") showAlert(key, { title: ".NET SDK non trovato: installalo per compilare e avviare", action: download });
-  else if (e?.kind === "globalJson") showAlert(key, { title: `La soluzione chiede il .NET SDK ${e.version} (global.json), che non è installato`, details: e.details, action: download });
-  else showAlert(key, { title: "Compilazione non avviata", text: e?.kind === "failed" ? e.message : String(e) });
+  const title = e?.kind === "noSdk" ? ".NET SDK non trovato: installalo per compilare e avviare"
+    : e?.kind === "globalJson" ? `La soluzione chiede il .NET SDK ${e.version} (global.json), che non è installato` : "Compilazione non avviata";
+  const text = e?.kind === "failed" ? e.message : e?.kind ? undefined : String(e);
+  showAlert(key, e?.kind === "noSdk" || e?.kind === "globalJson" ? { title, details: e.kind === "globalJson" ? e.details : undefined, action: download } : { title, text });
+  return text ? `${title}: ${text}` : title;
 }
 
 /** «Ferma» (REQ-339, REQ-358): la compilazione, anche durante il salvataggio e mentre la richiesta va al programma, o

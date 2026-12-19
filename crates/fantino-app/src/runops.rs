@@ -1,13 +1,14 @@
 //! App avviate da Fantino (REQ-342 - REQ-364): configurazioni, al massimo un'app per progetto (REQ-315), avviata come
 //! la compilazione, legata a Fantino e fermata con tutti i suoi processi (REQ-320, REQ-358). L'output resta per progetto
 //! (REQ-330) e va alla finestra a pacchetti (REQ-414). Un progetto si riconosce dal percorso con cui è aperto.
-use crate::{App, debugops};
+use crate::{App, agentrun::Tail, debugops};
 use fantino_core::{
     build::output::{ERROR, Lines, NORMAL, Output},
     process::{self, Cancel},
     run::{self, Config, Configs, projects, start, store},
 };
 use serde::Serialize;
+use serde_json::json;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -52,6 +53,16 @@ pub(crate) struct Project {
     /// Numero dell'ultimo cambio della pausa nel debugger, che cresce sempre: la finestra scarta gli eventi più vecchi
     /// dello stato che ha letto (REQ-367).
     pub(crate) halt_seq: u64,
+    /// Come è finito l'ultimo avvio, per `output` degli agenti (REQ-403).
+    pub(crate) ended: Option<Ended>,
+}
+
+/// Fine di un avvio: fermato, terminato con un codice o non partito con il motivo.
+#[derive(Clone, Default)]
+pub(crate) struct Ended {
+    pub(crate) code: Option<i32>,
+    pub(crate) stopped: bool,
+    pub(crate) failed: Option<String>,
 }
 
 pub struct Runs {
@@ -216,12 +227,14 @@ pub fn run_start(handle: AppHandle, app: State<App>, runs: State<Runs>, project:
         p.run = id;
         p.sent = end;
         p.reset = true;
+        p.ended = None;
         flush(&handle, &project, &mut p);
         (cancel, id)
     };
     let failed = |message: String| {
         let mut p = state.lock().unwrap();
         p.app = None;
+        p.ended = Some(Ended { stopped: cancel.cancelled(), failed: (!cancel.cancelled()).then(|| message.clone()), ..Ended::default() });
         if cancel.cancelled() {
             p.output.push("Processo fermato".into());
         } else {
@@ -332,6 +345,7 @@ fn watch(handle: AppHandle, path: PathBuf, state: Arc<Mutex<Project>>, config: C
     } else if let Some(message) = &failed {
         p.output.push_styled(message.clone(), ERROR);
     }
+    p.ended = Some(Ended { code, stopped, failed: failed.clone() });
     p.app = None;
     flush(&handle, &path, &mut p);
     // Se il programma non è partito, «Avvia» ha già avuto la risposta.
@@ -386,6 +400,27 @@ pub fn run_state(runs: State<Runs>, project: PathBuf, line: usize) -> Snapshot {
     let app = p.app.as_ref().filter(|r| r.taken).map(|r| AppInfo { config: r.config.clone(), pid: r.pid, debug: r.debug });
     let halt = p.app.as_ref().and_then(|r| r.halt.clone());
     Snapshot { app, halt, halt_seq: p.halt_seq, run: p.run, lines, more }
+}
+
+/// Ultime `n` righe del pannello «Avvio» e stato dell'app, per `output` (REQ-403), senza cambiare nulla.
+pub(crate) fn tail(runs: &Runs, project: &Path, n: usize) -> Tail {
+    let Some(state) = runs.projects.lock().unwrap().get(project).cloned() else { return Tail::new("nessuna", "Nessun avvio") };
+    let p = state.lock().unwrap();
+    let mut tail = match (&p.app, &p.ended) {
+        (Some(r), _) if r.taken && r.pid > 0 => match &r.halt {
+            Some(h) if h.exception => Tail::new("eccezione", &format!("{}: ferma per un'eccezione non gestita (PID {})\n{}", r.config, r.pid, h.title)).with(json!({ "pid": r.pid, "eccezione": h.title, "chiamate": h.stack })),
+            Some(h) => Tail::new("ferma", &format!("{} è ferma nel debugger (PID {}): {}", r.config, r.pid, h.title)).with(json!({ "pid": r.pid })),
+            None => Tail::new("in_corso", &format!("{} in corso (PID {})", r.config, r.pid)).with(json!({ "pid": r.pid })),
+        },
+        (Some(r), _) => Tail::new("in_avvio", &format!("Avvio di {} in corso", r.config)),
+        (None, Some(e)) if e.stopped => Tail::new("fermata", "App fermata"),
+        (None, Some(Ended { failed: Some(why), .. })) => Tail::new("non_avviata", &format!("App non avviata: {why}")).with(json!({ "motivo": why })),
+        (None, Some(Ended { code: Some(c), .. })) => Tail::new("terminata", &format!("App terminata con codice {c}")).with(json!({ "codice": c })),
+        (None, Some(_)) => Tail::new("terminata", "App terminata"),
+        (None, None) => Tail::new("nessuna", "Nessun avvio"),
+    };
+    tail.lines(&p.output, n);
+    tail
 }
 
 /// Il progetto è stato chiuso: il suo output non serve più.

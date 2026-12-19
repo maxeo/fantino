@@ -2,7 +2,7 @@
 //! protocollo DAP. Il debugger sta nello stesso job, o dietro lo stesso guardiano, della compilazione: «Ferma» e la fine
 //! improvvisa di Fantino fermano debugger e app insieme (REQ-320, REQ-358). Finché la sessione non dice che l'app è
 //! finita da sola, la fine del debugger ferma tutti i processi (REQ-371).
-use crate::runops::{Browser, Exit, Project, Runs, flush, flusher};
+use crate::runops::{Browser, Ended, Exit, Project, Runs, flush, flusher};
 use fantino_core::{
     build::output::{DEBUG, ERROR, NORMAL},
     process::{self, Cancel, Splitter, Watched},
@@ -90,9 +90,9 @@ impl Fate {
 /// un'eccezione non gestita.
 #[derive(Clone, Serialize)]
 pub struct Halt {
-    exception: bool,
-    title: String,
-    stack: Vec<String>,
+    pub(crate) exception: bool,
+    pub(crate) title: String,
+    pub(crate) stack: Vec<String>,
     #[serde(skip)]
     thread: i64,
 }
@@ -354,6 +354,10 @@ pub fn watch(handle: AppHandle, path: PathBuf, state: Arc<Mutex<Project>>, confi
     if p.app.as_ref().is_some_and(|r| r.halt.is_some()) {
         set_halt(&handle, &path, &mut p, &config.name, None);
     }
+    // Per `output` degli agenti (REQ-403): anche il debugger che si chiude conta come app non riuscita.
+    let closed = exit.debugger.as_ref().map(|d| format!("il debugger si è chiuso: {d}"));
+    let unstarted = (pid.is_none() && !stopped).then(|| format!("il debugger si è chiuso: {}", reason()));
+    p.ended = Some(Ended { code: exit.code, stopped, failed: exit.failed.clone().or(closed).or(unstarted) });
     p.app = None;
     flush(&handle, &path, &mut p);
     if pid.is_some() {

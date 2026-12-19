@@ -62,6 +62,15 @@ impl Output {
         self.dropped + self.lines.len()
     }
 
+    /// Righe ancora nel pannello.
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
     /// «Pulisci»: le righe mostrate spariscono; quelle che arrivano dopo si aggiungono.
     pub fn clear(&mut self) {
         self.dropped += self.lines.len();

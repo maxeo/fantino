@@ -1,6 +1,6 @@
 //! Server MCP di `fantino mcp` (REQ-384): JSON-RPC sul trasporto stdio, un messaggio per riga. Gli strumenti hanno i
 //! nomi e i parametri dei comandi (REQ-372); ogni chiamata diventa una richiesta sul canale locale.
-use super::args::{Diff, Highlight, Open, Read, Search, State, Stop, Tour};
+use super::args::{Build, Diff, Highlight, Launch, Open, Output, Read, Search, State, Stop, Tour};
 use super::wire::{Reply, Request, version};
 use crate::startup::absolute;
 use serde::de::DeserializeOwned;
@@ -43,6 +43,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 /// Strumenti, con descrizioni e parametri in italiano.
 pub fn tools() -> Value {
     let file = || string("Percorso del file, assoluto o relativo alla cartella da cui è partito il server");
+    let place = || string("Percorso che sceglie il progetto, assoluto o relativo; senza, la cartella da cui è partito il server");
     json!([
         tool("apri", "Apre un file in Fantino alla riga e alla colonna indicate e porta la finestra in primo piano. Non modifica il file.",
             json!({ "file": file(), "riga": integer("Riga da mostrare, da 1"), "colonna": integer("Colonna, da 1") }), &["file"]),
@@ -67,6 +68,18 @@ pub fn tools() -> Value {
                     "file": file(), "riga": integer("Prima riga della tappa"), "fine": integer("Ultima riga della tappa"), "nota": string("Nota della tappa, testo semplice"),
                 }, "required": ["file", "riga"], "additionalProperties": false } },
             }), &["titolo", "tappe"]),
+        tool("compila", "Compila, come «Compila» di Fantino, il progetto aperto in Fantino che contiene il percorso, senza cambiare il progetto attivo. Aspetta la fine e risponde con esito, durata, tutti gli errori e i primi 200 avvisi, ognuno con file, riga, colonna, codice, messaggio e progetto .NET.",
+            json!({ "percorso": place() }), &[]),
+        tool("avvia", "Compila e avvia una configurazione di un progetto aperto in Fantino, come «Avvia» o «Avvia con debugger». Risponde quando l'app è partita, con il PID, o con gli errori; non aspetta la fine dell'app. Non ferma app già aperte: in quel caso non fa nulla.",
+            json!({
+                "percorso": place(), "configurazione": string("Nome della configurazione da avviare; senza, quella scelta nel progetto"),
+                "debugger": boolean("Avvia con il debugger attaccato"),
+            }), &[]),
+        tool("output", "Ultime righe del pannello «Avvio» o, con compilazione, del pannello «Compilazione» di un progetto aperto, con lo stato dell'app o della compilazione. Non cambia nulla.",
+            json!({
+                "percorso": place(), "compilazione": boolean("Righe del pannello «Compilazione» invece di «Avvio»"),
+                "righe": { "type": "integer", "minimum": 1, "maximum": 5000, "description": "Quante righe, 200 se non indicato" },
+            }), &[]),
     ])
 }
 
@@ -91,6 +104,11 @@ impl Server {
         absolute(&self.cwd, Path::new(p)).to_string_lossy().into_owned()
     }
 
+    /// Percorso che sceglie il progetto; senza, la cartella del server (REQ-377).
+    fn place(&self, p: &str) -> String {
+        self.path(if p.is_empty() { "." } else { p })
+    }
+
     /// Richiesta sul canale per uno strumento, con i percorsi resi assoluti.
     pub fn request(&self, name: &str, args: &Value) -> Result<Request, String> {
         let argomenti = match name {
@@ -104,6 +122,9 @@ impl Server {
             }
             "stato" => value(&take::<State>(args)?),
             "leggi" => { let a: Read = take(args)?; value(&Read { file: self.path(&a.file), ..a }) }
+            "compila" => { let a: Build = take(args)?; value(&Build { percorso: self.place(&a.percorso) }) }
+            "avvia" => { let a: Launch = take(args)?; value(&Launch { percorso: self.place(&a.percorso), ..a }) }
+            "output" => { let a: Output = take(args)?; value(&Output { percorso: self.place(&a.percorso), ..a }) }
             "percorso" => {
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields)]
@@ -193,7 +214,7 @@ impl Server {
                     "protocolVersion": chosen,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": "fantino", "title": "Fantino", "version": version() },
-                    "instructions": "Strumenti per mostrare all'utente file, righe, differenze e percorsi a tappe in Fantino, cercare nel progetto e leggere ciò che l'utente ha aperto. Non modificano file e non fanno commit.",
+                    "instructions": "Strumenti per mostrare all'utente file, righe, differenze e percorsi a tappe in Fantino, cercare nel progetto, leggere ciò che l'utente ha aperto, compilare e avviare i progetti aperti e leggere il loro output. Non modificano file e non fanno commit.",
                 })
             }
             "ping" => json!({}),

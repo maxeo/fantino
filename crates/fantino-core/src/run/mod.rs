@@ -2,6 +2,7 @@
 //! eseguibili e dai loro `launchSettings.json`, configurazioni dell'utente salvate nei dati di Fantino, programma da
 //! avviare chiesto a MSBuild dopo la compilazione.
 pub mod debug;
+pub mod holders;
 pub mod launch;
 pub mod projects;
 pub mod start;

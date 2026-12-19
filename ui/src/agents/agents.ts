@@ -1,5 +1,6 @@
-// Comandi degli agenti (REQ-372 - REQ-398): arrivano dal canale locale e si eseguono uno alla volta, nell'ordine di
-// arrivo (REQ-380). Mostrano e leggono, non modificano nulla (REQ-378); ognuno si vede nella barra di stato (REQ-379).
+// Comandi degli agenti (REQ-372 - REQ-404): arrivano dal canale locale e si eseguono uno alla volta, nell'ordine di
+// arrivo (REQ-380). Mostrano, leggono, compilano e avviano, non modificano nulla (REQ-378); ognuno si vede nella barra
+// di stato (REQ-379).
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { EditorView } from "@codemirror/view";
@@ -10,10 +11,12 @@ import { type AgentSides, fileName } from "../files/tab";
 import type { SearchDialog } from "../search/dialog";
 import "./agents.css";
 import { mark, setupMarks } from "./mark";
+import { type Later, type Reply, Refused, done, failed, refuse } from "./reply";
+import { avvia, compila, output } from "./run";
 import { type Planned, paintTour, setupTour, startTour, tourState } from "./tour";
 export { forgetTour } from "./tour";
 
-export interface Reply { ok: boolean; testo: string; avviso?: string; dati?: unknown }
+export type { Reply } from "./reply";
 /** `scade_tra`: millisecondi prima della scadenza, da quando il comando è stato preso; `scade`: istante calcolato qui. */
 interface Pending { id: number; comando: string; argomenti: Record<string, unknown>; scade_tra: number; scade?: number }
 /** `real`: destinazione effettiva del percorso, dopo collegamenti e junction. */
@@ -35,11 +38,6 @@ export interface AgentHost {
 }
 
 let h: AgentHost;
-const done = (testo: string, dati?: unknown, avviso?: string): Reply => ({ ok: true, testo, dati, avviso });
-const failed = (testo: string): Reply => ({ ok: false, testo });
-/** Errore che diventa la risposta del comando. */
-class Refused extends Error {}
-const refuse = (text: string): never => { throw new Refused(text); };
 
 /** REQ-381: una conferma aspetta l'utente. Le finestre che informano soltanto non contano. */
 const waiting = () => document.body.inert || [...document.querySelectorAll("dialog.confirm[open]")].some((d) => !d.matches(".about, .connect"));
@@ -196,9 +194,12 @@ const SHOWS = new Set(["apri", "evidenzia", "diff", "percorso"]);
 const shows = (p: Pending) => SHOWS.has(p.comando) || (p.comando === "cerca" && !!p.argomenti.mostra);
 const WAITING = "Fantino sta aspettando una risposta dell'utente";
 
-async function run(p: Pending): Promise<Reply> {
+/** Comandi che avviano qualcosa: anche loro non partono mentre una conferma aspetta l'utente. */
+const STARTS = new Set(["compila", "avvia"]);
+
+async function run(p: Pending): Promise<Reply | Later> {
   const a = p.argomenti as never;
-  if (shows(p) && waiting()) return failed(WAITING);
+  if ((shows(p) || STARTS.has(p.comando)) && waiting()) return failed(WAITING);
   switch (p.comando) {
     case "apri": return apri(a);
     case "evidenzia": return evidenzia(a);
@@ -207,6 +208,9 @@ async function run(p: Pending): Promise<Reply> {
     case "stato": return stato();
     case "leggi": return leggi(a);
     case "percorso": return percorso(a);
+    case "compila": return compila(a, openPaths(), h.status);
+    case "avvia": return avvia(a, openPaths(), h.status, () => void invoke("agent_front"));
+    case "output": return output(a, openPaths(), h.status);
     default: return failed(`Comando sconosciuto: ${p.comando}`);
   }
 }
@@ -238,10 +242,13 @@ export async function setupAgents(host: AgentHost): Promise<void> {
   // quelli che arrivano mentre una conferma aspetta l'utente non restano in coda dietro di essa (REQ-381).
   const answer = (p: Pending, reply: Reply) => invoke("agent_answer", { id: p.id, reply }).catch(() => {});
   // Un comando scaduto mentre aspettava il suo turno non si esegue: chi l'ha mandato ha già avuto l'errore.
+  const fail = (e: unknown) => failed(e instanceof Refused ? e.message : `Errore: ${e}`);
   const exec = async (p: Pending) => {
     if (Date.now() >= (p.scade ?? 0)) return;
-    const reply = await run(p).catch((e) => failed(e instanceof Refused ? e.message : `Errore: ${e}`));
-    await answer(p, reply);
+    const reply = await run(p).catch(fail);
+    // `compila` e `avvia` sono partiti: rispondono alla fine, e intanto si va avanti con i comandi successivi.
+    if ("later" in reply) void reply.later.catch(fail).then((r) => answer(p, r));
+    else await answer(p, reply);
   };
   let chain: Promise<unknown> = Promise.resolve();
   const drain = async () => {

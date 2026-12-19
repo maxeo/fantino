@@ -55,7 +55,7 @@ fn exit_codes() {
 /// REQ-375: un comando o un parametro che il Fantino aperto non conosce non si esegue nemmeno in parte.
 #[test]
 fn unknown_commands_and_parameters_are_incompatible() {
-    let mut r = Request::new("compila", json!({}));
+    let mut r = Request::new("pubblica", json!({}));
     r.versione = "9.9.9".into();
     let e = check(&r).unwrap_err();
     assert!(e.testo.starts_with("Il Fantino aperto (versione ") && e.testo.ends_with("(versione 9.9.9): chiudilo e riaprilo"), "{}", e.testo);
@@ -138,6 +138,38 @@ fn command_line() {
     assert!(run(&["evidenzia", "a.cs", "0"]).is_err());
     assert!(run(&["leggi", "a.cs", "--da"]).unwrap_err().contains("vuole un valore"));
     assert!(run(&["percorso", "-"]).unwrap_err().contains("JSON del percorso non valido"));
+}
+
+/// REQ-377, REQ-399, REQ-401, REQ-403: `compila`, `avvia` e `output`, con la cartella corrente se manca il percorso.
+#[test]
+fn build_start_and_output_from_the_command_line() {
+    let here = root().to_string_lossy().into_owned();
+    let (r, _) = request(&["compila"]);
+    assert_eq!((r.comando.as_str(), r.argomenti.clone()), ("compila", json!({ "percorso": here })));
+    let (r, _) = request(&["compila", "Officina"]);
+    assert_eq!(r.argomenti["percorso"], root().join("Officina").to_string_lossy().as_ref());
+    let (r, _) = request(&["avvia", "--configurazione", "Officina.Console", "--debugger"]);
+    assert_eq!(r.argomenti, json!({ "percorso": here, "configurazione": "Officina.Console", "debugger": true }));
+    let (r, _) = request(&["avvia", "Officina"]);
+    assert_eq!((r.argomenti["configurazione"].is_null(), r.argomenti["debugger"].as_bool()), (true, Some(false)));
+    let (r, _) = request(&["output", "--compilazione", "--righe", "50"]);
+    assert_eq!(r.argomenti, json!({ "percorso": here, "compilazione": true, "righe": 50 }));
+    assert!(run(&["compila", "a", "b"]).unwrap_err().starts_with("Uso: fantino compila"));
+    assert!(run(&["compila", "--debugger"]).unwrap_err().contains("parametro sconosciuto --debugger"));
+    assert!(run(&["output", "--righe", "0"]).unwrap_err().contains("--righe non valido"));
+    assert!(run(&["avvia", "--configurazione"]).unwrap_err().contains("vuole un valore"));
+    assert!(matches!(run(&["avvia", "--help"]), Ok(Parsed::Help(h)) if h.contains("--configurazione")));
+    assert!(matches!(run(&[]), Ok(Parsed::Help(h)) if h.contains("compila") && h.contains("output")));
+    assert!(check(&Request::new("output", json!({ "percorso": here, "righe": 9000 }))).is_ok());
+    assert_eq!(check(&Request::new("output", json!({ "percorso": here, "righe": 0 }))).unwrap_err().code(), 2);
+    assert_eq!(check(&Request::new("avvia", json!({ "percorso": here, "configurazione": " " }))).unwrap_err().code(), 2);
+    assert!(check(&Request::new("compila", json!({ "percorso": here, "futuro": 1 }))).unwrap_err().testo.contains("non è compatibile"));
+    // REQ-376: non aprono Fantino; aspettano la fine della compilazione oltre i 10 minuti dei comandi che mostrano.
+    for c in ["compila", "avvia", "output"] {
+        assert!(!shows(&Request::new(c, json!({}))), "{c}");
+    }
+    assert!(super::args::answer_time("compila") > super::args::answer_time("apri"));
+    assert_eq!(super::args::answer_time("output"), super::args::answer_time("stato"));
 }
 
 /// REQ-393: righe scelte, file binari e file oltre 10 MB.

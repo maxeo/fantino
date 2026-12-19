@@ -2,13 +2,23 @@
 //! rende il comando incompatibile: il Fantino aperto non lo esegue nemmeno in parte (REQ-375).
 use super::wire::{Reply, Request, version};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::time::Duration;
 
-/// Comandi di questo blocco, nell'ordine dell'aiuto.
-pub const COMMANDS: [&str; 7] = ["apri", "evidenzia", "diff", "cerca", "stato", "leggi", "percorso"];
+/// Comandi per gli agenti, nell'ordine dell'aiuto.
+pub const COMMANDS: [&str; 10] = ["apri", "evidenzia", "diff", "cerca", "stato", "leggi", "percorso", "compila", "avvia", "output"];
 /// Un testo proposto o un file da leggere oltre questa dimensione si rifiuta (REQ-390).
 pub const MAX_TEXT: usize = 10 * 1024 * 1024;
 /// Tappe al massimo in un percorso (REQ-394).
 pub const MAX_STOPS: usize = 200;
+/// Righe di `output` se non indicate, e al massimo (REQ-403).
+pub const OUTPUT_LINES: u32 = 200;
+pub const MAX_OUTPUT_LINES: u32 = 5000;
+
+/// Tempo dell'interfaccia per rispondere: può aspettare una conferma dell'utente (REQ-104). `compila` e `avvia`
+/// aspettano la fine della compilazione e la risposta dell'utente ai valori da chiedere (REQ-399, REQ-402).
+pub fn answer_time(command: &str) -> Duration {
+    Duration::from_secs(if matches!(command, "compila" | "avvia") { 2 * 60 * 60 } else { 10 * 60 })
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,6 +101,31 @@ pub struct Tour {
     pub cartella: String,
 }
 
+/// `compila [<percorso>]` (REQ-399): il percorso, assoluto, sceglie il progetto (REQ-377).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Build {
+    pub percorso: String,
+}
+
+/// `avvia [<percorso>] [--configurazione <nome>] [--debugger]` (REQ-401).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Launch {
+    pub percorso: String,
+    pub configurazione: Option<String>,
+    pub debugger: bool,
+}
+
+/// `output [<percorso>] [--compilazione] [--righe <N>]` (REQ-403).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Output {
+    pub percorso: String,
+    pub compilazione: bool,
+    pub righe: Option<u32>,
+}
+
 /// Comandi che mostrano qualcosa: aprono Fantino se è chiuso (REQ-376) e aspettano l'utente se c'è una conferma (REQ-381).
 pub fn shows(r: &Request) -> bool {
     match r.comando.as_str() {
@@ -155,6 +190,21 @@ pub fn check(r: &Request) -> Result<(), Reply> {
         }
         "percorso" => {
             parse::<Tour>(r)?;
+        }
+        "compila" => {
+            parse::<Build>(r)?;
+        }
+        "avvia" => {
+            let a: Launch = parse(r)?;
+            if a.configurazione.as_deref().is_some_and(|c| c.trim().is_empty()) {
+                return Err(Reply::unreachable("avvia: manca il nome della configurazione"));
+            }
+        }
+        "output" => {
+            let a: Output = parse(r)?;
+            if a.righe == Some(0) {
+                return Err(Reply::unreachable("output: le righe sono almeno 1"));
+            }
         }
         _ => return Err(Reply::incompatible(version(), &r.versione)),
     }

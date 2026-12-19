@@ -1,10 +1,11 @@
-//! Comandi per gli agenti (REQ-372 - REQ-398): riga di comando, server MCP e parti che non dipendono dall'interfaccia.
+//! Comandi per gli agenti (REQ-372 - REQ-404): riga di comando, server MCP e parti che non dipendono dall'interfaccia.
 pub mod args;
 pub mod cli;
 pub mod confine;
 pub mod diff;
 pub mod find;
 pub mod mcp;
+pub mod outcome;
 pub mod peer;
 pub mod place;
 pub mod queue;

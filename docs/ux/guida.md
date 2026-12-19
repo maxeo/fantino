@@ -680,15 +680,16 @@ com'è: feed, credenziali e gestori delle credenziali. Non legge password e non 
 
 Un agente, per esempio un assistente di programmazione, può usare Fantino per mostrarti il codice: aprire un file a una
 riga, evidenziare delle righe con una nota, mostrare differenze e modifiche proposte, accompagnarti in un percorso a
-tappe, cercare nel progetto e leggere ciò che hai aperto. Gli agenti non modificano file, non cambiano il testo delle
-schede e non fanno commit.
+tappe, cercare nel progetto e leggere ciò che hai aperto. Può anche compilare e avviare i progetti che hai aperto e
+leggere i pannelli «Compilazione» e «Avvio». Gli agenti non modificano file, non cambiano il testo delle schede, non
+fanno commit e non fermano né chiudono nulla.
 
 ### Come si collega
 
 - «File > Collega un agente...» mostra il comando da dare all'agente, con il percorso completo di Fantino e `mcp`, e un
   esempio di configurazione MCP in JSON. «Copia» copia l'uno o l'altra negli appunti.
 - Con la configurazione MCP l'agente avvia `fantino mcp` e trova gli strumenti `apri`, `evidenzia`, `diff`, `cerca`,
-  `stato`, `leggi` e `percorso`, con descrizioni in italiano.
+  `stato`, `leggi`, `percorso`, `compila`, `avvia` e `output`, con descrizioni in italiano.
 - Gli stessi comandi funzionano dalla riga di comando, per esempio `fantino apri src/Ordini.cs:42`. `fantino --help`
   li elenca, `fantino <comando> --help` spiega i parametri, `fantino --versione` scrive la versione. Con `--json` la
   risposta è un oggetto JSON con gli stessi dati.
@@ -734,6 +735,36 @@ schede e non fanno commit.
   rispondono lo stesso.
 - I comandi valgono per i file dei progetti aperti o recenti. Il progetto di un file è quello che lo contiene, il più
   interno se sono uno dentro l'altro.
+
+### Compilare e avviare
+
+`compila`, `avvia` e `output` valgono solo per i progetti aperti nelle schede di Fantino e non cambiano il progetto
+attivo. Il progetto è quello che contiene il percorso indicato o, senza percorso, la cartella da cui parte il comando;
+per un progetto solo recente la risposta è «<progetto> non è aperto in Fantino».
+
+- `compila [<percorso>]`: compila come «Compila», salvando prima i file. Nel pannello «Compilazione» la prima riga
+  finisce con «chiesta da un agente» e nella barra di stato compare «Agente: compilazione avviata». Il comando aspetta
+  la fine e risponde con l'esito, la durata, tutti gli errori e i primi 200 avvisi, ciascuno come lo scrive MSBuild
+  (file, riga, colonna, codice, messaggio e progetto .NET). Con errori il codice di uscita è 1.
+- `avvia [<percorso>] [--configurazione <nome>] [--debugger]`: compila e avvia la configurazione indicata o quella
+  scelta nel progetto, come «Avvia» o «Avvia con debugger». Risponde appena l'app è partita, con il suo PID, oppure con
+  gli errori della compilazione; non aspetta la fine dell'app. Se la configurazione non esiste, la risposta elenca
+  quelle disponibili.
+- Se la configurazione ha valori da chiedere a ogni avvio, Fantino viene in primo piano e ti mostra la finestra «Valori
+  per ...»: i valori li scrivi tu, l'agente non li vede e non può darli. Con «Annulla» l'agente riceve «Avvio annullato
+  dall'utente».
+- Un'app già aperta non viene mai fermata: se è aperta l'app del progetto, o un programma della cartella di output dei
+  progetti da compilare aperto fuori da Fantino, `compila` e `avvia` non fanno nulla e rispondono, per esempio,
+  «Officina.exe è aperto (PID 4242): chiudilo e riprova». Fantino non ti chiede nulla: chiudi tu l'app, se vuoi.
+- `output [<percorso>] [--compilazione] [--righe <N>]`: le ultime righe del pannello «Avvio», o con `--compilazione` di
+  «Compilazione», 200 se non indichi il numero e al massimo 5000, con lo stato: in corso con il PID, ferma nel debugger
+  o per un'eccezione non gestita (con il testo dell'eccezione), terminata con il codice, fermata, non avviata; per la
+  compilazione in corso, riuscita, non riuscita o fermata. Non cambia nulla, salvo la barra di stato.
+- Puoi sempre fermare tu con «Ferma» una compilazione o un'app avviate da un agente: l'agente riceve «Fermato
+  dall'utente». Se è l'agente a interrompere la richiesta, la compilazione o l'avvio continuano in Fantino.
+- Se è in corso una compilazione o un'operazione NuGet nel progetto, o Fantino aspetta una tua risposta in una
+  conferma, `compila` e `avvia` rispondono subito con il motivo, per esempio «È in corso una compilazione nel progetto
+  Officina». Mentre una compilazione chiesta da un agente è in corso, gli altri comandi degli agenti funzionano.
 
 ### Il percorso a tappe
 

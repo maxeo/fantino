@@ -1,5 +1,5 @@
 //! Riga di comando dei comandi per gli agenti (REQ-382, REQ-383): `fantino <comando> [parametri] [--json]`.
-use super::args::{COMMANDS, Diff, Highlight, Open, Read, Search, Stop, Tour};
+use super::args::{Build, COMMANDS, Diff, Highlight, Launch, Open, Output, Read, Search, Stop, Tour};
 use super::place::split_position;
 use super::wire::Request;
 use crate::startup::absolute;
@@ -25,6 +25,9 @@ Comandi per gli agenti, verso il Fantino aperto:
   stato      Dice progetto, file, cursore e selezioni dell'utente
   leggi      Legge un file come lo vede l'utente
   percorso   Mostra un percorso a tappe nel codice
+  compila    Compila un progetto aperto e risponde con errori e avvisi
+  avvia      Compila e avvia una configurazione di un progetto aperto
+  output     Ultime righe dei pannelli «Avvio» e «Compilazione»
   mcp        Avvia il server MCP sullo standard input e output
 
 Gli agenti non modificano file e non fanno commit.
@@ -63,9 +66,20 @@ Un file più grande di 10 MB si legge solo indicando --da e --a.",
 Mostra un percorso a tappe. Il JSON ha un titolo e da 1 a 200 tappe, tutte nello stesso progetto:
   {\"titolo\": \"...\", \"tappe\": [{\"file\": \"src/Ordini.cs\", \"riga\": 10, \"fine\": 14, \"nota\": \"...\"}]}
 I file relativi valgono rispetto alla cartella corrente. - legge il JSON dallo standard input.",
+        "compila" => "Uso: fantino compila [<percorso>] [--json]
+Compila, come «Compila», il progetto aperto in Fantino che contiene il percorso (la cartella corrente se non
+indicato), senza cambiare il progetto attivo. Aspetta la fine e risponde con l'esito, la durata, tutti gli errori e
+i primi 200 avvisi. Se un programma della cartella di output è aperto non compila.",
+        "avvia" => "Uso: fantino avvia [<percorso>] [--configurazione <nome>] [--debugger] [--json]
+Compila e avvia, come «Avvia» o con --debugger come «Avvia con debugger», la configurazione indicata o quella
+scelta nel progetto aperto che contiene il percorso. Risponde quando l'app è partita, con il PID, o con gli errori.
+Se l'app è già aperta non fa nulla. I valori da chiedere a ogni avvio li scrive l'utente in Fantino.",
+        "output" => "Uso: fantino output [<percorso>] [--compilazione] [--righe <N>] [--json]
+Risponde con le ultime righe del pannello «Avvio» o, con --compilazione, del pannello «Compilazione» (200 se non
+indicato, al massimo 5000) e con lo stato dell'app o della compilazione. Non cambia nulla.",
         "mcp" => "Uso: fantino mcp
 Server MCP sullo standard input e output (trasporto stdio), con gli strumenti apri, evidenzia, diff, cerca,
-stato, leggi e percorso. Va avviato dall'agente.",
+stato, leggi, percorso, compila, avvia e output. Va avviato dall'agente.",
         _ => return None,
     })
 }
@@ -101,7 +115,7 @@ pub fn parse(argv: &[String], cwd: &Path, input: &mut dyn FnMut(&str) -> io::Res
     let mut json = false;
     let mut flags: Vec<(&str, Option<&str>)> = Vec::new();
     let mut plain: Vec<&str> = Vec::new();
-    const VALUES: [&str; 7] = ["--nota", "--rif", "--proposta", "--filtro", "--da", "--a", "--cartella"];
+    const VALUES: [&str; 9] = ["--nota", "--rif", "--proposta", "--filtro", "--da", "--a", "--cartella", "--configurazione", "--righe"];
     let mut i = 0;
     while i < rest.len() {
         let a = rest[i].as_str();
@@ -123,6 +137,8 @@ pub fn parse(argv: &[String], cwd: &Path, input: &mut dyn FnMut(&str) -> io::Res
         "diff" => &["--rif", "--proposta"],
         "cerca" => &["--regex", "--maiuscole", "--parola", "--filtro", "--fuori-indice", "--mostra", "--cartella"],
         "leggi" => &["--da", "--a"],
+        "avvia" => &["--configurazione", "--debugger"],
+        "output" => &["--compilazione", "--righe"],
         _ => &[],
     };
     if let Some((f, _)) = flags.iter().find(|(f, _)| !allowed.contains(f)) {
@@ -132,6 +148,8 @@ pub fn parse(argv: &[String], cwd: &Path, input: &mut dyn FnMut(&str) -> io::Res
     let has = |name: &str| flags.iter().any(|(f, _)| *f == name);
     let count = |n: usize, usage: &str| if plain.len() == n { Ok(()) } else { Err(format!("Uso: fantino {command} {usage}")) };
     let path = |p: &str| absolute(cwd, Path::new(p)).to_string_lossy().into_owned();
+    // Senza percorso vale la cartella da cui è lanciato il comando (REQ-377).
+    let place = |usage: &str| if plain.len() <= 1 { Ok(path(plain.first().copied().unwrap_or("."))) } else { Err(format!("Uso: fantino {command} {usage}")) };
     let argomenti = match command {
         "apri" => {
             count(1, "<file>[:<riga>[:<colonna>]]")?;
@@ -183,6 +201,17 @@ pub fn parse(argv: &[String], cwd: &Path, input: &mut dyn FnMut(&str) -> io::Res
             let text = input(&source).map_err(|e| format!("Impossibile leggere {}: {e}", plain[0]))?;
             args(tour(&text, cwd)?)
         }
+        "compila" => args(Build { percorso: place("[<percorso>]")? }),
+        "avvia" => args(Launch {
+            percorso: place("[<percorso>] [--configurazione <nome>] [--debugger]")?,
+            configurazione: flag("--configurazione").map(str::to_string),
+            debugger: has("--debugger"),
+        }),
+        "output" => args(Output {
+            percorso: place("[<percorso>] [--compilazione] [--righe <N>]")?,
+            compilazione: has("--compilazione"),
+            righe: flag("--righe").map(|v| v.parse::<u32>().ok().filter(|&n| n > 0).ok_or_else(|| format!("--righe non valido: {v}"))).transpose()?,
+        }),
         _ => return Err(format!("Comando sconosciuto: {command}")),
     };
     Ok(Parsed::Run { request: Request::new(command, argomenti), json })

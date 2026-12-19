@@ -48,7 +48,7 @@ fn lists_the_tools() {
     let r = ask(&mut s, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &mut never).unwrap();
     let tools = r["result"]["tools"].as_array().unwrap();
     let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["apri", "evidenzia", "diff", "cerca", "stato", "leggi", "percorso"]);
+    assert_eq!(names, ["apri", "evidenzia", "diff", "cerca", "stato", "leggi", "percorso", "compila", "avvia", "output"]);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object");
         assert!(!t["description"].as_str().unwrap().is_empty());
@@ -85,11 +85,32 @@ fn calls_become_requests() {
     // Parametri sbagliati: errore dello strumento, senza chiamare Fantino.
     let r = ask(&mut s, json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": { "name": "apri", "arguments": { "riga": 3 } } }), &mut never).unwrap();
     assert_eq!(r["result"]["isError"], true);
-    let r = ask(&mut s, json!({ "jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": { "name": "compila", "arguments": {} } }), &mut never).unwrap();
+    let r = ask(&mut s, json!({ "jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": { "name": "pubblica", "arguments": {} } }), &mut never).unwrap();
     assert_eq!(r["error"]["code"], -32602);
     // Un errore di Fantino è un esito dello strumento, non del protocollo.
     let r = ask(&mut s, json!({ "jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": { "name": "stato" } }), &mut |_| Reply::unreachable("Fantino non è aperto")).unwrap();
     assert_eq!((r["result"]["isError"].as_bool(), r["result"]["content"][0]["text"].as_str()), (Some(true), Some("Fantino non è aperto")));
+}
+
+/// REQ-372, REQ-377: `compila`, `avvia` e `output` con il percorso relativo al server, o la sua cartella se manca.
+#[test]
+fn build_start_and_output_tools() {
+    let mut s = ready();
+    let mut sent = Vec::new();
+    let mut call = |r: Request| {
+        sent.push(r);
+        Reply::done("ok", json!({}))
+    };
+    let here = cwd().to_string_lossy().into_owned();
+    for (id, name, args) in [(1, "compila", json!({})), (2, "avvia", json!({ "percorso": "src", "configurazione": "App", "debugger": true })), (3, "output", json!({ "compilazione": true, "righe": 10 }))] {
+        let r = ask(&mut s, json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": args } }), &mut call).unwrap();
+        assert_eq!(r["result"]["isError"], false, "{name}");
+    }
+    assert_eq!(sent[0].argomenti, json!({ "percorso": here }));
+    assert_eq!(sent[1].argomenti, json!({ "percorso": cwd().join("src").to_string_lossy(), "configurazione": "App", "debugger": true }));
+    assert_eq!(sent[2].argomenti, json!({ "percorso": here, "compilazione": true, "righe": 10 }));
+    let r = ask(&mut s, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "output", "arguments": { "righe": 0 } } }), &mut never).unwrap();
+    assert_eq!(r["result"]["isError"], true);
 }
 
 /// REQ-384: JSON-RPC 2.0 rispettato, strumenti solo dopo l'inizializzazione.
