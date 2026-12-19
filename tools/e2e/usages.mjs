@@ -167,13 +167,27 @@ await launchApp({ repo, out, data: join(process.env.FANTINO_DATA, "sample") }, a
   })()`);
   await until(`active() === "Use.cs" && line() === "5" && q(".cm-nav-target")?.textContent === "Once"`);
   assert.equal(await js(`rows()`), -1);
+  // Con WebKitGTK la pressione può arrivare solo come `mousedown`, sul nome sottolineato, con il rilascio su un altro
+  // elemento perché CodeMirror ridisegna le decorazioni, e senza `click`: il salto avviene lo stesso.
+  await open("Target.cs");
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...await point("Once", 5), modifiers: 2 });
+  await until(`q(".cm-nav-link")?.textContent === "Once"`);
+  await js(`(() => {
+    // Alla pressione la sottolineatura si toglie e lo span esce dal DOM: il rilascio va sulla riga.
+    const p = point("Once", 5), link = q(".cm-nav-link"), line = link.closest(".cm-line");
+    const init = { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: p.x, clientY: p.y };
+    link.dispatchEvent(new MouseEvent("mousedown", init));
+    if (link.isConnected) throw new Error("sottolineatura ancora presente dopo la pressione");
+    line.dispatchEvent(new MouseEvent("mouseup", init));
+  })()`);
+  await until(`active() === "Use.cs" && line() === "5" && q(".cm-nav-target")?.textContent === "Once"`);
   await open("Other.cs");
   await js(`q("#editor .cm-content").focus()`);
   await key("a", { ctrl: true });
   await type("namespace Sample;\nclass Other\n{\n    int Lonely;\n}\n");
   await mouse(await point("Lonely", 4), 2);
   await status("Nessun utilizzo di Lonely nel progetto");
-  console.log("OK un solo utilizzo con salto immediato, anche se la finestra perde il fuoco, e nessun utilizzo");
+  console.log("OK un solo utilizzo con salto immediato, anche se la finestra perde il fuoco o arriva solo il mousedown, e nessun utilizzo");
 
   // REQ-570: gli utilizzi si cercano anche nel testo non salvato. Le altre schede si salvano da sole al cambio di
   // scheda (REQ-94): il testo non salvato è quello della scheda attiva, nei 2 secondi prima del salvataggio.

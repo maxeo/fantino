@@ -332,21 +332,42 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     if (e.button === 3 || e.button === 4) e.preventDefault();
   }, true);
 
-  window.addEventListener("pointerdown", (e) => {
-    // Un clic nel testo annulla l'attesa (REQ-531). Scorrere o filtrare la tabella non ferma la ricerca degli utilizzi;
-    // un clic fuori dalla tabella la chiude, e con lei la ricerca.
+  /**
+   * Pressione del mouse: un clic nel testo annulla l'attesa (REQ-531), i tasti laterali vanno indietro e avanti, Ctrl+clic
+   * su un nome naviga (REQ-511). Si gestisce alla pressione, prima che CodeMirror sposti la selezione e ridisegni le
+   * decorazioni. Vero se la pressione è gestita qui.
+   */
+  const press = (e: MouseEvent): boolean => {
+    // Scorrere o filtrare la tabella non ferma la ricerca degli utilizzi; un clic fuori dalla tabella la chiude, e con
+    // lei la ricerca.
     if (viewAt(e.target)) cancel();
-    if (!root || document.body.inert) return;
+    if (!root || document.body.inert) return false;
     if ((e.button === 3 || e.button === 4) && !document.querySelector("dialog[open]")) {
       move(e.button === 3 ? -1 : 1);
     } else if (e.button === 0 && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
       const view = viewAt(e.target);
-      if (!view?.state.facet(source)) return;
+      if (!view?.state.facet(source)) return false;
       const name = mouseName(view, e);
-      if (!name) return;
+      if (!name) return false;
       hover(undefined);
       void go(view, name.from);
-    } else return;
+    } else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  };
+  // Di solito la pressione arriva come `pointerdown`, e allora il `mousedown` non arriva o non serve più. Con WebKitGTK
+  // può arrivare solo il `mousedown`: senza gestirlo, CodeMirror spostava la selezione, la sottolineatura spariva e il
+  // Ctrl+clic non navigava. Una pressione si gestisce una volta sola: il `mousedown` che arriva nello stesso compito di
+  // un `pointerdown` gestito è la stessa pressione.
+  let pressed = false;
+  window.addEventListener("pointerdown", (e) => {
+    pressed = press(e);
+    if (pressed) setTimeout(() => { pressed = false; });
+  }, true);
+  window.addEventListener("mousedown", (e) => {
+    if (!pressed) return void press(e);
+    pressed = false;
     e.preventDefault();
     e.stopPropagation();
   }, true);
