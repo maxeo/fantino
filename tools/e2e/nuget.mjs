@@ -184,7 +184,7 @@ try {
     check("REQ-444 icona «NuGet» sopra «Compilazione»", await js(`qs("#strip-nuget")?.nextElementSibling?.id === "strip-build" && qs("#strip-nuget").title === "NuGet"`));
     await js(`qs("#btn-menu").click()`);
     await js(`byText("#menubar button", "Visualizza").click()`);
-    check("REQ-444 «NuGet» in «Visualizza»", (await js(`names("#menu button span:first-child").join()`)).includes("Compilazione,NuGet"));
+    check("REQ-444 «NuGet» in «Visualizza»", (await js(`names("#menu button span:first-child").join()`)).includes("Compilazione,Avvio,NuGet"));
     await key("Escape");
     const opened = await js(`(() => { const t = performance.now(); qs("#strip-nuget").click(); return new Promise((ok) => { const f = () => pkg("Alfa") ? ok(performance.now() - t) : requestAnimationFrame(f); f(); }); })()`);
     check(`REQ-495 pacchetti diretti entro 0,5 s (${Math.round(opened)} ms)`, opened < 500);

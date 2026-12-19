@@ -133,10 +133,12 @@ export function sayFor(project: string, name: string): (text: string) => void {
   return (text) => on.status(on.repo()?.project.path === project ? text : `${name} - ${text}`);
 }
 
-/** Operazioni da interrompere prima di chiudere i progetti `projects`, o la finestra (REQ-443): la riga della conferma e
- * l'interruzione, che aspetta la fine. */
-export function nugetGuard(projects?: string[]): { title: string; stop: () => Promise<void> }[] {
+/** Operazioni da interrompere prima di chiudere i progetti `projects`, o la finestra (REQ-443): progetto, nome del
+ * progetto, riga della conferma e interruzione, che aspetta la fine. */
+export function nugetGuard(projects?: string[]): { project: string; name: string; title: string; stop: () => Promise<void> }[] {
   return [...running].filter(([p]) => !projects || projects.includes(p)).map(([p, op]) => ({
+    project: p,
+    name: op.project,
     title: `Nel progetto ${op.project} è in corso ${ARTICLE[op.name] ?? op.name}`,
     stop: async () => { cancelOp(p); await op.done; },
   }));

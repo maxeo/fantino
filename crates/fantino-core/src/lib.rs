@@ -20,6 +20,7 @@ pub mod pull;
 pub mod push;
 pub mod recent;
 pub mod repo;
+pub mod run;
 pub mod search;
 pub mod solution;
 pub mod startup;

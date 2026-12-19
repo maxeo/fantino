@@ -87,7 +87,7 @@ fn numbers(version: &str) -> (u64, u64, u64) {
 /// `dotnet` e la versione dell'SDK che vale nella cartella `dir`, almeno 8.0.200 (REQ-431).
 fn sdk(dir: &Path, cancel: &Cancel) -> Result<(PathBuf, (u64, u64, u64)), NugetError> {
     let exe = build::find_dotnet().ok_or(NugetError::NoSdk)?;
-    let version = build::sdk_version_until(&exe, dir, cancel).map_err(|e| match e {
+    let version = build::sdk_version(&exe, dir, cancel).map_err(|e| match e {
         _ if cancel.cancelled() => NugetError::Cancelled,
         BuildError::NoSdk => NugetError::NoSdk,
         BuildError::GlobalJson { version, details } => NugetError::GlobalJson { version, details },

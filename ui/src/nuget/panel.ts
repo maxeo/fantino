@@ -18,7 +18,6 @@ import { type Row, type Rows, rows } from "./model";
 import "./nuget.css";
 import { NUGET_BUSY, nextRequest, nugetBusy, nugetClosing, paintOps, phaseOf, runOp, sayFor, setupOps } from "./ops";
 
-export { closingNuget } from "./ops";
 export const NOT_NET = "Il progetto non contiene progetti .NET";
 const DOWNLOAD = "https://dotnet.microsoft.com/download";
 const ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="m8 1.6 5.8 3.2v6.4L8 14.4l-5.8-3.2V4.8zM2.2 4.8 8 8l5.8-3.2M8 8v6.4"/></svg>';

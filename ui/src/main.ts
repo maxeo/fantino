@@ -17,8 +17,9 @@ import { closeGuard } from "./git/ops";
 import { GitView } from "./git/view";
 import { HistoryPanel } from "./history/panel";
 import { setupSelection } from "./history/selection";
-import { buildChanged, forgetBuild, setupBuild } from "./build/runner";
-import { closingNuget, forgetNuget, nugetItems, setupNuget } from "./nuget/panel";
+import { buildChanged, closingRuns, forgetBuild, setupBuild } from "./build/runner";
+import { nugetItems, setupNuget } from "./nuget/panel";
+import { forgetRun, setupRun } from "./run/runner";
 import { setupKeys } from "./keys";
 import { setupAppMenu } from "./menu/appmenu";
 import { setupNavigation } from "./nav/goto";
@@ -128,7 +129,7 @@ setupBlame({ status });
 const tabs = new Tabs(el("tabs"), {
   open: openProject,
   closing: (action) => closing(async () => { await switching; await action(); }),
-  close: (projects, next) => closingNuget(projects.map((p) => p.path), async () => {
+  close: (projects, next) => closingRuns(projects.map((p) => p.path), async () => {
     // REQ-201: prima l'operazione Git in corso, poi il testo non salvato.
     if (!(await closeGuard(projects))) return false;
     if (!(await files.canCloseProject(projects))) return false;
@@ -140,7 +141,7 @@ const tabs = new Tabs(el("tabs"), {
     for (const { path } of projects) left.delete(path);
     return true;
   }),
-  status, dropped: (path) => { forgetBuild(path); forgetNuget(path); others.retab(); },
+  status, dropped: (path) => { forgetBuild(path); forgetRun(path); others.retab(); },
   branch: (at) => gitView.branchMenu(at),
 });
 const gitView = new GitView({
@@ -163,8 +164,7 @@ const history = new HistoryPanel({
   openFile, status, back: () => files.focus(),
 });
 setupSelection(files, history, () => (repo && !missing ? repo.project.root : undefined));
-setupBuild({ repo: () => (repo && !missing ? repo : undefined), files, tabs, status });
-setupNuget({ repo: () => (repo && !missing ? repo : undefined), files, tabs, status });
+for (const setup of [setupBuild, setupNuget, setupRun]) setup({ repo: () => (repo && !missing ? repo : undefined), files, tabs, status });
 /** REQ-16: con un file qualsiasi si apre la sua cartella e poi il file. */
 const opening = new OpenDialog(async (path, file) => {
   await openProject(path);
@@ -482,7 +482,7 @@ document.addEventListener("visibilitychange", () => {
 });
 setupColumn();
 paintStrip();
-await setupWindow(() => closingNuget(undefined, async () => {
+await setupWindow(() => closingRuns(undefined, async () => {
   try {
     await switching;
     // REQ-201: prima le operazioni Git in corso, poi il testo non salvato.

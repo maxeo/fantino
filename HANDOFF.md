@@ -32,7 +32,10 @@ Fantino è un IDE leggero per leggere, cercare e modificare codice in molti ling
 
   | Blocco | Stato |
   |---|---|
-  | 1. Compilare | fatto sul branch `t3/implementa-compilazione`, rivisto e corretto, provato su Windows; da provare su Ubuntu e unire |
+  | 1. Compilare | unito su `main` (`c6cb9aa`), rivisto e corretto, provato su Windows; da provare su Ubuntu |
+  | 2. Avviare | fatto sul branch `t3/avvio-fase3-blocco2`, provato su Windows con `tools/e2e/run.mjs`; da rivedere, provare su Ubuntu e unire |
+
+  Il blocco 2 ha il modulo `crates/fantino-core/src/run/` (configurazioni automatiche e mie, `launchSettings.json`, programma da avviare chiesto a MSBuild), i comandi in `crates/fantino-app/src/runops.rs`, l'interfaccia in `ui/src/run/` (selettore, finestre delle configurazioni e dei valori, pannello «Avvio») e la prova `tools/e2e/run.mjs`. L'app avviata passa da `process::stream` come la compilazione: job su Windows, guardiano su Linux, che ora scrive anche il PID del comando.
 
   Il blocco 1 ha il modulo `crates/fantino-core/src/build/` (piano, parser degli errori MSBuild, output, collegamenti), i processi in `crates/fantino-core/src/process/` (job su Windows, gruppo e guardiano `--build-guard` su Linux), i comandi in `crates/fantino-app/src/buildops.rs`, l'interfaccia in `ui/src/build/` e la prova `tools/e2e/build.mjs`.
 - Fase 5:
@@ -112,7 +115,7 @@ L'utente ha chiesto di andare avanti in autonomia fino alla fine del piano, senz
 1. Installata la alpha.10 il 18/12. Blame su Ubuntu corretto (`6ed63c5`, `9aa6a42`). REQ-265 ora dice cosa fare con il commit precedente escluso dai filtri (comportamento già presente). La misura di REQ-299 si fa con quella finale della fase 3 (blocco 6, REQ-417); su un repository grande: `FANTINO_BIG_REPO=<cartella> node tools/e2e/history.mjs`.
 2. Su Ubuntu la prova `markdown` passa tutte le verifiche ma si interrompe alla fine nel driver Linux; `languages` legge `dist/index.html` e lì non gira.
 3. Lavoro in regia dal 18/12: gli agenti delegati scrivono il codice in worktree, l'altro modello rivede, il regista unisce, prova e pubblica.
-4. Fase 3: dopo il blocco 1 «Compilare», configurazioni e avvio. «Ferma» su un `Exec` lungo è provato; resta da capire se un nodo MSBuild riusato (`-m`) può tenere vivo un comando dopo «Ferma». REQ-416 va rimisurato sul progetto di riferimento con il PC scarico.
+4. Fase 3: dopo il blocco 2 «Avviare», il debugger attaccato (blocco 3). «Ferma» su un `Exec` lungo è provato; resta da capire se un nodo MSBuild riusato (`-m`) può tenere vivo un comando dopo «Ferma». REQ-416 va rimisurato sul progetto di riferimento con il PC scarico.
 5. Alla fine di ogni fase: guida utente, verifica finale, README e piano allineati.
 
 **Domande aperte per l'utente:**

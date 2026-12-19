@@ -4,9 +4,13 @@ use std::collections::VecDeque;
 
 /// Righe tenute per pannello e progetto.
 pub const MAX_LINES: usize = 50_000;
+/// Aspetto di una riga: testo normale, errore in rosso (REQ-354, REQ-360).
+pub const NORMAL: u8 = 0;
+pub const ERROR: u8 = 1;
 
 pub struct Output {
     lines: VecDeque<String>,
+    styles: VecDeque<u8>,
     /// Righe tolte dall'inizio, perché oltre il massimo o con «Pulisci».
     dropped: usize,
     /// Righe tolte perché oltre il massimo, da dire nella prima riga.
@@ -21,6 +25,9 @@ pub struct Lines {
     pub lines: Vec<String>,
     /// Righe tolte perché oltre il massimo.
     pub trimmed: usize,
+    /// Aspetto di ogni riga; vuoto se sono tutte normali.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<u8>,
 }
 
 impl Default for Output {
@@ -31,13 +38,19 @@ impl Default for Output {
 
 impl Output {
     pub fn with_max(max: usize) -> Output {
-        Output { lines: VecDeque::new(), dropped: 0, trimmed: 0, max }
+        Output { lines: VecDeque::new(), styles: VecDeque::new(), dropped: 0, trimmed: 0, max }
     }
 
     pub fn push(&mut self, line: String) {
+        self.push_styled(line, NORMAL);
+    }
+
+    pub fn push_styled(&mut self, line: String, style: u8) {
         self.lines.push_back(line);
+        self.styles.push_back(style);
         if self.lines.len() > self.max {
             self.lines.pop_front();
+            self.styles.pop_front();
             self.dropped += 1;
             self.trimmed += 1;
         }
@@ -52,6 +65,7 @@ impl Output {
     pub fn clear(&mut self) {
         self.dropped += self.lines.len();
         self.lines.clear();
+        self.styles.clear();
         self.trimmed = 0;
     }
 
@@ -60,12 +74,13 @@ impl Output {
         self.since_limited(from, usize::MAX)
     }
 
-    /// Come `since`, entro `bytes` di testo JSON, comprese virgolette, virgole e sequenze di escape (REQ-413).
+    /// Come `since`, entro `bytes` di testo JSON, comprese virgolette, virgole, sequenze di escape e aspetto della riga
+    /// (REQ-413).
     pub fn since_limited(&self, from: usize, bytes: usize) -> Lines {
         let start = from.max(self.dropped);
         let mut left = bytes;
-        let lines = self.lines.iter().skip(start - self.dropped).take_while(|line| {
-            let size = 3 + line.bytes().map(|b| match b {
+        let lines: Vec<String> = self.lines.iter().skip(start - self.dropped).take_while(|line| {
+            let size = 5 + line.bytes().map(|b| match b {
                 b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 2,
                 0..=31 => 6,
                 _ => 1,
@@ -74,6 +89,8 @@ impl Output {
             left -= size;
             true
         }).cloned().collect();
-        Lines { start, lines, trimmed: self.trimmed }
+        let styles: Vec<u8> = self.styles.iter().skip(start - self.dropped).take(lines.len()).copied().collect();
+        let styles = if styles.iter().all(|s| *s == NORMAL) { Vec::new() } else { styles };
+        Lines { start, lines, trimmed: self.trimmed, styles }
     }
 }

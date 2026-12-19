@@ -6,6 +6,7 @@ use crate::{App, nugetops::{Nugets, Work}};
 use fantino_core::{
     build::{self, BuildError, Outcome, diagnostic::Diagnostic, links::{self, Span}, output::{Lines, Output}},
     process::Cancel,
+    run::{projects, start},
 };
 use serde::Serialize;
 use std::{
@@ -30,6 +31,8 @@ pub struct Finished {
     millis: u64,
     /// Progetti classici compilati con `dotnet build` (REQ-314).
     classic: bool,
+    /// Framework compilato prima dell'avvio, lo stesso con cui l'app parte (REQ-353); vuoto per «Compila».
+    framework: String,
 }
 
 #[derive(Default)]
@@ -117,13 +120,18 @@ fn flush(handle: &AppHandle, path: &Path, p: &mut Project) {
 }
 
 /// Compila `target` (REQ-333) del progetto aperto con il percorso `project`, nella cartella `root`, e risponde alla
-/// fine. `id`: numero della richiesta, per «Ferma»; `time`: ora di inizio, scritta nella prima riga (REQ-335).
+/// fine. `id`: numero della richiesta, per «Ferma»; `time`: ora di inizio, scritta nella prima riga (REQ-335);
+/// `framework`: solo prima dell'avvio, quello della configurazione, vuoto per scegliere il primo del progetto .NET dopo il
+/// salvataggio dei file (REQ-353).
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, nugets: State<Nugets>, project: PathBuf, root: PathBuf, target: PathBuf, time: String, id: u64) -> Result<Finished, BuildError> {
+pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, nugets: State<Nugets>, project: PathBuf, root: PathBuf, target: PathBuf, time: String, id: u64, framework: Option<String>) -> Result<Finished, BuildError> {
     let root = app.known(&root).map_err(|message| BuildError::Failed { message })?;
-    // REQ-434: un'operazione NuGet e una compilazione scrivono entrambe nella cartella `obj`. La prenotazione vale fino
-    // alla fine della compilazione.
+    if let Some(framework) = framework.as_deref().filter(|f| !f.is_empty() && !build::valid_framework(f)) {
+        return Err(BuildError::Failed { message: format!("Framework non valido: {framework}") });
+    }
+    // REQ-434: un'operazione NuGet e una compilazione, anche quella di «Avvia», scrivono entrambe nella cartella `obj`.
+    // La prenotazione vale fino alla fine della compilazione.
     let _reserved = nugets.reserve(&project, Work::Build).map_err(|message| BuildError::Failed { message: message.into() })?;
     let state = builds.project(&project);
     let cancel = Arc::new(Cancel::default());
@@ -138,7 +146,7 @@ pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, nuge
             cancel.cancel();
         }
     }
-    let result = run(&handle, &project, &root, &state, &target, &time, &cancel);
+    let result = run(&handle, &project, &root, &state, &target, framework.as_deref(), &time, &cancel);
     let mut p = state.lock().unwrap();
     p.running = None;
     flush(&handle, &project, &mut p);
@@ -146,12 +154,22 @@ pub fn build_run(handle: AppHandle, app: State<App>, builds: State<Builds>, nuge
     result
 }
 
-fn run(handle: &AppHandle, path: &Path, root: &Path, state: &Arc<Mutex<Project>>, target: &Path, time: &str, cancel: &Cancel) -> Result<Finished, BuildError> {
-    let stopped = |classic| Ok(Finished { outcome: Outcome { stopped: true, ..Outcome::default() }, millis: 0, classic });
+#[allow(clippy::too_many_arguments)]
+fn run(handle: &AppHandle, path: &Path, root: &Path, state: &Arc<Mutex<Project>>, target: &Path, framework: Option<&str>, time: &str, cancel: &Cancel) -> Result<Finished, BuildError> {
+    let stopped = |classic| Ok(Finished { outcome: Outcome { stopped: true, ..Outcome::default() }, millis: 0, classic, framework: String::new() });
     if cancel.cancelled() {
         return stopped(false);
     }
-    let plan = build::prepare(root, target)?;
+    let mut plan = match build::prepare(root, target, cancel) {
+        // «Ferma» durante la richiesta della versione del .NET SDK.
+        Err(_) if cancel.cancelled() => return stopped(false),
+        plan => plan?,
+    };
+    // I file sono già salvati: il framework si sceglie ora, una volta sola, e «Avvia» usa lo stesso.
+    if let Some(framework) = framework {
+        let project = projects::read(root, &target.to_string_lossy());
+        plan.framework = start::framework(framework, project.as_ref());
+    }
     if cancel.cancelled() {
         return stopped(plan.classic);
     }
@@ -188,7 +206,7 @@ fn run(handle: &AppHandle, path: &Path, root: &Path, state: &Arc<Mutex<Project>>
     let millis = started.elapsed().as_millis() as u64;
     drop(done);
     let _ = sender.join();
-    Ok(Finished { outcome: outcome?, millis, classic: plan.classic })
+    Ok(Finished { outcome: outcome?, millis, classic: plan.classic, framework: plan.framework })
 }
 
 /// «Ferma» (REQ-339): interrompe la compilazione della richiesta `id` e i processi partiti per essa, anche se la

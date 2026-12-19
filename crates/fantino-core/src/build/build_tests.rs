@@ -160,10 +160,41 @@ fn only_solutions_and_dotnet_projects_of_the_project_are_built() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("note.txt"), "").unwrap();
     let refused = |r: Result<Plan, BuildError>| matches!(r, Err(BuildError::Failed { .. }));
-    assert!(refused(prepare(&dir, &dir.join("note.txt"))));
-    assert!(refused(prepare(&dir, &dir.join("Manca.sln"))));
-    assert!(refused(prepare(&dir.join("sub"), &dir.join("App.csproj"))));
+    let cancel = Cancel::default();
+    assert!(refused(prepare(&dir, &dir.join("note.txt"), &cancel)));
+    assert!(refused(prepare(&dir, &dir.join("Manca.sln"), &cancel)));
+    assert!(refused(prepare(&dir.join("sub"), &dir.join("App.csproj"), &cancel)));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// «Ferma» interrompe anche un `dotnet --version` che non risponde (REQ-339).
+#[test]
+fn stop_interrupts_the_sdk_check() {
+    let dir = crate::testgit::temp("sdk-fermo");
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(windows)]
+    let exe = dir.join("dotnet-fermo.cmd");
+    #[cfg(windows)]
+    std::fs::write(&exe, "@ping -n 30 127.0.0.1 >nul\r\n").unwrap();
+    #[cfg(unix)]
+    let exe = dir.join("dotnet-fermo");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&exe, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let cancel = std::sync::Arc::new(Cancel::default());
+    let stopper = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        stopper.cancel();
+    });
+    let started = Instant::now();
+    let result = ask_version(&exe, &dir, &cancel);
+    let took = started.elapsed();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(result.is_err() && took < Duration::from_secs(5), "{took:?}");
 }
 
 /// REQ-339: «Ferma» termina il comando e i processi che ha avviato, anche se continuano a scrivere.
@@ -185,7 +216,7 @@ fn stop_ends_the_whole_process_tree() {
     let stopper = cancel.clone();
     let started = Instant::now();
     let mut lines = vec![];
-    let status = process::stream(c, &cancel, |l, _| {
+    let status = process::stream(c, &cancel, |_| {}, |l, _| {
         lines.push(l.to_string());
         if l.contains("partito") {
             stopper.cancel();

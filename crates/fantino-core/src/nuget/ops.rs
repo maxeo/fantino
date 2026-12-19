@@ -116,7 +116,7 @@ fn dotnet(ctx: &Context, args: Vec<OsString>, cancel: &Cancel, mut line: impl Fn
     let mut c = build::command(&ctx.exe, &ctx.dir);
     c.args(args);
     let (mut stdout, mut text) = (String::new(), String::new());
-    let status = process::stream(c, cancel, |l, err| {
+    let status = process::stream(c, cancel, |_| {}, |l, err| {
         text.push_str(l);
         text.push('\n');
         if !err {
