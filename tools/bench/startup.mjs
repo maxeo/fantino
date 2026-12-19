@@ -70,7 +70,7 @@ async function round(data, watch, next) {
   writeFileSync(join(data, "progetti.json"), "[]");
   const t0 = Date.now();
   const app = spawn(exe(), [resolve(repo)], {
-    env: { ...process.env, FANTINO_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") },
+    env: { FANTINO_UPDATES_URL: "http://127.0.0.1:9/", ...process.env, FANTINO_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") },
   });
   const exited = new Promise((r) => app.on("exit", () => r(Date.now())));
   watch.start(app.pid);

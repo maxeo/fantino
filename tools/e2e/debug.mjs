@@ -207,6 +207,8 @@ try {
     await fkey(cdp, "Enter", 13, 0);
     app = await started("Banco.Eccezione");
     await wait(`haltShown()`, 60000);
+    // La barra compare subito con «Eccezione non gestita»; tipo, messaggio e chiamate arrivano dopo (REQ-367).
+    await wait(`haltTitle().includes(":")`, 10000).catch(() => {});
     const title = await js(`haltTitle()`);
     check("REQ-367 barra rossa con tipo e messaggio", title === "Eccezione non gestita: System.InvalidOperationException: guasto esterno", title);
     const stack = await js(`names("#run .halt .stack > div").join("|")`);

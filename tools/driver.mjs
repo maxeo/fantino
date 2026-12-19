@@ -22,7 +22,8 @@ export async function launchApp({ repo, out, recent = [], args = "", data = join
   const started = performance.now();
   const app = spawn(exe(), argv, {
     cwd,
-    env: { ...process.env, FANTINO_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} ${args}`, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") },
+    // Le prove non chiedono mai gli aggiornamenti a GitHub (REQ-421): senza un indirizzo di prova, uno che non risponde.
+    env: { FANTINO_UPDATES_URL: "http://127.0.0.1:9/", ...process.env, FANTINO_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} ${args}`, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") },
   });
   let closing = false;
   const exited = new Promise((r) => app.on("exit", r));

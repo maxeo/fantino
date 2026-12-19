@@ -194,7 +194,7 @@ await launchApp({ repo, out: process.env.FANTINO_SHOTS ?? base, data: join(base,
   await until(`!!document.querySelector("dialog.commit[open] .change")`);
   const data = join(base, "dati");
   execFileSync(exe(), [plain], { timeout: 5000, windowsHide: true,
-    env: { ...process.env, FANTINO_DATA: data, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") } });
+    env: { FANTINO_UPDATES_URL: "http://127.0.0.1:9/", ...process.env, FANTINO_DATA: data, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") } });
   await until(`document.querySelector(".tab.on .name")?.textContent === "Bozze"`);
   check("REQ-39 la finestra del commit si chiude al cambio di progetto", await js(`!document.querySelector("dialog.commit[open]")`));
   check("REQ-136 nell'altro progetto la colonna non c'è", !(await visible()));

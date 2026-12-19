@@ -45,7 +45,7 @@ const check = (name, ok, detail = "") => {
 /** Ambiente dei comandi: sempre la cartella dei dati della prova, mai quella dell'utente. */
 function env(dataDir = data) {
   if (!dataDir.startsWith(base)) throw new Error("cartella dei dati fuori dalla prova");
-  const e = { ...process.env, FANTINO_DATA: dataDir, WEBVIEW2_USER_DATA_FOLDER: join(dataDir, "webview") };
+  const e = { FANTINO_UPDATES_URL: "http://127.0.0.1:9/", ...process.env, FANTINO_DATA: dataDir, WEBVIEW2_USER_DATA_FOLDER: join(dataDir, "webview") };
   delete e.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
   return e;
 }

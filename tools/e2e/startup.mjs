@@ -33,7 +33,7 @@ function check(name, ok, detail = "") {
 
 /** Lancio successivo: termina da solo se c'è già un Fantino con gli stessi dati. `code` è null se dopo `wait` è ancora aperto. */
 function launch(argv, { data, cwd = base, wait = 5000 }) {
-  const env = { ...process.env, FANTINO_DATA: data, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") };
+  const env = { FANTINO_UPDATES_URL: "http://127.0.0.1:9/", ...process.env, FANTINO_DATA: data, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") };
   delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
   const started = performance.now();
   const p = spawn(exe(), argv, { cwd, env });

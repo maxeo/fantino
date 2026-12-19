@@ -47,7 +47,7 @@ async function move(from, to) {
 
 /** Lancio successivo, che consegna il percorso al Fantino già aperto con gli stessi dati (REQ-39). */
 function launch(argv) {
-  const env = { ...process.env, FANTINO_DATA: data, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") };
+  const env = { FANTINO_UPDATES_URL: "http://127.0.0.1:9/", ...process.env, FANTINO_DATA: data, WEBVIEW2_USER_DATA_FOLDER: join(data, "webview") };
   delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
   const p = spawn(exe(), argv, { cwd: base, env });
   return new Promise((ok) => {
