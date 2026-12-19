@@ -16,6 +16,7 @@ mod icon;
 mod instance;
 mod memory;
 mod navops;
+mod reveal;
 mod watch;
 
 use fantino_core::{
@@ -352,7 +353,9 @@ fn main() {
                 .enable_clipboard_access()
                 .on_navigation(own_page)
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                .on_page_load(|w, p| reveal::on_page_load(w, p.event()))
                 .build()?;
+            reveal::hide_until_loaded(&w);
             #[cfg(windows)]
             closing::forward_requests(&w);
             #[cfg(windows)]
