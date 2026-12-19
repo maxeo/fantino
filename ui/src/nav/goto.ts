@@ -9,7 +9,7 @@ import { setTextLeadingItems } from "../menu/clipboard";
 import type { MenuItem } from "../menu/context";
 import { nameAt, type Kind } from "./names";
 import { showResults, type Lookup, type Target } from "./results";
-import { RowSet, usagesOutcome } from "./rows";
+import { hierarchyTitle, RowSet, usagesOutcome } from "./rows";
 import { UsageRows, type Usages } from "./usages";
 import "./nav.css";
 
@@ -207,6 +207,29 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     }
   }
 
+  /**
+   * Ctrl+U (`down` falso) e Ctrl+Alt+B (REQ-571 - REQ-573): un solo risultato salta, più risultati aprono la tabella,
+   * con i possibili nel gruppo «Possibili». Una risposta annullata, superata o sul testo di prima non fa nulla.
+   */
+  async function hierarchy(view: EditorView | undefined, down: boolean, pos?: number) {
+    const s = begin(view, pos);
+    if (!s) return;
+    const id = request();
+    try {
+      const result = await invoke<Lookup | null>("nav_hierarchy", { id, root: s.root, at: position(s), unsaved: s.unsaved, down });
+      if (id !== serial) return;
+      done();
+      if (!result || !same(s)) return;
+      if (result.type === "none") return void (result.message !== CANCELLED && status(result.message));
+      if (result.type !== "found" || !result.targets.length) return;
+      const note = (t: Target) => t.certain ? undefined : "Risultato possibile: " + (t.reason ?? result.reason ?? "più tipi compatibili");
+      if (result.targets.length === 1) await jump(s, result.targets[0], note(result.targets[0]));
+      else table(s, hierarchyTitle(result.name, down, result.targets[0].kind), result.targets, (t) => void jump(s, t, note(t)));
+    } catch (e) {
+      if (id === serial) { done(); status(String(e)); }
+    }
+  }
+
   /** Alt+F7 e Ctrl+Alt+F7 (REQ-567). */
   function findAt(view: EditorView | undefined, pos?: number) {
     const s = begin(view, pos);
@@ -289,6 +312,8 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     return [
       { label: "Vai alla dichiarazione", keys: "Ctrl+B", disabled: !name, run: () => void go(view, name?.from) },
       { label: "Trova utilizzi", keys: "Alt+F7", disabled: !name, run: () => findAt(view, name?.from) },
+      { label: "Classe madre", keys: "Ctrl+U", disabled: !name, run: () => void hierarchy(view, false, name?.from) },
+      { label: "Classi derivate", keys: "Ctrl+Alt+B", disabled: !name, run: () => void hierarchy(view, true, name?.from) },
     ];
   });
 
@@ -320,10 +345,14 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
     if (!e.ctrlKey || e.shiftKey || e.metaKey || document.body.inert) return;
     if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !document.querySelector("dialog[open]")) {
       move(e.key === "ArrowLeft" ? -1 : 1);
-    } else if (!e.altKey && e.code === "KeyB") {
+    } else if (e.code === "KeyB" || (!e.altKey && e.code === "KeyU")) {
+      // Ctrl+B, Ctrl+U e Ctrl+Alt+B, riconosciuti dalla posizione del tasto: su X11 Ctrl+Alt+<tasto> può arrivare con un
+      // `key` diverso. Ctrl+U non annulla la selezione di CodeMirror, nemmeno fuori dal codice C# (REQ-513).
       const view = viewAt(e.target);
       if (!view && document.querySelector("dialog[open], :popover-open")) return;
-      void go(view);
+      if (e.code === "KeyU") void hierarchy(view, false);
+      else if (e.altKey) void hierarchy(view, true);
+      else void go(view);
     } else return;
     e.preventDefault();
     e.stopPropagation();
@@ -416,6 +445,8 @@ export async function setupNavigation(files: Files, status: (text: string) => vo
       return [
         { label: "Dichiarazione o utilizzi", keys: "Ctrl+B", disabled: !enabled, run: () => void go(view) },
         { label: "Trova utilizzi", keys: "Alt+F7", disabled: !enabled, run: () => findAt(view) },
+        { label: "Classe madre", keys: "Ctrl+U", disabled: !enabled, run: () => void hierarchy(view, false) },
+        { label: "Classi derivate", keys: "Ctrl+Alt+B", disabled: !enabled, run: () => void hierarchy(view, true) },
         { label: "Indietro", keys: "Ctrl+Alt+←", separator: true, disabled: !files.visited.canMove(-1), run: () => move(-1) },
         { label: "Avanti", keys: "Ctrl+Alt+→", disabled: !files.visited.canMove(1), run: () => move(1) },
       ];

@@ -123,6 +123,18 @@ export class RowSet {
   }
 }
 
+/** Tipi di dichiarazione che sono tipi: gli altri risultati di Ctrl+U sono membri. */
+const TYPES = new Set(["class", "struct", "interface", "enum", "record", "delegate", "component"]);
+
+/**
+ * Titolo della tabella di Ctrl+U e Ctrl+Alt+B (REQ-571, REQ-572), dal genere del primo risultato: i risultati sono tutti
+ * tipi o tutti membri.
+ */
+export function hierarchyTitle(name: string, down: boolean, kind: string): string {
+  if (down) return `Derivate di ${name}`;
+  return TYPES.has(kind) ? `Tipi da cui eredita ${name}` : `Membri base di ${name}`;
+}
+
 /**
  * Cosa fare con la risposta degli utilizzi (REQ-569, REQ-570): saltare all'unico utilizzo certo, dire che non ce ne
  * sono, aprire la tabella, riempire quella aperta o chiudere tutto. Una risposta che non è più quella attuale, per

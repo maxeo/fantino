@@ -372,7 +372,7 @@ fn main() {
             browseops::browse_places, browseops::browse_list, browseops::browse_solutions, browseops::browse_target, browseops::browse_around,
             historyops::history_open, historyops::history_close, historyops::history_rows, historyops::history_find,
             historyops::history_details, historyops::history_stamp, historyops::history_known, historyops::history_lines,
-            navops::nav_declaration, navops::nav_usages, navops::nav_cancel,
+            navops::nav_declaration, navops::nav_usages, navops::nav_hierarchy, navops::nav_cancel,
             preview_link, read_image, open_url, about, gitops::git_commit, gitops::git_set_identity, gitops::git_push_plan, gitops::git_push, gitops::git_fetch, gitops::git_pull,
             gitops::git_branches, gitops::git_switch, gitops::git_new_branch, gitops::git_discard_plan, gitops::git_discard,
             gitops::git_cancel, gitops::git_answer,

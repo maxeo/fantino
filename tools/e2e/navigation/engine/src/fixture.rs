@@ -4,10 +4,19 @@
 //! L'atteso è `certo percorso:riga, ...`, `possibile percorso:riga, ...`, `nessuno: messaggio` o `dichiarazione`.
 //! `utilizzi` al posto di `vai` prova gli utilizzi (Alt+F7): l'atteso è `certo percorso:riga, ...; possibile ...`,
 //! `nessuno: messaggio`, oppure `scelta ...` con le dichiarazioni da scegliere prima della ricerca.
+//! `madre` (Ctrl+U) e `derivate` (Ctrl+Alt+B) al posto di `vai` provano la gerarchia, con l'atteso come per `vai`.
 //! I file `*.unsaved` valgono come il testo non salvato di una scheda con il percorso senza `.unsaved` (REQ-515).
 use fantino_core::nav::{Index, Lookup, Usages};
 use std::collections::HashMap;
 use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Declaration,
+    Usages,
+    Bases,
+    Derived,
+}
 
 struct Case {
     path: String,
@@ -15,7 +24,7 @@ struct Case {
     column: u32,
     name: String,
     expected: String,
-    usages: bool,
+    mode: Mode,
 }
 
 /// Esegue i casi e restituisce quanti sono sbagliati.
@@ -44,25 +53,41 @@ pub fn run(root: &Path) -> usize {
     }
     let mut wrong = 0;
     for c in &cases {
-        let outcome = if c.usages {
-            usages(&idx.usages(&c.path, c.line, c.column, &unsaved, &|| false, &|_| {}))
-        } else {
-            brief(&idx.declaration(&c.path, c.line, c.column, &unsaved))
+        let outcome = match c.mode {
+            Mode::Usages => usages(&idx.usages(&c.path, c.line, c.column, &unsaved, &|| false, &|_| {})),
+            Mode::Declaration => brief(&idx.declaration(&c.path, c.line, c.column, &unsaved)),
+            Mode::Bases => brief(&idx.bases(&c.path, c.line, c.column, &unsaved)),
+            Mode::Derived => brief(&idx.derived(&c.path, c.line, c.column, &unsaved, &|| false)),
         };
         if outcome != c.expected {
             wrong += 1;
-            let what = if c.usages { "utilizzi " } else { "" };
+            let what = match c.mode {
+                Mode::Usages => "utilizzi ",
+                Mode::Bases => "madre ",
+                Mode::Derived => "derivate ",
+                Mode::Declaration => "",
+            };
             println!("{}:{}:{} {what}`{}`\n   atteso:  {}\n   ottenuto: {outcome}", c.path, c.line, c.column, c.name, c.expected);
         }
     }
-    let n = cases.iter().filter(|c| c.usages).count();
-    println!("Progetto finto: {} casi, di cui {n} di utilizzi, {} giusti, {wrong} sbagliati.", cases.len(), cases.len() - wrong);
+    let n = cases.iter().filter(|c| c.mode == Mode::Usages).count();
+    let h = cases.iter().filter(|c| matches!(c.mode, Mode::Bases | Mode::Derived)).count();
+    println!("Progetto finto: {} casi, di cui {n} di utilizzi e {h} di gerarchia, {} giusti, {wrong} sbagliati.", cases.len(), cases.len() - wrong);
     wrong
 }
 
 fn parse_case(rel: &str, lines: &[&str], i: usize, row: &str) -> Option<Case> {
-    let marks = [("// vai ", false), ("@* vai ", false), ("// utilizzi ", true), ("@* utilizzi ", true)];
-    let (at, usages) = marks.iter().find_map(|&(m, u)| row.find(m).map(|p| ((p, p + m.len()), u)))?;
+    let marks = [
+        ("// vai ", Mode::Declaration),
+        ("@* vai ", Mode::Declaration),
+        ("// utilizzi ", Mode::Usages),
+        ("@* utilizzi ", Mode::Usages),
+        ("// madre ", Mode::Bases),
+        ("@* madre ", Mode::Bases),
+        ("// derivate ", Mode::Derived),
+        ("@* derivate ", Mode::Derived),
+    ];
+    let (at, mode) = marks.iter().find_map(|&(m, u)| row.find(m).map(|p| ((p, p + m.len()), u)))?;
     let rest = row[at.1..].trim_end().trim_end_matches("*@").trim_end();
     let (below, rest) = match rest.strip_prefix("sotto ") {
         Some(r) => (true, r),
@@ -76,7 +101,7 @@ fn parse_case(rel: &str, lines: &[&str], i: usize, row: &str) -> Option<Case> {
     let (n, text) = if below { (i + 1, *lines.get(i + 1)?) } else { (i, &row[..at.0]) };
     let byte = word(text, name, nth)?;
     let column = text[..byte].encode_utf16().count() as u32 + 1;
-    Some(Case { path: rel.to_string(), line: n as u32 + 1, column, name: name.to_string(), expected: expected.to_string(), usages })
+    Some(Case { path: rel.to_string(), line: n as u32 + 1, column, name: name.to_string(), expected: expected.to_string(), mode })
 }
 
 /// Byte della `nth`-esima occorrenza di `name` come parola intera.
