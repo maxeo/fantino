@@ -48,7 +48,7 @@ fn restore_is_needed_when_results_are_old() {
     write(&dir, "App/App.csproj", "<Project />");
     write(&dir, "Classico/Classico.csproj", "<Project />");
     write(&dir, "Classico/packages.config", "<packages />");
-    let ctx = Context { exe: PathBuf::new(), root: dir.clone(), dir: dir.clone(), targets: vec![], no_restore: true, files: vec!["App/App.csproj".into(), "Classico/Classico.csproj".into()] };
+    let ctx = Context { exe: PathBuf::new(), root: dir.clone(), dir: dir.clone(), targets: vec![], sdk: (10, 0, 300), files: vec!["App/App.csproj".into(), "Classico/Classico.csproj".into()] };
     assert!(ops::stale(&ctx));
     let now = SystemTime::now();
     write(&dir, "App/obj/project.assets.json", "{}");
@@ -66,7 +66,7 @@ fn restore_is_needed_when_results_are_old() {
 fn restore_is_needed_after_errors() {
     let dir = folder("errori");
     write(&dir, "App/App.csproj", "<Project />");
-    let ctx = Context { exe: PathBuf::new(), root: dir.clone(), dir: dir.clone(), targets: vec![], no_restore: true, files: vec!["App/App.csproj".into()] };
+    let ctx = Context { exe: PathBuf::new(), root: dir.clone(), dir: dir.clone(), targets: vec![], sdk: (10, 0, 300), files: vec!["App/App.csproj".into()] };
     let now = SystemTime::now();
     write(&dir, "App/obj/project.assets.json", r#"{ "version": 3, "logs": [ { "code": "NU1301", "level": "Error", "message": "manca" } ] }"#);
     touch(&dir.join("App/App.csproj"), now - Duration::from_secs(60));
@@ -87,4 +87,20 @@ fn missing_folders_are_left_out() {
     assert_eq!(args, ["--source", "https://example.org/v3/index.json"]);
     assert!(ops::only(&all, &[]).is_empty());
     assert!(ops::only(&all, &["web".into(), "assente".into()]).is_empty());
+}
+
+/// REQ-441: con il .NET SDK 10.0.1xx un progetto con un framework di piattaforma e riferimenti con condizioni su
+/// `TargetFramework` non si elenca: il caso si riconosce dalla versione e dal progetto, non dal testo.
+#[test]
+fn recognizes_projects_the_sdk_cannot_list() {
+    let dir = folder("piattaforma");
+    write(&dir, "App/App.csproj", r#"<Project><PropertyGroup><TargetFrameworks>net10.0;net10.0-browser</TargetFrameworks></PropertyGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0-browser'"><PackageReference Include="Gamma" Version="1.2.0" /></ItemGroup></Project>"#);
+    write(&dir, "Lib/Lib.csproj", r#"<Project><PropertyGroup><TargetFrameworks>net10.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup Condition="'$(TargetFramework)' == 'net9.0'"><PackageReference Include="Gamma" Version="1.2.0" /></ItemGroup></Project>"#);
+    write(&dir, "Uno/Uno.csproj", r#"<Project><PropertyGroup><TargetFrameworks>net10.0;net10.0-browser</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="Gamma" Version="1.2.0" /></ItemGroup></Project>"#);
+    let ctx = |sdk| Context { exe: PathBuf::new(), root: dir.clone(), dir: dir.clone(), targets: vec![], sdk, files: vec![] };
+    assert!(ops::sdk_cannot_list(&ctx((10, 0, 115)), "App/App.csproj"));
+    assert!(!ops::sdk_cannot_list(&ctx((10, 0, 300)), "App/App.csproj"));
+    assert!(!ops::sdk_cannot_list(&ctx((10, 0, 115)), "Lib/Lib.csproj"));
+    assert!(!ops::sdk_cannot_list(&ctx((10, 0, 115)), "Uno/Uno.csproj"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

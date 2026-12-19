@@ -260,6 +260,17 @@ fn packages_config(path: &Path) -> Option<Vec<ConfigPackage>> {
         .collect())
 }
 
+/// Il progetto .NET `file` ha un framework di piattaforma, come `net10.0-windows`, e riferimenti con condizioni su
+/// `$(TargetFramework)`.
+pub fn platform_conditions(root: &Path, file: &str) -> bool {
+    let Some(text) = std::fs::read_to_string(root.join(file)).ok() else { return false };
+    let Ok(doc) = Document::parse(text.trim_start_matches('\u{feff}')) else { return false };
+    let platform = doc.descendants()
+        .filter(|n| n.has_tag_name("TargetFramework") || n.has_tag_name("TargetFrameworks"))
+        .any(|n| n.text().unwrap_or_default().split(';').any(|f| f.trim().starts_with("net") && f.contains('-')));
+    platform && read(root, file).references.iter().any(|r| r.conditions.iter().any(|c| c.to_ascii_lowercase().contains("$(targetframework)")))
+}
+
 /// Pacchetti del progetto .NET `file`, relativo a `root`.
 pub fn read(root: &Path, file: &str) -> ProjectPackages {
     let path = root.join(file);

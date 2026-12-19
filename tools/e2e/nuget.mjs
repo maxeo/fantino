@@ -22,6 +22,10 @@ const windows = process.platform === "win32";
 // Secondo framework dell'app: su Linux il targeting pack di `-windows` va scaricato da nuget.org, che la prova non usa,
 // mentre `-browser` compila senza nessun feed (netstandard2.1 non ha il targeting pack nella distribuzione di Ubuntu).
 const tfm2 = windows ? `${tfm}-windows` : `${tfm}-browser`;
+// Condizioni dei riferimenti per framework. Il .NET SDK 10.0.1xx non elenca i pacchetti di un progetto con un framework
+// di piattaforma e condizioni su TargetFramework (con il 10.0.300 sì): su Linux, dove c'è spesso quel .NET SDK, le
+// condizioni usano la piattaforma.
+const only = (fw) => windows ? `'$(TargetFramework)' == '${fw}'` : `'$(TargetPlatformIdentifier)' == '${fw === tfm ? "" : "browser"}'`;
 const write = (path, text) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
@@ -89,10 +93,10 @@ write(join(shop, "src/App/App.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
     <PackageReference Include="Beta" Version="1.*" />
     <PackageReference Include="Delta" Version="$(DeltaVersion)" />
   </ItemGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == '${tfm}'">
+  <ItemGroup Condition="${only(tfm)}">
     <PackageReference Include="Gamma" Version="1.0.0" />
   </ItemGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == '${tfm2}'">
+  <ItemGroup Condition="${only(tfm2)}">
     <PackageReference Include="Gamma" Version="1.2.0" />
   </ItemGroup>
 </Project>
@@ -225,7 +229,7 @@ try {
     check("REQ-455 proprietà nel dettaglio", alfa.includes("Versione nella proprietà AlfaVersion (src/App/App.csproj)"), alfa);
     await js(`pkg("Gamma").click()`);
     const gamma = await js(`detail()`);
-    check(`REQ-456 condizione «solo se» e versioni per framework`, gamma.includes(`solo se '$(TargetFramework)' == '${tfm2}'`) && gamma.includes(`${tfm}: 1.0.0`) && gamma.includes(`${tfm2}: 1.2.0`), gamma);
+    check(`REQ-456 condizione «solo se» e versioni per framework`, gamma.includes(`solo se ${only(tfm2)}`) && gamma.includes(`${tfm}: 1.0.0`) && gamma.includes(`${tfm2}: 1.2.0`), gamma);
 
     // Tastiera (REQ-446)
     await js(`pkg("Alfa").click(); qs("#nuget .packages").focus()`);

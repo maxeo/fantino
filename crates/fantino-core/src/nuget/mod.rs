@@ -111,7 +111,7 @@ pub fn prepare(root: &Path, path: &Path, cancel: &Cancel) -> Result<Context, Nug
     let (exe, version) = sdk(&dir, cancel)?;
     // In una cartella senza soluzione si lavora su un progetto .NET alla volta.
     let targets = if solution { vec![path.to_path_buf()] } else { files.iter().map(|f| root.join(f)).collect() };
-    Ok(Context { exe, root: root.to_path_buf(), dir, targets, files, no_restore: version >= (10, 0, 100) })
+    Ok(Context { exe, root: root.to_path_buf(), dir, targets, files, sdk: version })
 }
 
 /// Restituisce i feed già descritti, per la vista «Feed» (REQ-459); `cancel` interrompe la lettura.

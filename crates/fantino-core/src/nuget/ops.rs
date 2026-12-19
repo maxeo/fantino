@@ -19,9 +19,9 @@ pub struct Context {
     pub(super) targets: Vec<PathBuf>,
     /// Progetti .NET relativi a `root`.
     pub(super) files: Vec<String>,
-    /// Il .NET SDK fa da solo il restore prima di `dotnet list package` (dal 10.0.100): si spegne con `--no-restore`,
-    /// perché lo rifarebbe con tutti i feed del `nuget.config`, anche quelli lasciati fuori (REQ-460).
-    pub(super) no_restore: bool,
+    /// Versione del .NET SDK. Dal 10.0.100 il .NET SDK fa da solo il restore prima di `dotnet list package`: si spegne
+    /// con `--no-restore`, perché lo rifarebbe con tutti i feed del `nuget.config`, anche quelli lasciati fuori (REQ-460).
+    pub(super) sdk: (u64, u64, u64),
 }
 
 /// Testo di un comando finito.
@@ -159,7 +159,7 @@ pub(super) fn list_feeds(ctx: &Context, cancel: &Cancel) -> Result<Feeds, NugetE
 /// Argomenti di `dotnet list <target> package --format json`, con `--no-restore` se serve, seguiti da `extra`.
 fn list(ctx: &Context, target: &Path, extra: &[&str]) -> Vec<OsString> {
     let mut a = args(&["list"], target, &["package", "--format", "json"]);
-    if ctx.no_restore {
+    if ctx.sdk >= (10, 0, 100) {
         a.push("--no-restore".into());
     }
     a.extend(extra.iter().map(OsString::from));
@@ -278,6 +278,14 @@ pub fn check(ctx: &Context, prerelease: bool, cancel: &Cancel, step: &mut dyn Fn
     Ok(())
 }
 
+/// Il .NET SDK 10.0.1xx e 10.0.2xx non elenca i pacchetti di un progetto con un framework di piattaforma e riferimenti
+/// con condizioni su `TargetFramework`: risponde che il restore manca anche subito dopo un restore riuscito (con il
+/// 10.0.115 su Linux sì, con il 10.0.300 su Windows e il 10.0.405 su Linux no). L'errore non ha un codice e il testo
+/// dipende dalla lingua: il caso si riconosce dalla versione e dal progetto (REQ-441).
+pub(super) fn sdk_cannot_list(ctx: &Context, file: &str) -> bool {
+    (10, 0, 100) <= ctx.sdk && ctx.sdk < (10, 0, 300) && super::refs::platform_conditions(&ctx.root, file)
+}
+
 /// Elenco di un comando, o il suo errore con il motivo (REQ-441). Gli errori dei singoli progetti restano
 /// nell'elenco, tranne quelli dei progetti con packages.config, che `dotnet list package` non legge (REQ-457); un
 /// comando non riuscito senza nessun errore che lo spieghi è un errore.
@@ -292,7 +300,11 @@ fn parse(out: &Out, ctx: &Context) -> Result<Listing, NugetError> {
     let explained = !l.problems.is_empty();
     l.problems.retain(|p| !ctx.root.join(&p.file).parent().is_some_and(|d| d.join("packages.config").is_file()));
     for p in &mut l.problems {
-        p.text = redact(&p.text);
+        p.text = if sdk_cannot_list(ctx, &p.file) {
+            format!("il .NET SDK {}.{}.{} non riesce a elencare i pacchetti di un progetto con un framework di piattaforma (per esempio -windows o -browser) e riferimenti con condizioni su TargetFramework: aggiorna il .NET SDK (con il 10.0.300 o successivo funziona)", ctx.sdk.0, ctx.sdk.1, ctx.sdk.2)
+        } else {
+            redact(&p.text)
+        };
     }
     if !out.ok && !explained {
         return Err(failed(String::new()));

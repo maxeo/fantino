@@ -534,6 +534,9 @@ com'è: feed, credenziali e gestori delle credenziali. Non legge password e non 
   tutti e due; il dettaglio dice in quale progetto arriva tramite altri.
 - Se `dotnet` non riesce a leggere un solo progetto, in cima all'elenco compaiono il nome del progetto e il motivo; gli
   altri progetti si vedono lo stesso.
+- Il .NET SDK 10.0.1xx non elenca i pacchetti di un progetto che ha un framework di piattaforma (per esempio
+  `net10.0-windows` o `net10.0-browser`) e riferimenti con condizioni su `TargetFramework`: Fantino lo dice in cima
+  all'elenco. Con il .NET SDK 10.0.300 o successivo funziona; i pacchetti diretti letti dai file si vedono comunque.
 - I progetti con `packages.config` hanno un gruppo a parte, in sola lettura.
 - Con le frecce scegli il pacchetto; a destra il dettaglio mostra, per ogni progetto, la versione, i framework, le
   condizioni («solo se ...»), le vulnerabilità con il collegamento all'avviso e il motivo della deprecazione con
