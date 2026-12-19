@@ -110,7 +110,7 @@ export class DiffPane {
 
   /** Testo da modificare; assente se quel lato non è su disco o non è ciò che l'editor scriverebbe (collegamenti, file enormi). */
   private async text(t: DiffTab, { after }: Sides): Promise<FileTab | undefined> {
-    if (t.commit && !t.commit.disk) return undefined;
+    if ((t.commit && !t.commit.disk) || t.agent?.after) return undefined;
     const mine = t.file?.root === t.root && t.file.path === t.path ? t.file : undefined;
     if (mine && this.saver.dirty(mine)) return mine;
     if (after.text === null) return undefined;

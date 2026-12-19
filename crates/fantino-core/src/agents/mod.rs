@@ -1,0 +1,14 @@
+//! Comandi per gli agenti (REQ-372 - REQ-398): riga di comando, server MCP e parti che non dipendono dall'interfaccia.
+pub mod args;
+pub mod cli;
+pub mod diff;
+pub mod find;
+pub mod mcp;
+pub mod place;
+pub mod read;
+pub mod tour;
+pub mod wire;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_mcp;

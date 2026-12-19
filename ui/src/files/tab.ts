@@ -53,7 +53,12 @@ export interface DiffTab extends Common {
   commit?: CommitRef;
   /** Testo del lato su disco, che si modifica; è quello della scheda del file, se è aperta. */
   file?: FileTab;
+  /** Confronto chiesto da un agente (REQ-389, REQ-390). */
+  agent?: AgentSides;
 }
+
+/** Lati di un confronto chiesto da un agente: con `after` è in sola lettura, senza a destra c'è il file su disco. */
+export interface AgentSides { label: string; before: { title: string; text: string | null }; after?: { title: string; text: string | null } }
 
 export type Tab = FileTab | DiffTab;
 
@@ -72,7 +77,8 @@ export const textOf = (t: Tab | undefined) => (t?.kind === "diff" ? t.file : t?.
 export const texts = (s: Session) => [...new Set(s.tabs.map(textOf).filter((t) => !!t))];
 
 /** Testi del confronto con l'ultimo commit (REQ-229, REQ-231) o di un commit (REQ-266). */
-export async function readSides({ root, path, change: c, commit }: DiffTab): Promise<Sides> {
+export async function readSides({ root, path, change: c, commit, agent }: DiffTab): Promise<Sides> {
+  if (agent) return { path, before: agent.before, after: agent.after ?? { title: "Su disco", text: await readFile(root, path, true) } };
   if (commit) {
     const [old, now] = await commitTexts(root, commit.hash, c);
     const here = { title: `Commit ${short(commit.hash)}`, text: c.kind === "deleted" ? null : now };

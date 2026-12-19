@@ -1,25 +1,28 @@
-//! Canale tra i lanci su Windows: una named pipe che accetta solo l'utente che l'ha creata.
+//! Canale tra i lanci su Windows: una named pipe che accetta solo l'utente che l'ha creata. È nei due sensi: i
+//! comandi degli agenti ricevono una risposta (REQ-373).
 use std::{
     io,
     os::windows::ffi::OsStrExt,
-    path::{Path, PathBuf},
+    path::Path,
     ptr::{null, null_mut},
     sync::mpsc::Sender,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
+use super::{Asked, Message};
+use fantino_core::agents::wire;
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
-        LocalFree,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError,
+        HANDLE, INVALID_HANDLE_VALUE, LocalFree,
     },
     Security::{
         Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         EqualSid, GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
     Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_READ_ATTRIBUTES, OPEN_EXISTING, PIPE_ACCESS_INBOUND, ReadFile, SECURITY_IDENTIFICATION,
-        SECURITY_SQOS_PRESENT, WriteFile,
+        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_READ_ATTRIBUTES, FlushFileBuffers, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile,
+        SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
     },
     System::{
         Pipes::{
@@ -94,16 +97,16 @@ pub(crate) fn only_me() -> Option<PSECURITY_DESCRIPTOR> {
 
 fn create(name: &Name, sd: PSECURITY_DESCRIPTOR, first: bool) -> Option<Handle> {
     let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd, bInheritHandle: 0 };
-    let mode = PIPE_ACCESS_INBOUND | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+    let mode = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
     // SAFETY: nome terminato da zero e attributi validi per la durata della chiamata.
     let h = unsafe {
-        CreateNamedPipeW(name.as_ptr(), mode, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 0, BUFFER, 0, &sa)
+        CreateNamedPipeW(name.as_ptr(), mode, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, BUFFER, BUFFER, 0, &sa)
     };
     (h != INVALID_HANDLE_VALUE).then(|| Handle(h))
 }
 
-/// Un collegamento accettato: si legge fino alla chiusura di chi scrive.
-struct Client(Handle, std::time::Instant);
+/// Un collegamento accettato: si legge fino alla chiusura di chi scrive o fino al limite di tempo.
+struct Client(Handle, Instant);
 impl io::Read for Client {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut n = 0;
@@ -116,7 +119,7 @@ impl io::Read for Client {
                 return if error.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) { Ok(0) } else { Err(error) };
             }
             if available > 0 { break; }
-            if self.1.elapsed() >= Duration::from_secs(2) {
+            if Instant::now() >= self.1 {
                 return Err(io::ErrorKind::TimedOut.into());
             }
             thread::sleep(Duration::from_millis(10));
@@ -131,6 +134,21 @@ impl io::Read for Client {
         }
     }
 }
+impl io::Write for Client {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        write_to(&self.0, buf)
+    }
+    /// Aspetta che chi ha chiesto abbia letto tutto: DisconnectNamedPipe butta ciò che resta nella pipe.
+    fn flush(&mut self) -> io::Result<()> {
+        // SAFETY: maniglia valida della pipe.
+        if unsafe { FlushFileBuffers(self.0.0) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
+}
+impl super::Conn for Client {
+    fn patience(&mut self, wait: Duration) {
+        self.1 = Instant::now() + wait;
+    }
+}
 impl Drop for Client {
     fn drop(&mut self) {
         // SAFETY: maniglia valida della pipe.
@@ -139,7 +157,7 @@ impl Drop for Client {
 }
 
 /// Ascolta i lanci successivi. Prima di passare un collegamento a chi legge, c'è già la pipe successiva.
-pub fn listen(name: &Name, tx: Sender<Option<PathBuf>>) {
+pub fn listen(name: &Name, tx: Sender<Message>) {
     let Some(sd) = only_me() else { return };
     // Se il nome è già preso da altri non si ascolta: Fantino funziona lo stesso, senza finestra unica.
     let Some(mut pipe) = create(name, sd, true) else { return };
@@ -158,7 +176,7 @@ pub fn listen(name: &Name, tx: Sender<Option<PathBuf>>) {
         let current = std::mem::replace(&mut pipe, next);
         if connected {
             let tx = tx.clone();
-            thread::spawn(move || super::receive(Client(current, std::time::Instant::now()), &tx));
+            thread::spawn(move || super::receive(Client(current, Instant::now() + Duration::from_secs(2)), &tx));
         }
     });
 }
@@ -202,4 +220,84 @@ fn same_user(pid: u32) -> bool {
         (Some(a), Some(b)) => unsafe { EqualSid(sid(&a), sid(&b)) != 0 },
         _ => false,
     }
+}
+
+fn write_to(h: &Handle, buf: &[u8]) -> io::Result<usize> {
+    let mut written = 0;
+    // SAFETY: il buffer è valido per la sua lunghezza.
+    if unsafe { WriteFile(h.0, buf.as_ptr(), buf.len().min(u32::MAX as usize) as u32, &mut written, null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(written as usize)
+}
+
+/// Lato di chi chiede: letture bloccanti fino alla risposta.
+struct Pipe(Handle);
+impl io::Read for Pipe {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut n = 0;
+        // SAFETY: il buffer è valido per `buf.len()` byte.
+        if unsafe { ReadFile(self.0.0, buf.as_mut_ptr(), buf.len().min(u32::MAX as usize) as u32, &mut n, null_mut()) } != 0 {
+            return Ok(n as usize);
+        }
+        match unsafe { GetLastError() } {
+            ERROR_BROKEN_PIPE => Ok(0),
+            e => Err(io::Error::from_raw_os_error(e as i32)),
+        }
+    }
+}
+impl io::Write for Pipe {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        write_to(&self.0, buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn open(name: &Name, access: u32) -> Result<Handle, u32> {
+    for _ in 0..20 {
+        // SAFETY: nome terminato da zero; SQOS impedisce a chi ascolta di agire a nome di questo processo.
+        let h = unsafe { CreateFileW(name.as_ptr(), access, 0, null(), OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, null_mut()) };
+        if h != INVALID_HANDLE_VALUE {
+            return Ok(Handle(h));
+        }
+        match unsafe { GetLastError() } {
+            ERROR_PIPE_BUSY => unsafe { WaitNamedPipeW(name.as_ptr(), 500) },
+            e => return Err(e),
+        };
+    }
+    Err(ERROR_PIPE_BUSY)
+}
+
+/// Manda una richiesta di un agente e ne legge la risposta, solo se la pipe è di un Fantino dello stesso utente (REQ-374).
+pub fn exchange(name: &Name, request: &[u8]) -> Asked {
+    let pipe = match open(name, GENERIC_READ | GENERIC_WRITE) {
+        Ok(h) => h,
+        // Una pipe solo in ingresso è di un Fantino che non conosce i comandi degli agenti.
+        Err(ERROR_ACCESS_DENIED) => {
+            return match open(name, GENERIC_WRITE | FILE_READ_ATTRIBUTES) {
+                Ok(h) if server_is_me(&h).is_some() => Asked::Old,
+                _ => Asked::OtherUser,
+            };
+        }
+        Err(_) => return Asked::Closed,
+    };
+    let Some(pid) = server_is_me(&pipe) else { return Asked::OtherUser };
+    // Il Fantino aperto può portare la sua finestra in primo piano (REQ-387).
+    unsafe { AllowSetForegroundWindow(pid) };
+    let mut pipe = Pipe(pipe);
+    if io::Write::write_all(&mut pipe, request).is_err() {
+        return Asked::Old;
+    }
+    match wire::read_frame(&mut pipe).ok().and_then(|b| wire::decode_reply(&b)) {
+        Some(r) => Asked::Reply(r),
+        None => Asked::Old,
+    }
+}
+
+fn server_is_me(pipe: &Handle) -> Option<u32> {
+    let mut pid = 0;
+    // SAFETY: maniglia valida della pipe.
+    (unsafe { GetNamedPipeServerProcessId(pipe.0, &mut pid) } != 0 && same_user(pid)).then_some(pid)
 }

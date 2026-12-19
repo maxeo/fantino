@@ -38,6 +38,8 @@ pub struct Hit {
     pub line: u64,
     /// Ultima riga del risultato, diversa da `line` se il testo cercato sta su più righe.
     pub end_line: u64,
+    /// Colonna, da 1 e in caratteri, dove inizia la parte trovata (REQ-391).
+    pub column: u64,
     /// Prima riga del risultato, senza spazi ai lati.
     pub text: String,
     /// Parte trovata dentro `text`, in unità UTF-16 come le stringhe dell'interfaccia (REQ-145).
@@ -217,8 +219,9 @@ pub fn run(
                 let end_line = line + text.lines().count().saturating_sub(1) as u64;
                 // Solo per le righe trovate: si cerca di nuovo dentro di esse la parte da evidenziare.
                 let found = matcher.find(text.as_bytes()).ok().flatten().map(|m| m.start()..m.end());
+                let column = found.as_ref().map_or(0, |f| text[..f.start].rsplit('\n').next().unwrap_or("").chars().count()) as u64 + 1;
                 let (text, mark) = excerpt(text, found);
-                hits.push(Hit { path: path.clone(), line, end_line, text, mark });
+                hits.push(Hit { path: path.clone(), line, end_line, column, text, mark });
                 Ok(true)
             });
             // Per i file normali valgono le stesse codifiche e lo stesso controllo dei binari dell'editor.

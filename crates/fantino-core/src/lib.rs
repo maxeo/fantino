@@ -1,4 +1,5 @@
 //! Logica di Fantino, indipendente dall'interfaccia.
+pub mod agents;
 pub mod blame;
 pub mod branch;
 pub mod build;

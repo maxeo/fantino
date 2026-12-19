@@ -16,7 +16,7 @@ import { drawNotice } from "./notice";
 import { Saver } from "./saver";
 import { storeTabs, storedTabs } from "./stored";
 import { TabBar, tabMenu } from "./tabbar";
-import { type Closed, type CommitRef, type DiffTab, type FileTab, type Session, type Tab, fileName, fileTabs, line, newFile, readonlyReason, reason, textOf, texts } from "./tab";
+import { type AgentSides, type Closed, type CommitRef, type DiffTab, type FileTab, type Session, type Tab, fileName, fileTabs, line, newFile, readonlyReason, reason, textOf, texts } from "./tab";
 
 export interface FilesEvents {
   shown: (t: Tab | undefined, restoring?: boolean) => void;
@@ -135,14 +135,14 @@ export class Files {
     this.editor.focus();
   }
 
-  /** Confronto con l'ultimo commit, o di `commit`: c'è al massimo una scheda «(modifiche)» per progetto. */
-  async openDiff(root: string, change: Change, project?: string, commit?: CommitRef, line?: number): Promise<void> {
+  /** Confronto con l'ultimo commit, o di `commit`, o chiesto da un agente: c'è al massimo una scheda del confronto per progetto. */
+  async openDiff(root: string, change: Change, project?: string, commit?: CommitRef, line?: number, agent?: AgentSides): Promise<void> {
     const s = this.s;
     if (!s || this.missing) return;
     let t = s.tabs.find((x): x is DiffTab => x.kind === "diff");
     // Scegliendo di nuovo il confronto mostrato il testo resta dov'è e si aggiorna solo se è cambiato.
-    const same = !!t && this.mounted === t && t.root === root && t.path === change.path && t.commit?.hash === commit?.hash && t.commit?.parent === commit?.parent && t.commit?.disk === commit?.disk;
-    const next = { root, path: change.path, change, project, commit, scroll: undefined };
+    const same = !!t && !agent && !t.agent && this.mounted === t && t.root === root && t.path === change.path && t.commit?.hash === commit?.hash && t.commit?.parent === commit?.parent && t.commit?.disk === commit?.disk;
+    const next = { root, path: change.path, change, project, commit, agent, scroll: undefined };
     if (!t) s.tabs.push((t = { kind: "diff", ...next }));
     else if (same) Object.assign(t, next);
     else await this.diff.change(t, next, (f) => { if (s.tabs.includes(t!) && !this.elsewhere(f, t)) s.tabs.push(f); });
@@ -150,7 +150,7 @@ export class Files {
     await this.activate(t);
     if (same) await this.diff.show(t, true);
     if (line && this.mounted === t && t.change === change) this.editor.goTo(line);
-    if (this.mounted === t && t.change === change && t.commit === commit) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
+    if (!agent && this.mounted === t && t.change === change && t.commit === commit) this.on.status(!commit ? "Differenze rispetto all'ultimo commit" : `Differenze ${commit.disk ? "rispetto al" : "nel"} commit ${short(commit.hash)}`);
   }
 
   async activate(t: Tab, line?: number | TextPosition, endLine?: number, restoring = false, replay = false): Promise<void> {
@@ -368,17 +368,11 @@ export class Files {
     });
   }
 
-  focus(): void {
-    if (this.mounted) this.editor.focus();
-  }
-
-  find(replace: boolean): void {
-    if (this.mounted) this.editor.find(replace);
-  }
-
-  selectedText(): string {
-    return this.mounted ? this.editor.selectedText() : "";
-  }
+  focus(): void { if (this.mounted) this.editor.focus(); }
+  find(replace: boolean): void { if (this.mounted) this.editor.find(replace); }
+  selectedText(): string { return this.mounted ? this.editor.selectedText() : ""; }
+  /** Testo non salvato di un file in una scheda di qualsiasi progetto (REQ-392, REQ-393). */
+  unsaved(root: string, path: string): string | undefined { const t = this.opened(root, path); return t && this.saver.dirty(t) ? this.saver.doc(t).toString() : undefined; }
 
   private typed(): void {
     const t = textOf(this.mounted);

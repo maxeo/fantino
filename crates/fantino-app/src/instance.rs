@@ -1,10 +1,11 @@
 //! Un solo Fantino per cartella dei dati (REQ-39): il primo lancio tiene un lucchetto e ascolta, i successivi
-//! gli passano il percorso e terminano subito.
+//! gli passano il percorso e terminano subito. Sullo stesso canale arrivano i comandi degli agenti (REQ-373).
+use fantino_core::agents::{args, wire::{self, Reply, Request}};
 use fantino_core::startup::{self, MAX_MESSAGE};
 use serde::Serialize;
 use std::{
     fs::{File, OpenOptions, TryLockError},
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Mutex, mpsc},
     thread,
@@ -21,6 +22,10 @@ mod channel;
 
 /// Quanto aspetta il secondo lancio che il primo lo ascolti.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// Tempo per ricevere il testo di una richiesta di un agente, dopo l'intestazione.
+const BODY: Duration = Duration::from_secs(30);
+/// Tempo massimo per la risposta dell'interfaccia, che può aspettare una conferma dell'utente (REQ-104).
+const ANSWER: Duration = Duration::from_secs(600);
 
 /// Progetto da aprire, o messaggio per la barra di stato (REQ-37, REQ-38). Vale per l'avvio e per i lanci successivi.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -41,13 +46,33 @@ impl Launch {
     }
 }
 
+/// Messaggio di un altro processo: un lancio successivo o il comando di un agente, che aspetta la risposta.
+pub enum Message {
+    Open(Option<PathBuf>),
+    Agent(Request, mpsc::Sender<Reply>),
+}
+
 pub enum Claim {
-    /// Questo è il primo lancio: dal canale arrivano i percorsi dei successivi.
-    First(mpsc::Receiver<Option<PathBuf>>),
+    /// Questo è il primo lancio: dal canale arrivano i percorsi dei successivi e i comandi degli agenti.
+    First(mpsc::Receiver<Message>),
     /// Il percorso è stato consegnato al primo lancio.
     Delivered,
     /// Il primo lancio non risponde: si rinuncia senza restare bloccati.
     Unanswered,
+}
+
+/// Cartella dei dati: FANTINO_DATA serve alle prove automatiche, per non toccare l'elenco dell'utente, ed è anche un
+/// altro Fantino con un altro canale.
+pub fn data_folder(cwd: &Path) -> PathBuf {
+    std::env::var_os("FANTINO_DATA")
+        .map(|d| startup::absolute(cwd, Path::new(&d)))
+        .or_else(|| Some(dirs::data_local_dir()?.join("net.maxeo.fantino")))
+        .unwrap_or_default()
+}
+
+fn channel_name(data: &Path) -> channel::Name {
+    let user = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
+    channel::name(data, &startup::instance_key(data, &user))
 }
 
 /// Decide se questo è il primo Fantino per la cartella `data`; altrimenti gli consegna `path`.
@@ -56,8 +81,7 @@ pub fn claim(data: &Path, path: Option<&Path>) -> Claim {
     if data.as_os_str().is_empty() || std::fs::create_dir_all(data).is_err() {
         return Claim::First(rx);
     }
-    let user = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
-    let name = channel::name(data, &startup::instance_key(data, &user));
+    let name = channel_name(data);
     let message = startup::encode(path);
     // Un lucchetto esistente può essere in sola lettura. Non si scrive mai nel file.
     let file = data.join("istanza.lock");
@@ -88,40 +112,95 @@ pub fn claim(data: &Path, path: Option<&Path>) -> Claim {
     }
 }
 
-fn first(lock: File, name: &channel::Name, tx: mpsc::Sender<Option<PathBuf>>, rx: mpsc::Receiver<Option<PathBuf>>) -> Claim {
+fn first(lock: File, name: &channel::Name, tx: mpsc::Sender<Message>, rx: mpsc::Receiver<Message>) -> Claim {
     // Il lucchetto resta per tutta la vita del processo e il sistema lo libera anche dopo una chiusura improvvisa.
     std::mem::forget(lock);
     channel::listen(name, tx);
     Claim::First(rx)
 }
 
-/// Legge un messaggio di un altro lancio, al massimo `MAX_MESSAGE` byte: ciò che non torna si scarta.
-fn receive(stream: impl Read, tx: &mpsc::Sender<Option<PathBuf>>) {
-    let mut bytes = Vec::new();
-    if stream.take(MAX_MESSAGE as u64 + 1).read_to_end(&mut bytes).is_err() || bytes.len() > MAX_MESSAGE {
+/// Collegamento accettato, che si può aspettare più a lungo dopo l'intestazione.
+pub(crate) trait Conn: Read + Write {
+    fn patience(&mut self, wait: Duration);
+}
+
+/// Legge un messaggio di un altro processo. Ciò che non torna si scarta; un comando di un agente riceve la risposta.
+fn receive(mut stream: impl Conn, tx: &mpsc::Sender<Message>) {
+    let mut head = [0; 10];
+    if stream.read_exact(&mut head).is_err() {
+        return;
+    }
+    if head == wire::MAGIC {
+        stream.patience(BODY);
+        let Ok(body) = wire::read_frame(&mut stream) else { return };
+        let reply = match wire::decode_request(&body) {
+            None => Reply::unreachable("Richiesta non valida"),
+            Some(r) => match args::check(&r) {
+                Err(e) => e,
+                Ok(()) => {
+                    let (rtx, rrx) = mpsc::channel();
+                    let _ = tx.send(Message::Agent(r, rtx));
+                    rrx.recv_timeout(ANSWER).unwrap_or_else(|_| Reply::failed("Fantino non ha risposto"))
+                }
+            },
+        };
+        let _ = wire::write_reply(&mut stream, &reply);
+        return;
+    }
+    let mut bytes = head.to_vec();
+    if stream.take((MAX_MESSAGE - head.len()) as u64 + 1).read_to_end(&mut bytes).is_err() || bytes.len() > MAX_MESSAGE {
         return;
     }
     if let Some(path) = startup::decode(&bytes) {
-        let _ = tx.send(path);
+        let _ = tx.send(Message::Open(path));
     }
+}
+
+/// Esito di un comando mandato dalla riga di comando o dal server MCP.
+pub enum Asked {
+    Reply(Reply),
+    /// Nessun Fantino ascolta con questa cartella dei dati.
+    Closed,
+    /// REQ-374: il canale è di un programma di un altro utente.
+    OtherUser,
+    /// Un Fantino di una versione che non conosce i comandi degli agenti.
+    Old,
+}
+
+/// Manda una richiesta al Fantino che usa la cartella `data` e ne aspetta la risposta.
+pub fn ask(data: &Path, request: &Request) -> Asked {
+    channel::exchange(&channel_name(data), &wire::encode_request(request))
 }
 
 /// Richieste arrivate e non ancora lette dall'interfaccia.
 #[derive(Default)]
 pub struct Requests(Mutex<Vec<Launch>>);
 
-/// Porta in primo piano la finestra e avvisa l'interfaccia a ogni lancio successivo.
-pub fn forward(handle: AppHandle, rx: mpsc::Receiver<Option<PathBuf>>) {
+/// Porta in primo piano la finestra principale.
+pub fn raise(handle: &AppHandle) {
+    if let Some(w) = handle.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Porta in primo piano la finestra e avvisa l'interfaccia a ogni lancio successivo; passa i comandi degli agenti.
+pub fn forward(handle: AppHandle, rx: mpsc::Receiver<Message>) {
     thread::spawn(move || {
-        for path in rx {
-            let launch = Launch::new(path);
-            handle.state::<Requests>().0.lock().unwrap().push(launch);
-            if let Some(w) = handle.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
+        for message in rx {
+            match message {
+                Message::Open(path) => {
+                    let launch = Launch::new(path);
+                    handle.state::<Requests>().0.lock().unwrap().push(launch);
+                    raise(&handle);
+                    let _ = handle.emit("open-request", ());
+                }
+                Message::Agent(request, reply) => {
+                    handle.state::<crate::agentops::Agents>().push(request, reply);
+                    let _ = handle.emit("agent-request", ());
+                }
             }
-            let _ = handle.emit("open-request", ());
         }
     });
 }
