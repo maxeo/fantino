@@ -163,10 +163,14 @@ fn cancel_inside_one_file() {
         // Prima una ricerca completa, per sapere quanto dura; poi la stessa, annullata a punti diversi del suo tempo:
         // per la variabile locale i primi cadono nella lettura del file di partenza, per il membro in quella del file
         // con le occorrenze.
-        let t0 = std::time::Instant::now();
-        let all = p.idx.usages(path, l, c, &empty, &|| false, &|_| {}).unwrap();
-        assert!(all.complete && all.targets.len() >= 100_000, "{path}: {} utilizzi", all.targets.len());
-        let total = t0.elapsed();
+        // La più breve di due ricerche complete: la prima è più lenta, perché i file non sono ancora in memoria.
+        let mut total = std::time::Duration::MAX;
+        for _ in 0..2 {
+            let t0 = std::time::Instant::now();
+            let all = p.idx.usages(path, l, c, &empty, &|| false, &|_| {}).unwrap();
+            assert!(all.complete && all.targets.len() >= 100_000, "{path}: {} utilizzi", all.targets.len());
+            total = total.min(t0.elapsed());
+        }
         let mut stopped = 0;
         for pct in [5, 15, 30, 45, 60, 75, 90] {
             let at = total * pct / 100;
