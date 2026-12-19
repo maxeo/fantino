@@ -9,6 +9,7 @@ import { nugetViewItem } from "../nuget/panel";
 import type { Tabs } from "../projects/tabs";
 import { runMenu, runViewItem } from "../run/runner";
 import { status } from "../statusbar";
+import { showConnect } from "../agents/connect";
 import { helpItems } from "./about";
 import { clipboardItems } from "./clipboard";
 import { type MenuItem, openMenu } from "./context";
@@ -42,6 +43,7 @@ export function setupAppMenu(on: AppMenuEvents): () => void {
       { label: "Apri...", keys: "Ctrl+O", run: on.pick },
       { label: "Chiudi scheda", keys: "Ctrl+W", separator: true, disabled: !files.active, run: () => void files.closeActive() },
       { label: "Riapri scheda chiusa", keys: "Ctrl+Shift+T", disabled: !on.usable() || !files.reopenable, run: () => void files.reopen() },
+      { label: "Collega un agente...", separator: true, run: () => void showConnect(status) },
       { label: "Chiudi progetto", separator: true, disabled: !tabs.closable, run: () => void tabs.closeActive() },
       { label: "Esci", run: on.exit },
     ]],

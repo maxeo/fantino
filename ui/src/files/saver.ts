@@ -120,8 +120,9 @@ export class Saver {
     if (now === null) return this.gone(tab);
     if (now === tab.version && tab.binary === BINARY) return;
     tab.version = now;
-    const d = await readDoc(tab.root, tab.path).catch(() => undefined);
+    const d = await readDoc(tab.root, tab.path, false, !!tab.confined).catch(() => undefined);
     if (!d || !tab.binary) return this.editor.info.refresh(tab.root, tab.path);
+    tab.real = d.real;
     // Mostrata proprio questa scheda, e non un confronto dello stesso file.
     const [only, more] = this.editor.info.shown;
     const shown = !more && !!only?.reason && this.editor.info.shows(tab.root, tab.path);
@@ -151,8 +152,9 @@ export class Saver {
   }
 
   private async reload(tab: FileTab, requested?: Text): Promise<void> {
-    const d = await readDoc(tab.root, tab.path, tab.readonly && !!tab.note).catch(() => undefined);
+    const d = await readDoc(tab.root, tab.path, tab.readonly && !!tab.note, !!tab.confined).catch(() => undefined);
     if (!d) return;
+    tab.real = d.real;
     // Nel frattempo si può aver digitato o cambiato scheda: in quel caso non si tocca il testo.
     if (!tab.live || tab.missing) return;
     if (requested && requested !== this.doc(tab)) return;

@@ -27,11 +27,13 @@ export type GitError = { kind: "missing" } | { kind: "notRepo" } | { kind: "fail
 
 /** Come è scritto un file su disco: codifica e fine riga più frequente. */
 export interface Format { encoding: string; bom: boolean; eol: string }
-export interface Doc { text: string; version: string; format: Format; readonly: boolean; note: string | null }
+/** `real`: percorso reale del file letto, dopo collegamenti e junction. */
+export interface Doc { text: string; version: string; format: Format; readonly: boolean; note: string | null; real: string }
 export type ReadError = { kind: "binary" } | { kind: "large"; size: number } | { kind: "io"; message: string } | { kind: "unreadable"; message: string };
 export type Saved = { kind: "saved"; version: string } | { kind: "changed"; version: string } | { kind: "deleted" };
 
-export const readDoc = (root: string, path: string, large = false) => invoke<Doc>("read_doc", { root, path, large });
+/** `confined`: il file si legge solo se sta davvero nel progetto (schede aperte da un agente o da una tappa). */
+export const readDoc = (root: string, path: string, large = false, confined = false) => invoke<Doc>("read_doc", { root, path, large, confined });
 export const fileVersion = (root: string, path: string) => invoke<string | null>("file_version", { root, path });
 export const previewLink = (root: string, paths: string[]) => invoke<string | null>("preview_link", { root, paths });
 export const filesExist = (root: string, paths: string[]) => invoke<boolean[]>("files_exist", { root, paths });

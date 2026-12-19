@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 
+mod agentcli;
+mod agentops;
 mod askpass;
 mod browseops;
 mod browser;
@@ -158,9 +160,10 @@ fn read_file(app: State<App>, root: PathBuf, path: &str, diff: Option<bool>) -> 
 }
 
 #[tauri::command(async)]
-fn read_doc(app: State<App>, root: PathBuf, path: &str, large: bool) -> Result<Doc, ReadError> {
+fn read_doc(app: State<App>, root: PathBuf, path: &str, large: bool, confined: Option<bool>) -> Result<Doc, ReadError> {
     let root = app.known(&root).map_err(|message| ReadError::Io { message })?;
-    document::read(&root, path, large)
+    // Le schede aperte da un agente o da una tappa si leggono solo dentro il progetto (REQ-387, REQ-396).
+    document::read_with(&root, path, large, confined == Some(true))
 }
 
 /// Versione su disco dei file delle schede; `None` se il file non c'è più.
@@ -316,14 +319,14 @@ fn main() {
     if let Some(code) = fantino_core::process::guard::init() {
         std::process::exit(code);
     }
+    // Comando per gli agenti: va al Fantino aperto e non apre finestre (REQ-382, REQ-383).
+    if let Some(code) = agentcli::run() {
+        std::process::exit(code);
+    }
     let cwd = std::env::current_dir().unwrap_or_default();
     // Un percorso relativo vale rispetto alla cartella da cui si lancia (REQ-34).
     let arg = std::env::args_os().nth(1).map(|a| startup::absolute(&cwd, Path::new(&a)));
-    // FANTINO_DATA serve alle prove automatiche, per non toccare l'elenco dell'utente: è anche un altro Fantino.
-    let data = std::env::var_os("FANTINO_DATA")
-        .map(|d| startup::absolute(&cwd, Path::new(&d)))
-        .or_else(|| Some(dirs::data_local_dir()?.join("net.maxeo.fantino")))
-        .unwrap_or_default();
+    let data = instance::data_folder(&cwd);
     let requests = match instance::claim(&data, arg.as_deref()) {
         Claim::First(rx) => rx,
         Claim::Delivered | Claim::Unanswered => return,
@@ -351,6 +354,7 @@ fn main() {
     tauri::Builder::default()
         .manage(app)
         .manage(instance::Requests::default())
+        .manage(agentops::Agents::default())
         .manage(gitops::Ops::default())
         .manage(historyops::Histories::default())
         .manage(buildops::Builds::default())
@@ -392,7 +396,9 @@ fn main() {
             buildops::build_run, buildops::build_stop, buildops::build_clear, buildops::build_state, buildops::build_forget,
             buildops::build_links, nugetops::nuget_read, nugetops::nuget_run, nugetops::nuget_cancel, nugetops::nuget_feeds,
             runops::run_configs, runops::run_save, runops::run_begin, runops::run_release, runops::run_start,
-            runops::run_stop, runops::run_clear, runops::run_state, runops::run_forget, debugops::run_continue
+            runops::run_stop, runops::run_clear, runops::run_state, runops::run_forget, debugops::run_continue,
+            agentops::agent_take, agentops::agent_answer, agentops::agent_front, agentops::agent_exe, agentops::agent_locate,
+            agentops::agent_check, agentops::agent_read, agentops::agent_search, agentops::agent_tour, agentops::agent_diff
         ])
         .run(tauri::generate_context!())
         .expect("avvio di Fantino non riuscito");

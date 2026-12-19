@@ -11,7 +11,7 @@ export interface TabEvents {
 }
 
 /** Nome mostrato sulla scheda. */
-export const label = (t: Tab) => (t.kind === "diff" ? `${fileName(t.path)} (${t.commit ? short(t.commit.hash) : "modifiche"})` : fileName(t.path));
+export const label = (t: Tab) => (t.kind === "diff" ? `${fileName(t.path)} (${t.agent?.label ?? (t.commit ? short(t.commit.hash) : "modifiche")})` : fileName(t.path));
 
 /** Per i nomi ripetuti, la parte finale della cartella che li distingue (almeno due livelli, se ci sono). */
 function folders(tabs: Tab[]): Map<Tab, string> {

@@ -99,6 +99,16 @@ export class SearchDialog {
     this.box.select();
   }
 
+  /** Ricerca chiesta da un agente con `cerca --mostra` (REQ-391): testo e opzioni scelti da lui, in tutto il progetto. */
+  showFor(o: { text: string; regex: boolean; caseSensitive: boolean; word: boolean; mask: string; all: boolean }): void {
+    this.box.value = o.text;
+    $<HTMLInputElement>("mask").value = o.mask;
+    const boxes: [string, boolean][] = [["regex", o.regex], ["case", o.caseSensitive], ["word", o.word], ["offindex", o.all]];
+    for (const [id, on] of boxes) $<HTMLInputElement>(id).checked = on;
+    this.close();
+    this.show();
+  }
+
   /** Dimentica il testo cercato, quando si cambia progetto. */
   reset(): void {
     this.close();

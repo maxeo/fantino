@@ -38,6 +38,8 @@ pub struct Hit {
     pub line: u64,
     /// Ultima riga del risultato, diversa da `line` se il testo cercato sta su più righe.
     pub end_line: u64,
+    /// Colonna, da 1 e in caratteri, dove inizia la parte trovata (REQ-391).
+    pub column: u64,
     /// Prima riga del risultato, senza spazi ai lati.
     pub text: String,
     /// Parte trovata dentro `text`, in unità UTF-16 come le stringhe dell'interfaccia (REQ-145).
@@ -153,6 +155,20 @@ fn walk(root: &Path, q: &Query) -> WalkBuilder {
     b
 }
 
+/// Apre un file trovato dal walker senza seguire un collegamento messo al suo posto nel frattempo e senza bloccarsi su
+/// una coda FIFO; dopo l'apertura deve essere ancora un file normale.
+fn open_plain(path: &Path) -> Option<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    // FILE_FLAG_OPEN_REPARSE_POINT: si apre il collegamento o la junction, non la destinazione.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, 0x0020_0000);
+    let file = o.open(path).ok()?;
+    file.metadata().ok().filter(|m| m.is_file() && !m.file_type().is_symlink()).map(|_| file)
+}
+
 /// Anche durante la lettura di un file grande si può interrompere la ricerca.
 struct Input<'a>(std::fs::File, &'a dyn Fn() -> bool);
 
@@ -207,7 +223,7 @@ pub fn run(
             }
             let path = relative(root, entry.path());
             let mut hits = vec![];
-            let Ok(file) = std::fs::File::open(entry.path()) else { return WalkState::Continue };
+            let Some(file) = open_plain(entry.path()) else { return WalkState::Continue };
             let stop = || cancelled() || count.load(Ordering::Relaxed) >= q.limit;
             let mut input = Input(file, &stop);
             let sink = Lossy(|line, text: &str| {
@@ -217,8 +233,9 @@ pub fn run(
                 let end_line = line + text.lines().count().saturating_sub(1) as u64;
                 // Solo per le righe trovate: si cerca di nuovo dentro di esse la parte da evidenziare.
                 let found = matcher.find(text.as_bytes()).ok().flatten().map(|m| m.start()..m.end());
+                let column = found.as_ref().map_or(0, |f| text[..f.start].rsplit('\n').next().unwrap_or("").chars().count()) as u64 + 1;
                 let (text, mark) = excerpt(text, found);
-                hits.push(Hit { path: path.clone(), line, end_line, text, mark });
+                hits.push(Hit { path: path.clone(), line, end_line, column, text, mark });
                 Ok(true)
             });
             // Per i file normali valgono le stesse codifiche e lo stesso controllo dei binari dell'editor.

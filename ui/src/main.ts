@@ -21,6 +21,7 @@ import { buildChanged, closingRuns, forgetBuild, setupBuild } from "./build/runn
 import { nugetItems, setupNuget } from "./nuget/panel";
 import { forgetRun, setupRun } from "./run/runner";
 import { setupKeys } from "./keys";
+import { forgetTour, setupAgents } from "./agents/agents";
 import { setupAppMenu } from "./menu/appmenu";
 import { setupNavigation } from "./nav/goto";
 import { markdownDiskChanged, markdownFind, markdownShown, setupMarkdown } from "./markdown/host";
@@ -141,7 +142,7 @@ const tabs = new Tabs(el("tabs"), {
     for (const { path } of projects) left.delete(path);
     return true;
   }),
-  status, dropped: (path) => { forgetBuild(path); forgetRun(path); others.retab(); },
+  status, dropped: (path) => { forgetBuild(path); forgetRun(path); forgetTour(path); others.retab(); },
   branch: (at) => gitView.branchMenu(at),
 });
 const gitView = new GitView({
@@ -247,10 +248,7 @@ async function openColumn(v: string): Promise<void> {
   }
 }
 
-function closeColumn(): void {
-  setColumnOpen(false);
-  paintStrip();
-}
+function closeColumn(): void { setColumnOpen(false); paintStrip(); }
 
 /** Un clic sull'icona evidenziata chiude la colonna, sull'altra la apre su quella vista. */
 function stripClick(project: boolean): void {
@@ -497,3 +495,5 @@ await launch({
   // REQ-30: il percorso non esiste più, ma la sua scheda ha testo non salvato da poter ancora leggere.
   kept: (asked) => tabs.find(asked, (p) => !!files.keeps(p))?.path,
 });
+// REQ-372: comandi degli agenti, dopo il progetto dell'avvio.
+await setupAgents({ repo: () => (repo && !missing ? repo : undefined), open: openProject, opened: () => tabs.opened, files, search, git: () => git, status, entered: (l) => tabs.activated(l) });

@@ -7,13 +7,20 @@ import { type FileTab, fileName } from "./tab";
 /** Motivo di una scheda con le informazioni di un file binario. */
 export const BINARY = "file binario";
 
+/** File che un agente o una tappa stanno per aprire, per percorso completo: la prima lettura resta nel progetto. */
+const confining = new Set<string>();
+export function confineNext(root: string, path: string): void {
+  confining.add(`${root}\n${path}`);
+}
+
 /** Falso se il file non si può mostrare: `say` riceve il motivo. Un file binario o che non si riesce a leggere si apre
  * comunque, con le sue informazioni al posto del testo (REQ-103). */
 export async function loadTab(t: FileTab, say: (text: string) => void, large = false): Promise<boolean> {
+  if (confining.delete(`${t.root}\n${t.path}`)) t.confined = true;
   try {
-    const d = await readDoc(t.root, t.path, large);
+    const d = await readDoc(t.root, t.path, large, !!t.confined);
     const stash = toStash(d.text);
-    Object.assign(t, { loaded: true, stash, saved: stash.doc, version: d.version, format: d.format, readonly: d.readonly, note: d.note ?? undefined, binary: undefined });
+    Object.assign(t, { loaded: true, stash, saved: stash.doc, version: d.version, format: d.format, readonly: d.readonly, note: d.note ?? undefined, binary: undefined, real: d.real });
     return true;
   } catch (e) {
     const err = e as ReadError;

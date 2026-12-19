@@ -21,6 +21,8 @@ pub struct Doc {
     pub readonly: bool,
     /// Motivo della sola lettura, quando non dipende dal file su disco.
     pub note: Option<String>,
+    /// Percorso reale del file letto, dopo collegamenti e junction (REQ-393).
+    pub real: PathBuf,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -53,20 +55,34 @@ pub(crate) fn version_of(path: &Path, bytes: &[u8]) -> String {
 }
 
 pub fn read(root: &Path, rel: &str, large: bool) -> Result<Doc, ReadError> {
+    read_with(root, rel, large, false)
+}
+
+/// Come `read`; con `confined` il file si apre solo se, dopo collegamenti e junction, sta nel progetto, e si legge da
+/// quello stesso file aperto: vale per le schede aperte da un agente o da una tappa (REQ-387, REQ-396).
+pub fn read_with(root: &Path, rel: &str, large: bool, confined: bool) -> Result<Doc, ReadError> {
     let io = |e: io::Error| ReadError::Io { message: message(&e) };
     let unreadable = |e: io::Error| ReadError::Unreadable { message: message(&e) };
-    let path = fs::canonicalize(resolve(root, rel).map_err(io)?).map_err(io)?;
-    let meta = fs::metadata(&path).map_err(io)?;
+    let (path, mut file, meta) = if confined {
+        let (file, meta, real) = crate::agents::confine::open_real(root, &resolve(root, rel).map_err(io)?).map_err(|message| ReadError::Io { message })?;
+        (real, file, meta)
+    } else {
+        let path = fs::canonicalize(resolve(root, rel).map_err(io)?).map_err(io)?;
+        let meta = fs::metadata(&path).map_err(io)?;
+        let file = fs::File::open(&path).map_err(unreadable)?;
+        (path, file, meta)
+    };
     if meta.len() > LARGE && !large {
         // Un file binario non si apre come testo a qualunque dimensione: non serve chiedere (REQ-103).
         let mut head = Vec::new();
-        io::Read::read_to_end(&mut io::Read::take(fs::File::open(&path).map_err(unreadable)?, 8192), &mut head).map_err(unreadable)?;
+        io::Read::read_to_end(&mut io::Read::take(&mut file, 8192), &mut head).map_err(unreadable)?;
         if !matches!(text::decode(&head), Decoded::Text { .. }) {
             return Err(ReadError::Binary);
         }
         return Err(ReadError::Large { size: meta.len() });
     }
-    let bytes = fs::read(&path).map_err(unreadable)?;
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut file, &mut bytes).map_err(unreadable)?;
     if bytes.len() as u64 > LARGE && !large {
         return Err(ReadError::Large { size: bytes.len() as u64 });
     }
@@ -79,7 +95,7 @@ pub fn read(root: &Path, rel: &str, large: bool) -> Result<Doc, ReadError> {
         None
     };
     let readonly = note.is_some() || is_readonly(&path, &meta);
-    Ok(Doc { text, version: version_of(&path, &bytes), format, readonly, note })
+    Ok(Doc { text, version: version_of(&path, &bytes), format, readonly, note, real: path })
 }
 
 /// Versione attuale su disco, `None` se il file non esiste più.

@@ -1,0 +1,22 @@
+/* Righe evidenziate e nota di un agente, barra del percorso a tappe, barra della proposta e finestra «Collega un agente»
+   (REQ-386, REQ-388, REQ-390, REQ-395 - REQ-397). */
+.cm-agent-line { background-color: #6a4fa333; box-shadow: inset 3px 0 #9b7ad8; }
+.cm-activeLine.cm-agent-line { background-color: #6a4fa34d; }
+.agent-note { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0; padding: 5px 8px; border: 1px solid #6a4fa3; border-radius: 4px; background: #2a2433; font: 12.5px Inter, "Segoe UI", system-ui, sans-serif; white-space: pre-wrap; }
+.agent-note .who { flex: none; color: var(--muted); }
+.agent-note .text { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.agent-note .close { flex: none; padding: 0 6px; line-height: 18px; }
+
+#tour { flex: none; display: flex; flex-direction: column; border-bottom: 1px solid var(--border); background: #24212b; font-size: 12.5px; }
+#tour .head { display: flex; align-items: center; gap: 8px; padding: 4px 8px 2px 12px; }
+#tour .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#tour .count { flex: 1; color: var(--muted); white-space: nowrap; }
+#tour button { flex: none; padding: 2px 9px; }
+#tour .note { max-height: calc(6 * 1.45em); overflow: auto; padding: 0 12px 5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#tour .missing { display: block; color: var(--red); }
+
+#proposal { flex: none; padding: 5px 12px; background: #2a2433; color: #ddd2f2; font-size: 12.5px; }
+
+.connect .copyable { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: start; }
+.connect .copyable .section { grid-column: 1 / -1; color: var(--muted); }
+.connect pre { margin: 0; padding: 6px 8px; max-height: 180px; overflow: auto; border-radius: 4px; background: var(--field); font: 12px Consolas, "DejaVu Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
